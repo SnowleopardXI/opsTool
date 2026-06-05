@@ -39,17 +39,19 @@ export function ActionRunner({ config, selection }: Props) {
     terminal.loadAddon(fitAddon);
     terminal.open(terminalHostRef.current);
     fitAddon.fit();
+    window.setTimeout(() => fitAddon.fit(), 0);
     terminal.write("SSH output will appear here.\r\n");
     terminalRef.current = terminal;
     fitAddonRef.current = fitAddon;
 
-    const observer = new ResizeObserver(() => {
-      fitAddon.fit();
-    });
+    const fitTerminal = () => fitAddon.fit();
+    const observer = new ResizeObserver(fitTerminal);
     observer.observe(terminalHostRef.current);
+    window.addEventListener("resize", fitTerminal);
 
     return () => {
       observer.disconnect();
+      window.removeEventListener("resize", fitTerminal);
       socketRef.current?.close();
       terminal.dispose();
       terminalRef.current = null;

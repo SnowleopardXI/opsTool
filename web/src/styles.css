@@ -83,16 +83,18 @@ textarea {
 .workspace {
   display: grid;
   gap: 16px;
-  grid-template-columns: 320px 1fr;
+  grid-template-columns: 320px minmax(0, 1fr);
+  max-width: 100%;
 }
 
 .workspace.menu-collapsed {
-  grid-template-columns: 64px 1fr;
+  grid-template-columns: 64px minmax(0, 1fr);
 }
 
 .content-grid {
   display: grid;
   gap: 16px;
+  min-width: 0;
 }
 
 .panel {
@@ -100,6 +102,7 @@ textarea {
   border: 1px solid #dde5ef;
   border-radius: 14px;
   box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+  min-width: 0;
   padding: 16px;
 }
 
@@ -318,8 +321,10 @@ textarea {
   color: #d1fae5;
   height: 300px;
   max-height: calc(100vh - 220px);
+  max-width: 100%;
   min-height: 180px;
-  overflow: auto;
+  min-width: 0;
+  overflow: hidden;
   padding: 14px;
   resize: vertical;
   width: 100%;
@@ -327,6 +332,15 @@ textarea {
 
 .terminal .xterm {
   height: 100%;
+  max-width: 100%;
+  min-width: 0;
+  width: 100%;
+}
+
+.terminal .xterm-screen,
+.terminal .xterm-viewport {
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .file-list {
