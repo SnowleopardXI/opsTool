@@ -316,12 +316,13 @@ textarea {
   background: #0f172a;
   border-radius: 12px;
   color: #d1fae5;
-  height: min(56vh, 640px);
+  height: 300px;
   max-height: calc(100vh - 220px);
-  min-height: 380px;
+  min-height: 180px;
   overflow: auto;
   padding: 14px;
   resize: vertical;
+  width: 100%;
 }
 
 .terminal .xterm {
