@@ -1,0 +1,160 @@
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import FastAPI, HTTPException, Path as ApiPath, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
+
+from . import config_store
+from .executor import stream_action
+from .models import (
+    ConfigSummary,
+    DownloadResult,
+    SftpDownloadRequest,
+    SftpEntry,
+    SftpListRequest,
+    SiteConfig,
+)
+from .sftp import download_remote_file, list_remote_path
+
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+DIST_DIR = ROOT_DIR / "dist"
+
+app = FastAPI(title="Remote Ops Tool")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.mount(
+    "/assets",
+    StaticFiles(directory=DIST_DIR / "assets", check_dir=False),
+    name="assets",
+)
+
+
+@app.on_event("startup")
+def startup() -> None:
+    config_store.ensure_config_dir()
+
+
+@app.get("/api/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.get("/api/configs", response_model=list[ConfigSummary])
+def list_configs() -> list[ConfigSummary]:
+    return config_store.list_configs()
+
+
+@app.get("/api/configs/{site}", response_model=SiteConfig)
+def get_config(site: Annotated[str, ApiPath(min_length=1)]) -> SiteConfig:
+    try:
+        return config_store.load_config(site)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.put("/api/configs/{site}", response_model=SiteConfig)
+def put_config(site: Annotated[str, ApiPath(min_length=1)], config: SiteConfig) -> SiteConfig:
+    if site != config.site:
+        raise HTTPException(status_code=400, detail="path site must match config.site")
+    try:
+        return config_store.save_config(config)
+    except config_store.ConfigStoreError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/configs", response_model=SiteConfig)
+def create_config(config: SiteConfig) -> SiteConfig:
+    try:
+        return config_store.save_config(config)
+    except config_store.ConfigStoreError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/configs/{site}")
+def delete_config(site: Annotated[str, ApiPath(min_length=1)]) -> dict[str, str]:
+    try:
+        config_store.delete_config(site)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"status": "deleted"}
+
+
+@app.post("/api/sftp/list", response_model=list[SftpEntry])
+async def sftp_list(request: SftpListRequest) -> list[SftpEntry]:
+    try:
+        return await asyncio.to_thread(list_remote_path, request.site, request.vm, request.path)
+    except (FileNotFoundError, KeyError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/sftp/download", response_model=DownloadResult)
+async def sftp_download(request: SftpDownloadRequest) -> DownloadResult:
+    try:
+        return await asyncio.to_thread(
+            download_remote_file,
+            request.site,
+            request.vm,
+            request.remote_path,
+            request.local_name,
+        )
+    except (FileNotFoundError, KeyError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.websocket("/ws/execute/{site}/{vm}/{service}/{action}")
+async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, action: str) -> None:
+    await websocket.accept()
+    try:
+        await stream_action(websocket, site, vm, service, action)
+    except WebSocketDisconnect:
+        return
+    except (FileNotFoundError, KeyError) as exc:
+        await websocket.send_json({"type": "error", "message": str(exc)})
+    except Exception as exc:
+        await websocket.send_json({"type": "error", "message": str(exc)})
+    finally:
+        try:
+            await websocket.close()
+        except RuntimeError:
+            pass
+
+
+@app.get("/", include_in_schema=False)
+def index():
+    index_path = DIST_DIR / "index.html"
+    if index_path.exists():
+        return FileResponse(index_path)
+    return HTMLResponse(
+        """
+        <h1>Remote Ops Tool</h1>
+        <p>Frontend assets are missing. Run <code>npm install</code> and
+        <code>npm run build:web</code>, then restart <code>python3 run.py</code>.</p>
+        """,
+        status_code=503,
+    )
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+def spa_fallback(full_path: str):
+    if full_path.startswith(("api/", "ws/")):
+        raise HTTPException(status_code=404, detail="not found")
+    return index()

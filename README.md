@@ -1,0 +1,122 @@
+# Remote Ops Tool
+
+一个本地运行的 Web 远程运维工具，用于维护远程操作 JSON、通过 SSH 执行动作、实时显示命令输出，并通过 SFTP 下载远程文件。
+
+## 功能
+
+- 可视化展示 `site -> vm -> service -> action` 配置树。
+- 在浏览器中新增、编辑、保存 JSON 配置，配置文件保存在 `configs/`。
+- 通过本地 Python FastAPI 后端调用 SSH，不在浏览器中保存或执行 SSH 逻辑。
+- VM 支持上传 SSH 私钥，前端会转成 base64 保存到 JSON 的 `key` 字段。
+- SSH 执行日志通过 WebSocket 实时输出到页面。
+- 支持 SFTP 浏览远程目录，并下载文件到本地 `downloads/`。
+
+## 部署方式
+
+当前部署方式已经调整为：**Node/npm 只用于构建前端页面，运行时只启动 Python 服务**。
+
+部署后由一个 Python 进程同时提供：
+
+- Web 页面静态资源。
+- 配置管理 API。
+- SSH 实时执行 WebSocket。
+- SFTP 浏览和下载接口。
+
+### 1. 安装 Python 依赖
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### 2. 构建前端页面
+
+构建阶段需要 Node/npm，构建完成后会生成 `dist/`，运行时不需要再启动 Vite。
+
+```bash
+npm install
+npm run build:web
+```
+
+### 3. 启动服务
+
+只启动 Python：
+
+```bash
+python3 run.py
+```
+
+然后打开：
+
+```text
+http://127.0.0.1:8000
+```
+
+也可以使用脚本启动：
+
+```bash
+./run_backend.sh
+```
+
+如果未执行前端构建，访问首页时会提示先运行 `npm install` 和 `npm run build:web`。
+
+## 开发模式
+
+开发前端时可以单独启动 Vite，同时保持 Python 后端运行在 `8000` 端口：
+
+```bash
+python3 run.py
+```
+
+```bash
+npm run dev:web
+```
+
+然后打开：
+
+```text
+http://127.0.0.1:5173
+```
+
+## 配置格式
+
+`template.json` 说明了基础结构，实际运行配置保存在 `configs/*.json`：
+
+```json
+{
+  "site": "example",
+  "vms": {
+    "vm1": {
+      "ip": "127.0.0.1",
+      "port": 22,
+      "user": "root",
+      "password": "password",
+      "key": "base64_encoded_private_key",
+      "services": {
+        "service1": {
+          "location": "/data/service1",
+          "actions": {
+            "status": "pwd && ls -la"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+`key` 字段用于保存 SSH 私钥内容的 base64。页面中选中某个 VM 后，可以点击上传私钥文件，前端会自动转成 base64 并写入当前 JSON；点击 `Save JSON` 后才会保存到 `configs/*.json`。
+
+后端连接 SSH 时会优先把 `key` 当作 base64 私钥解析并用于登录；如果解析失败，会兼容旧行为，把 `key` 当作本地 key 文件路径使用。key 登录不可用时，后端才会尝试使用 `password` 做 SSH 密码登录。
+
+如果远程命令执行过程中出现 `sudo` 密码提示，后端会默认使用同一个 VM 的 `password` 自动输入 sudo 密码。
+
+`actions` 会作为 bash 命令或脚本内容执行，执行前会先进入对应 service 的 `location` 目录。
+
+## 安全说明
+
+- 后端默认绑定 `127.0.0.1`，仅供本机访问。
+- 不要把真实密码、私钥和下载数据提交到 git。
+- 优先使用 SSH key，尽量避免在 JSON 中长期保存明文密码。
+- `actions` 可以执行任意 bash 命令，只运行可信配置。

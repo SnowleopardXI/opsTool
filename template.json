@@ -1,0 +1,24 @@
+{
+    "site": "test",
+    "vms": {
+        "vm1": {
+            "ip": "127.0.0.1",
+            "user": "root",
+            "password": "password",
+            "key": "base64_encoded_private_key",
+            "services": {
+                "service1": {
+                    "location": "/data/service1",
+                    "actions": {
+                        "start": "start service1",
+                        "stop": "stop service1",
+                        "restart": "restart service1"
+                    }
+                },
+                "service2": {
+                    "location": "/data/service2"
+                }
+            }
+        }
+    }
+}

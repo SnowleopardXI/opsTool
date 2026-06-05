@@ -1,0 +1,99 @@
+import { useEffect, useRef, useState } from "react";
+import { Terminal } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
+
+import { executionSocket } from "../api";
+import type { Selection, SiteConfig } from "../types";
+
+interface Props {
+  config?: SiteConfig;
+  selection: Selection;
+}
+
+export function ActionRunner({ config, selection }: Props) {
+  const [running, setRunning] = useState(false);
+  const socketRef = useRef<WebSocket | null>(null);
+  const terminalHostRef = useRef<HTMLDivElement | null>(null);
+  const terminalRef = useRef<Terminal | null>(null);
+
+  const canRun = Boolean(config && selection.vm && selection.service && selection.action);
+
+  useEffect(() => {
+    if (!terminalHostRef.current || terminalRef.current) return;
+
+    const terminal = new Terminal({
+      convertEol: true,
+      cursorBlink: true,
+      fontFamily: '"SFMono-Regular", Consolas, monospace',
+      fontSize: 13,
+      rows: 18,
+      scrollback: 5000,
+      theme: {
+        background: "#0f172a",
+        foreground: "#d1fae5",
+      },
+    });
+    terminal.open(terminalHostRef.current);
+    terminal.write("SSH output will appear here.\r\n");
+    terminalRef.current = terminal;
+
+    return () => {
+      socketRef.current?.close();
+      terminal.dispose();
+      terminalRef.current = null;
+    };
+  }, []);
+
+  function writeTerminal(data: string) {
+    terminalRef.current?.write(data);
+  }
+
+  function run() {
+    if (!config || !selection.vm || !selection.service || !selection.action) return;
+    terminalRef.current?.reset();
+    terminalRef.current?.clear();
+    setRunning(true);
+    const socket = executionSocket(config.site, selection.vm, selection.service, selection.action);
+    socketRef.current = socket;
+
+    socket.onmessage = (event) => {
+      const message = JSON.parse(event.data);
+      if (message.type === "stdout" || message.type === "stderr") {
+        writeTerminal(message.data);
+      } else if (message.type === "meta") {
+        writeTerminal(`\r\n[meta] ${message.message}\r\n`);
+      } else if (message.type === "error") {
+        writeTerminal(`\r\n[error] ${message.message}\r\n`);
+      } else if (message.type === "exit") {
+        writeTerminal(`\r\n[exit] ${message.code}\r\n`);
+      }
+    };
+    socket.onerror = () => writeTerminal("\r\n[error] WebSocket failed\r\n");
+    socket.onclose = () => setRunning(false);
+  }
+
+  function stop() {
+    socketRef.current?.close();
+    setRunning(false);
+  }
+
+  return (
+    <section className="panel">
+      <div className="panel-title">Action Runner</div>
+      <p className="muted">
+        {canRun
+          ? `${config?.site} / ${selection.vm} / ${selection.service} / ${selection.action}`
+          : "Select an action to run it over SSH."}
+      </p>
+      <div className="button-row">
+        <button className="primary" disabled={!canRun || running} onClick={run}>
+          Run
+        </button>
+        <button disabled={!running} onClick={stop}>
+          Close Stream
+        </button>
+      </div>
+      <div className="terminal" ref={terminalHostRef} />
+    </section>
+  );
+}

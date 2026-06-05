@@ -1,0 +1,107 @@
+from __future__ import annotations
+
+import asyncio
+import re
+import shlex
+import time
+from typing import Any, Dict
+
+from fastapi import WebSocket
+
+from .config_store import load_config
+from .ssh_client import open_ssh_client
+
+
+Message = Dict[str, Any]
+SUDO_PROMPT_RE = re.compile(r"(?i)(\[sudo\]\s*)?password(?:\s+for\s+\S+)?\s*:")
+
+
+def _build_command(location: str, action: str) -> str:
+    return f"cd {shlex.quote(location or '.')} && bash -lc {shlex.quote(action)}"
+
+
+def _contains_sudo_prompt(buffer: str) -> bool:
+    return bool(SUDO_PROMPT_RE.search(buffer[-500:]))
+
+
+async def stream_action(
+    websocket: WebSocket,
+    site: str,
+    vm_name: str,
+    service_name: str,
+    action_name: str,
+) -> None:
+    config = load_config(site)
+    vm = config.vms[vm_name]
+    service = vm.services[service_name]
+    action = service.actions[action_name]
+    command = _build_command(service.location, action)
+
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[Message] = asyncio.Queue()
+
+    def publish(message: Message) -> None:
+        loop.call_soon_threadsafe(queue.put_nowait, message)
+
+    def run_remote_command() -> None:
+        client = None
+        try:
+            publish({"type": "meta", "message": f"connecting to {vm.user}@{vm.ip}:{vm.port}"})
+            client = open_ssh_client(vm)
+            publish({"type": "meta", "message": f"running: {command}"})
+
+            transport = client.get_transport()
+            if transport is None:
+                raise RuntimeError("SSH transport is not available")
+
+            channel = transport.open_session()
+            channel.get_pty()
+            channel.exec_command(command)
+
+            recent_output = ""
+            sudo_password_sent = False
+
+            while True:
+                emitted = False
+                if channel.recv_ready():
+                    data = channel.recv(4096).decode(errors="replace")
+                    publish({"type": "stdout", "data": data})
+                    recent_output = (recent_output + data)[-500:]
+                    if vm.password and not sudo_password_sent and _contains_sudo_prompt(recent_output):
+                        channel.send(f"{vm.password}\n")
+                        sudo_password_sent = True
+                    emitted = True
+                if channel.recv_stderr_ready():
+                    data = channel.recv_stderr(4096).decode(errors="replace")
+                    publish({"type": "stderr", "data": data})
+                    recent_output = (recent_output + data)[-500:]
+                    if vm.password and not sudo_password_sent and _contains_sudo_prompt(recent_output):
+                        channel.send(f"{vm.password}\n")
+                        sudo_password_sent = True
+                    emitted = True
+                if channel.exit_status_ready():
+                    while channel.recv_ready():
+                        publish({"type": "stdout", "data": channel.recv(4096).decode(errors="replace")})
+                    while channel.recv_stderr_ready():
+                        publish({"type": "stderr", "data": channel.recv_stderr(4096).decode(errors="replace")})
+                    publish({"type": "exit", "code": channel.recv_exit_status()})
+                    break
+                if not emitted:
+                    time.sleep(0.1)
+        except Exception as exc:
+            publish({"type": "error", "message": str(exc)})
+        finally:
+            if client is not None:
+                client.close()
+            publish({"type": "done"})
+
+    worker = asyncio.to_thread(run_remote_command)
+    task = asyncio.create_task(worker)
+    try:
+        while True:
+            message = await queue.get()
+            await websocket.send_json(message)
+            if message.get("type") == "done":
+                break
+    finally:
+        await task

@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+
+node_modules/
+dist/
+
+downloads/
+keys/
+configs/*.local.json
+.env

@@ -1,0 +1,402 @@
+import { useState } from "react";
+
+import type { ConfigSummary, Selection, SiteConfig } from "../types";
+
+interface Props {
+  summaries: ConfigSummary[];
+  config?: SiteConfig;
+  selection: Selection;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
+  onLoadSite: (site: string) => void;
+  onSelect: (selection: Selection) => void;
+  onChange: (config: SiteConfig) => void;
+}
+
+export function ConfigTree({
+  summaries,
+  config,
+  selection,
+  collapsed,
+  onToggleCollapsed,
+  onLoadSite,
+  onSelect,
+  onChange,
+}: Props) {
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+
+  function isExpanded(key: string) {
+    return expanded[key] ?? true;
+  }
+
+  function toggle(key: string) {
+    setExpanded((current) => ({ ...current, [key]: !isExpanded(key) }));
+  }
+
+  function addVm() {
+    if (!config) return;
+    const name = prompt("VM name");
+    if (!name) return;
+    onChange({
+      ...config,
+      vms: {
+        ...config.vms,
+        [name]: {
+          ip: "127.0.0.1",
+          user: "root",
+          port: 22,
+          password: "",
+          key: "",
+          services: {},
+        },
+      },
+    });
+    onSelect({ site: config.site, vm: name });
+  }
+
+  function renameVm(vmName: string) {
+    if (!config) return;
+    const name = prompt("New VM name", vmName);
+    if (!name || name === vmName) return;
+    if (config.vms[name]) {
+      alert(`VM "${name}" already exists.`);
+      return;
+    }
+    const { [vmName]: vmToRename, ...remainingVms } = config.vms;
+    onChange({
+      ...config,
+      vms: {
+        ...remainingVms,
+        [name]: vmToRename,
+      },
+    });
+    onSelect({ site: config.site, vm: name });
+  }
+
+  function addService(vmName: string) {
+    if (!config) return;
+    const vm = config.vms[vmName];
+    if (!vm) return;
+    const name = prompt("Service name");
+    if (!name) return;
+    onChange({
+      ...config,
+      vms: {
+        ...config.vms,
+        [vmName]: {
+          ...vm,
+          services: {
+            ...vm.services,
+            [name]: { location: ".", actions: {} },
+          },
+        },
+      },
+    });
+    onSelect({ site: config.site, vm: vmName, service: name });
+  }
+
+  function renameService(vmName: string, serviceName: string) {
+    if (!config) return;
+    const vm = config.vms[vmName];
+    if (!vm) return;
+    const name = prompt("New service name", serviceName);
+    if (!name || name === serviceName) return;
+    if (vm.services[name]) {
+      alert(`Service "${name}" already exists under VM "${vmName}".`);
+      return;
+    }
+    const { [serviceName]: serviceToRename, ...remainingServices } = vm.services;
+    onChange({
+      ...config,
+      vms: {
+        ...config.vms,
+        [vmName]: {
+          ...vm,
+          services: {
+            ...remainingServices,
+            [name]: serviceToRename,
+          },
+        },
+      },
+    });
+    onSelect({ site: config.site, vm: vmName, service: name });
+  }
+
+  function addAction(vmName: string, serviceName: string) {
+    if (!config) return;
+    const vm = config.vms[vmName];
+    const service = vm?.services[serviceName];
+    if (!vm || !service) return;
+    const name = prompt("Action name");
+    if (!name) return;
+    onChange({
+      ...config,
+      vms: {
+        ...config.vms,
+        [vmName]: {
+          ...vm,
+          services: {
+            ...vm.services,
+            [serviceName]: {
+              ...service,
+              actions: {
+                ...service.actions,
+                [name]: "echo hello",
+              },
+            },
+          },
+        },
+      },
+    });
+    onSelect({ site: config.site, vm: vmName, service: serviceName, action: name });
+  }
+
+  function renameAction(vmName: string, serviceName: string, actionName: string) {
+    if (!config) return;
+    const vm = config.vms[vmName];
+    const service = vm?.services[serviceName];
+    if (!vm || !service) return;
+    const name = prompt("New action name", actionName);
+    if (!name || name === actionName) return;
+    if (service.actions[name]) {
+      alert(`Action "${name}" already exists under service "${serviceName}".`);
+      return;
+    }
+    const { [actionName]: actionToRename, ...remainingActions } = service.actions;
+    onChange({
+      ...config,
+      vms: {
+        ...config.vms,
+        [vmName]: {
+          ...vm,
+          services: {
+            ...vm.services,
+            [serviceName]: {
+              ...service,
+              actions: {
+                ...remainingActions,
+                [name]: actionToRename,
+              },
+            },
+          },
+        },
+      },
+    });
+    onSelect({ site: config.site, vm: vmName, service: serviceName, action: name });
+  }
+
+  function deleteVm(vmName: string) {
+    if (!config || !confirm(`Delete VM "${vmName}"?`)) return;
+    const { [vmName]: _deleted, ...nextVms } = config.vms;
+    onChange({ ...config, vms: nextVms });
+    onSelect({ site: config.site });
+  }
+
+  function deleteService(vmName: string, serviceName: string) {
+    if (!config || !confirm(`Delete service "${serviceName}"?`)) return;
+    const vm = config.vms[vmName];
+    if (!vm) return;
+    const { [serviceName]: _deleted, ...nextServices } = vm.services;
+    onChange({
+      ...config,
+      vms: {
+        ...config.vms,
+        [vmName]: { ...vm, services: nextServices },
+      },
+    });
+    onSelect({ site: config.site, vm: vmName });
+  }
+
+  function deleteAction(vmName: string, serviceName: string, actionName: string) {
+    if (!config || !confirm(`Delete action "${actionName}"?`)) return;
+    const vm = config.vms[vmName];
+    const service = vm?.services[serviceName];
+    if (!vm || !service) return;
+    const { [actionName]: _deleted, ...nextActions } = service.actions;
+    onChange({
+      ...config,
+      vms: {
+        ...config.vms,
+        [vmName]: {
+          ...vm,
+          services: {
+            ...vm.services,
+            [serviceName]: { ...service, actions: nextActions },
+          },
+        },
+      },
+    });
+    onSelect({ site: config.site, vm: vmName, service: serviceName });
+  }
+
+  if (collapsed) {
+    return (
+      <aside className="panel tree-panel collapsed-tree-panel">
+        <button className="collapse-button" onClick={onToggleCollapsed} title="Expand menu">
+          ≡
+        </button>
+      </aside>
+    );
+  }
+
+  return (
+    <aside className="panel tree-panel">
+      <div className="panel-title">
+        Menu
+        <button className="small-button" onClick={onToggleCollapsed}>
+          Collapse
+        </button>
+      </div>
+      <div className="tree">
+        {summaries.map((summary) => {
+          const siteKey = `site:${summary.site}`;
+          const siteLoaded = config?.site === summary.site;
+          const siteOpen = siteLoaded && isExpanded(siteKey);
+          return (
+            <div key={summary.site} className="tree-group">
+              <div className={selection.site === summary.site && !selection.vm ? "tree-row active" : "tree-row"}>
+                <button className="disclosure" onClick={() => toggle(siteKey)} disabled={!siteLoaded}>
+                  {siteOpen ? "▾" : "▸"}
+                </button>
+                <button className="tree-label" onClick={() => onLoadSite(summary.site)}>
+                  Site: {summary.site}
+                  <small>
+                    {summary.vm_count} VM / {summary.action_count} actions
+                  </small>
+                </button>
+                {siteLoaded ? (
+                  <button className="small-button" onClick={addVm}>
+                    + VM
+                  </button>
+                ) : null}
+              </div>
+
+              {siteOpen ? (
+                <div className="tree-children">
+                  {Object.entries(config.vms).map(([vmName, vm]) => {
+                    const vmKey = `${siteKey}:vm:${vmName}`;
+                    const vmOpen = isExpanded(vmKey);
+                    return (
+                      <div key={vmName} className="tree-group">
+                        <div className={selection.vm === vmName && !selection.service ? "tree-row active" : "tree-row"}>
+                          <button className="disclosure" onClick={() => toggle(vmKey)}>
+                            {vmOpen ? "▾" : "▸"}
+                          </button>
+                          <button className="tree-label" onClick={() => onSelect({ site: config.site, vm: vmName })}>
+                            VM: {vmName}
+                          </button>
+                          <button className="small-button" onClick={() => addService(vmName)}>
+                            + Service
+                          </button>
+                          <button className="small-button" onClick={() => renameVm(vmName)}>
+                            Rename
+                          </button>
+                          <button className="small-button danger" onClick={() => deleteVm(vmName)}>
+                            Delete
+                          </button>
+                        </div>
+
+                        {vmOpen ? (
+                          <div className="tree-children">
+                            {Object.entries(vm.services).map(([serviceName, service]) => {
+                              const serviceKey = `${vmKey}:service:${serviceName}`;
+                              const serviceOpen = isExpanded(serviceKey);
+                              return (
+                                <div key={serviceName} className="tree-group">
+                                  <div
+                                    className={
+                                      selection.vm === vmName &&
+                                      selection.service === serviceName &&
+                                      !selection.action
+                                        ? "tree-row active"
+                                        : "tree-row"
+                                    }
+                                  >
+                                    <button className="disclosure" onClick={() => toggle(serviceKey)}>
+                                      {serviceOpen ? "▾" : "▸"}
+                                    </button>
+                                    <button
+                                      className="tree-label"
+                                      onClick={() =>
+                                        onSelect({ site: config.site, vm: vmName, service: serviceName })
+                                      }
+                                    >
+                                      Service: {serviceName}
+                                    </button>
+                                    <button className="small-button" onClick={() => addAction(vmName, serviceName)}>
+                                      + Action
+                                    </button>
+                                    <button
+                                      className="small-button"
+                                      onClick={() => renameService(vmName, serviceName)}
+                                    >
+                                      Rename
+                                    </button>
+                                    <button
+                                      className="small-button danger"
+                                      onClick={() => deleteService(vmName, serviceName)}
+                                    >
+                                      Delete
+                                    </button>
+                                  </div>
+
+                                  {serviceOpen ? (
+                                    <div className="tree-children">
+                                      {Object.keys(service.actions).map((actionName) => (
+                                        <div
+                                          className={
+                                            selection.vm === vmName &&
+                                            selection.service === serviceName &&
+                                            selection.action === actionName
+                                              ? "tree-row active"
+                                              : "tree-row"
+                                          }
+                                          key={actionName}
+                                        >
+                                          <span className="tree-leaf-spacer" />
+                                          <button
+                                            className="tree-label"
+                                            onClick={() =>
+                                              onSelect({
+                                                site: config.site,
+                                                vm: vmName,
+                                                service: serviceName,
+                                                action: actionName,
+                                              })
+                                            }
+                                          >
+                                            Action: {actionName}
+                                          </button>
+                                          <button
+                                            className="small-button"
+                                            onClick={() => renameAction(vmName, serviceName, actionName)}
+                                          >
+                                            Rename
+                                          </button>
+                                          <button
+                                            className="small-button danger"
+                                            onClick={() => deleteAction(vmName, serviceName, actionName)}
+                                          >
+                                            Delete
+                                          </button>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ) : null}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    </aside>
+  );
+}

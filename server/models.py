@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+from typing import Dict, Optional
+
+from pydantic import BaseModel, Field
+
+
+class ServiceConfig(BaseModel):
+    location: str = Field(default=".", description="Remote working directory for actions")
+    actions: Dict[str, str] = Field(default_factory=dict)
+
+
+class VMConfig(BaseModel):
+    ip: str
+    user: str
+    port: int = 22
+    password: Optional[str] = None
+    key: Optional[str] = None
+    services: Dict[str, ServiceConfig] = Field(default_factory=dict)
+
+
+class SiteConfig(BaseModel):
+    site: str
+    vms: Dict[str, VMConfig] = Field(default_factory=dict)
+
+
+class ConfigSummary(BaseModel):
+    site: str
+    vm_count: int
+    service_count: int
+    action_count: int
+
+
+class ExecuteRequest(BaseModel):
+    site: str
+    vm: str
+    service: str
+    action: str
+
+
+class SftpListRequest(BaseModel):
+    site: str
+    vm: str
+    path: str = "."
+
+
+class SftpDownloadRequest(BaseModel):
+    site: str
+    vm: str
+    remote_path: str
+    local_name: Optional[str] = None
+
+
+class SftpEntry(BaseModel):
+    name: str
+    path: str
+    is_dir: bool
+    size: int
+    modified_at: Optional[int] = None
+
+
+class DownloadResult(BaseModel):
+    local_path: str
+    size: int

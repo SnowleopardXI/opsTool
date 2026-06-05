@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import List
+
+from .models import ConfigSummary, SiteConfig
+
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+CONFIG_DIR = ROOT_DIR / "configs"
+
+_SAFE_SITE_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+
+class ConfigStoreError(ValueError):
+    pass
+
+
+def ensure_config_dir() -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _validate_site_name(site: str) -> str:
+    if not site or not _SAFE_SITE_RE.match(site):
+        raise ConfigStoreError("site must contain only letters, numbers, dot, dash, or underscore")
+    return site
+
+
+def _site_path(site: str) -> Path:
+    return CONFIG_DIR / f"{_validate_site_name(site)}.json"
+
+
+def list_configs() -> List[ConfigSummary]:
+    ensure_config_dir()
+    configs: List[ConfigSummary] = []
+    for path in sorted(CONFIG_DIR.glob("*.json")):
+        cfg = load_config(path.stem)
+        service_count = sum(len(vm.services) for vm in cfg.vms.values())
+        action_count = sum(
+            len(service.actions)
+            for vm in cfg.vms.values()
+            for service in vm.services.values()
+        )
+        configs.append(
+            ConfigSummary(
+                site=cfg.site,
+                vm_count=len(cfg.vms),
+                service_count=service_count,
+                action_count=action_count,
+            )
+        )
+    return configs
+
+
+def load_config(site: str) -> SiteConfig:
+    ensure_config_dir()
+    path = _site_path(site)
+    if not path.exists():
+        raise FileNotFoundError(f"config for site '{site}' does not exist")
+    with path.open("r", encoding="utf-8") as fp:
+        data = json.load(fp)
+    return SiteConfig.model_validate(data)
+
+
+def save_config(config: SiteConfig) -> SiteConfig:
+    ensure_config_dir()
+    _validate_site_name(config.site)
+    path = _site_path(config.site)
+    payload = config.model_dump(mode="json", exclude_none=True)
+    with path.open("w", encoding="utf-8") as fp:
+        json.dump(payload, fp, ensure_ascii=False, indent=2)
+        fp.write("\n")
+    return config
+
+
+def delete_config(site: str) -> None:
+    path = _site_path(site)
+    if not path.exists():
+        raise FileNotFoundError(f"config for site '{site}' does not exist")
+    path.unlink()
