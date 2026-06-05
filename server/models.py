@@ -1,13 +1,18 @@
 from __future__ import annotations
 
-from typing import Dict, Optional
+from typing import Dict, Optional, Union
 
 from pydantic import BaseModel, Field
 
 
+class ActionConfig(BaseModel):
+    script: str = ""
+    variables: Dict[str, str] = Field(default_factory=dict)
+
+
 class ServiceConfig(BaseModel):
     location: str = Field(default=".", description="Remote working directory for actions")
-    actions: Dict[str, str] = Field(default_factory=dict)
+    actions: Dict[str, Union[str, ActionConfig]] = Field(default_factory=dict)
 
 
 class VMConfig(BaseModel):

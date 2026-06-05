@@ -97,6 +97,12 @@ http://127.0.0.1:5173
         "service1": {
           "location": "/data/service1",
           "actions": {
+            "deploy": {
+              "script": "deploy --version {{version}}",
+              "variables": {
+                "version": "1.0.0"
+              }
+            },
             "status": "pwd && ls -la"
           }
         }
@@ -111,6 +117,10 @@ http://127.0.0.1:5173
 后端连接 SSH 时会优先把 `key` 当作 base64 私钥解析并用于登录；如果解析失败，会兼容旧行为，把 `key` 当作本地 key 文件路径使用。key 登录不可用时，后端才会尝试使用 `password` 做 SSH 密码登录。
 
 如果远程命令执行过程中出现 `sudo` 密码提示，后端会默认使用同一个 VM 的 `password` 自动输入 sudo 密码。
+
+`actions` 可以继续使用字符串，也可以使用对象来配置变量。对象格式包含 `script` 和 `variables`。执行时页面会根据 `variables` 弹出输入框，最终把变量值注入到脚本中的 `{{variableName}}` 占位符。
+
+变量值会在后端按 shell 参数进行转义后注入，适合放在命令参数位置，例如 `deploy --version {{version}}`。
 
 `actions` 会作为 bash 命令或脚本内容执行，执行前会先进入对应 service 的 `location` 目录。
 

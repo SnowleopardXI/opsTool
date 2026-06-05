@@ -10,8 +10,13 @@
                 "service1": {
                     "location": "/data/service1",
                     "actions": {
-                        "start": "start service1",
-                        "stop": "stop service1",
+                        "deploy": {
+                            "script": "deploy --version {{version}} --env {{env}}",
+                            "variables": {
+                                "version": "1.0.0",
+                                "env": "prod"
+                            }
+                        },
                         "restart": "restart service1"
                     }
                 },

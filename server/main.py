@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Annotated
 
@@ -124,9 +125,15 @@ async def sftp_download(request: SftpDownloadRequest) -> DownloadResult:
 async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, action: str) -> None:
     await websocket.accept()
     try:
-        await stream_action(websocket, site, vm, service, action)
+        raw_variables = websocket.query_params.get("variables", "{}")
+        variables = json.loads(raw_variables)
+        if not isinstance(variables, dict):
+            variables = {}
+        await stream_action(websocket, site, vm, service, action, {str(k): str(v) for k, v in variables.items()})
     except WebSocketDisconnect:
         return
+    except json.JSONDecodeError as exc:
+        await websocket.send_json({"type": "error", "message": f"Invalid variables JSON: {exc}"})
     except (FileNotFoundError, KeyError) as exc:
         await websocket.send_json({"type": "error", "message": str(exc)})
     except Exception as exc:

@@ -141,7 +141,7 @@ export function ConfigTree({
               ...service,
               actions: {
                 ...service.actions,
-                [name]: "echo hello",
+                [name]: { script: "echo hello", variables: {} },
               },
             },
           },

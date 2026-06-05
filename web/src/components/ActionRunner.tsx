@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
+import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 
+import { getActionVariables } from "../actionConfig";
 import { executionSocket } from "../api";
 import type { Selection, SiteConfig } from "../types";
 
@@ -15,6 +17,7 @@ export function ActionRunner({ config, selection }: Props) {
   const socketRef = useRef<WebSocket | null>(null);
   const terminalHostRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
+  const fitAddonRef = useRef<FitAddon | null>(null);
 
   const canRun = Boolean(config && selection.vm && selection.service && selection.action);
 
@@ -26,21 +29,31 @@ export function ActionRunner({ config, selection }: Props) {
       cursorBlink: true,
       fontFamily: '"SFMono-Regular", Consolas, monospace',
       fontSize: 13,
-      rows: 18,
       scrollback: 5000,
       theme: {
         background: "#0f172a",
         foreground: "#d1fae5",
       },
     });
+    const fitAddon = new FitAddon();
+    terminal.loadAddon(fitAddon);
     terminal.open(terminalHostRef.current);
+    fitAddon.fit();
     terminal.write("SSH output will appear here.\r\n");
     terminalRef.current = terminal;
+    fitAddonRef.current = fitAddon;
+
+    const observer = new ResizeObserver(() => {
+      fitAddon.fit();
+    });
+    observer.observe(terminalHostRef.current);
 
     return () => {
+      observer.disconnect();
       socketRef.current?.close();
       terminal.dispose();
       terminalRef.current = null;
+      fitAddonRef.current = null;
     };
   }, []);
 
@@ -50,10 +63,20 @@ export function ActionRunner({ config, selection }: Props) {
 
   function run() {
     if (!config || !selection.vm || !selection.service || !selection.action) return;
+    const action = config.vms[selection.vm]?.services[selection.service]?.actions[selection.action];
+    const variableDefaults = getActionVariables(action);
+    const variables: Record<string, string> = {};
+    for (const [name, defaultValue] of Object.entries(variableDefaults)) {
+      const value = prompt(`Value for ${name}`, defaultValue);
+      if (value === null) return;
+      variables[name] = value;
+    }
+
     terminalRef.current?.reset();
     terminalRef.current?.clear();
+    fitAddonRef.current?.fit();
     setRunning(true);
-    const socket = executionSocket(config.site, selection.vm, selection.service, selection.action);
+    const socket = executionSocket(config.site, selection.vm, selection.service, selection.action, variables);
     socketRef.current = socket;
 
     socket.onmessage = (event) => {
@@ -72,9 +95,11 @@ export function ActionRunner({ config, selection }: Props) {
     socket.onclose = () => setRunning(false);
   }
 
-  function stop() {
-    socketRef.current?.close();
-    setRunning(false);
+  function interrupt() {
+    if (socketRef.current?.readyState === WebSocket.OPEN) {
+      socketRef.current.send(JSON.stringify({ type: "interrupt" }));
+      writeTerminal("\r\n[meta] sent Ctrl+C\r\n");
+    }
   }
 
   return (
@@ -89,8 +114,8 @@ export function ActionRunner({ config, selection }: Props) {
         <button className="primary" disabled={!canRun || running} onClick={run}>
           Run
         </button>
-        <button disabled={!running} onClick={stop}>
-          Close Stream
+        <button disabled={!running} onClick={interrupt}>
+          Send Ctrl+C
         </button>
       </div>
       <div className="terminal" ref={terminalHostRef} />

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 import shlex
+import threading
 import time
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
-from fastapi import WebSocket
+from fastapi import WebSocket, WebSocketDisconnect
 
 from .config_store import load_config
 from .ssh_client import open_ssh_client
@@ -14,10 +16,34 @@ from .ssh_client import open_ssh_client
 
 Message = Dict[str, Any]
 SUDO_PROMPT_RE = re.compile(r"(?i)(\[sudo\]\s*)?password(?:\s+for\s+\S+)?\s*:")
+VARIABLE_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 
 
-def _build_command(location: str, action: str) -> str:
-    return f"cd {shlex.quote(location or '.')} && bash -lc {shlex.quote(action)}"
+def _action_script(action: Any) -> str:
+    if isinstance(action, str):
+        return action
+    return getattr(action, "script", "")
+
+
+def _action_variables(action: Any) -> Dict[str, str]:
+    if isinstance(action, str):
+        return {}
+    return dict(getattr(action, "variables", {}) or {})
+
+
+def _render_script(script: str, defaults: Dict[str, str], values: Dict[str, str]) -> str:
+    merged = {**defaults, **values}
+
+    def replace(match: re.Match[str]) -> str:
+        value = merged.get(match.group(1), "")
+        return shlex.quote(str(value))
+
+    return VARIABLE_RE.sub(replace, script)
+
+
+def _build_command(location: str, action: Any, variables: Dict[str, str]) -> str:
+    script = _render_script(_action_script(action), _action_variables(action), variables)
+    return f"cd {shlex.quote(location or '.')} && bash -lc {shlex.quote(script)}"
 
 
 def _contains_sudo_prompt(buffer: str) -> bool:
@@ -30,15 +56,17 @@ async def stream_action(
     vm_name: str,
     service_name: str,
     action_name: str,
+    variables: Optional[Dict[str, str]] = None,
 ) -> None:
     config = load_config(site)
     vm = config.vms[vm_name]
     service = vm.services[service_name]
     action = service.actions[action_name]
-    command = _build_command(service.location, action)
+    command = _build_command(service.location, action, variables or {})
 
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[Message] = asyncio.Queue()
+    interrupt_event = threading.Event()
 
     def publish(message: Message) -> None:
         loop.call_soon_threadsafe(queue.put_nowait, message)
@@ -63,6 +91,10 @@ async def stream_action(
 
             while True:
                 emitted = False
+                if interrupt_event.is_set():
+                    channel.send("\x03")
+                    publish({"type": "meta", "message": "sent Ctrl+C"})
+                    interrupt_event.clear()
                 if channel.recv_ready():
                     data = channel.recv(4096).decode(errors="replace")
                     publish({"type": "stdout", "data": data})
@@ -97,6 +129,17 @@ async def stream_action(
 
     worker = asyncio.to_thread(run_remote_command)
     task = asyncio.create_task(worker)
+
+    async def receive_control_messages() -> None:
+        try:
+            while not task.done():
+                message = await websocket.receive_json()
+                if message.get("type") == "interrupt":
+                    interrupt_event.set()
+        except WebSocketDisconnect:
+            interrupt_event.set()
+
+    receiver_task = asyncio.create_task(receive_control_messages())
     try:
         while True:
             message = await queue.get()
@@ -104,4 +147,7 @@ async def stream_action(
             if message.get("type") == "done":
                 break
     finally:
+        receiver_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await receiver_task
         await task

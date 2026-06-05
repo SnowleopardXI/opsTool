@@ -268,6 +268,39 @@ textarea {
   grid-column: 1 / -1;
 }
 
+.subsection-title {
+  align-items: center;
+  display: flex;
+  font-weight: 700;
+  gap: 10px;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.variable-editor {
+  border-top: 1px solid #e6edf5;
+  padding-top: 12px;
+}
+
+.variable-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.variable-row {
+  align-items: center;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(120px, 180px) 1fr auto;
+}
+
+.variable-name {
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
 .status {
   border-radius: 999px;
   color: #16a34a;
@@ -283,9 +316,12 @@ textarea {
   background: #0f172a;
   border-radius: 12px;
   color: #d1fae5;
-  min-height: 260px;
+  height: min(56vh, 640px);
+  max-height: calc(100vh - 220px);
+  min-height: 380px;
   overflow: auto;
   padding: 14px;
+  resize: vertical;
 }
 
 .terminal .xterm {

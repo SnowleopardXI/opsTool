@@ -1,6 +1,13 @@
+export interface ActionConfig {
+  script: string;
+  variables: Record<string, string>;
+}
+
+export type ActionValue = string | ActionConfig;
+
 export interface ServiceConfig {
   location: string;
-  actions: Record<string, string>;
+  actions: Record<string, ActionValue>;
 }
 
 export interface VMConfig {

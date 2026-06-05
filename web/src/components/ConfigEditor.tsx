@@ -1,3 +1,4 @@
+import { getActionScript, getActionVariables, withActionScript, withActionVariables } from "../actionConfig";
 import type { Selection, SiteConfig, VMConfig } from "../types";
 
 interface Props {
@@ -33,6 +34,8 @@ export function ConfigEditor({
   const selectedVm = selection.vm ? currentConfig.vms[selection.vm] : undefined;
   const selectedService =
     selectedVm && selection.service ? selectedVm.services[selection.service] : undefined;
+  const selectedAction =
+    selectedService && selection.action ? selectedService.actions[selection.action] : undefined;
 
   function update(next: SiteConfig) {
     onChange({ ...next, vms: { ...next.vms } });
@@ -90,12 +93,71 @@ export function ConfigEditor({
             ...selectedVm.services,
             [selection.service]: {
               ...selectedService,
-              actions: { ...selectedService.actions, [selection.action]: value },
+              actions: {
+                ...selectedService.actions,
+                [selection.action]: withActionScript(selectedAction, value),
+              },
             },
           },
         },
       },
     });
+  }
+
+  function updateActionVariables(variables: Record<string, string>) {
+    if (!selection.vm || !selectedVm || !selection.service || !selectedService || !selection.action) return;
+    update({
+      ...currentConfig,
+      vms: {
+        ...currentConfig.vms,
+        [selection.vm]: {
+          ...selectedVm,
+          services: {
+            ...selectedVm.services,
+            [selection.service]: {
+              ...selectedService,
+              actions: {
+                ...selectedService.actions,
+                [selection.action]: withActionVariables(selectedAction, variables),
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  function addActionVariable() {
+    const name = prompt("Variable name");
+    if (!name) return;
+    const variables = getActionVariables(selectedAction);
+    if (variables[name] !== undefined) {
+      alert(`Variable "${name}" already exists.`);
+      return;
+    }
+    updateActionVariables({ ...variables, [name]: "" });
+  }
+
+  function renameActionVariable(oldName: string) {
+    const newName = prompt("New variable name", oldName);
+    if (!newName || newName === oldName) return;
+    const variables = getActionVariables(selectedAction);
+    if (variables[newName] !== undefined) {
+      alert(`Variable "${newName}" already exists.`);
+      return;
+    }
+    const { [oldName]: value, ...remaining } = variables;
+    updateActionVariables({ ...remaining, [newName]: value });
+  }
+
+  function updateActionVariableDefault(name: string, value: string) {
+    updateActionVariables({ ...getActionVariables(selectedAction), [name]: value });
+  }
+
+  function deleteActionVariable(name: string) {
+    const variables = getActionVariables(selectedAction);
+    const { [name]: _deleted, ...remaining } = variables;
+    updateActionVariables(remaining);
   }
 
   return (
@@ -173,11 +235,40 @@ export function ConfigEditor({
           <label className="full-width">
             Bash Action
             <textarea
-              value={selectedService.actions[selection.action] ?? ""}
+              value={getActionScript(selectedAction)}
               onChange={(event) => updateAction(event.target.value)}
               rows={8}
+              placeholder="Use {{variableName}} placeholders to inject action variables."
             />
           </label>
+        ) : null}
+        {selectedService && selection.action ? (
+          <div className="full-width variable-editor">
+            <div className="subsection-title">
+              Action Variables
+              <button type="button" className="small-button" onClick={addActionVariable}>
+                + Variable
+              </button>
+            </div>
+            <p className="muted">Use variables in scripts with placeholders like {"{{version}}"}.</p>
+            <div className="variable-list">
+              {Object.entries(getActionVariables(selectedAction)).map(([name, value]) => (
+                <div className="variable-row" key={name}>
+                  <button type="button" className="variable-name" onClick={() => renameActionVariable(name)}>
+                    {name}
+                  </button>
+                  <input
+                    value={value}
+                    onChange={(event) => updateActionVariableDefault(name, event.target.value)}
+                    placeholder="Default value"
+                  />
+                  <button type="button" className="small-button danger" onClick={() => deleteActionVariable(name)}>
+                    Delete
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
         ) : null}
       </div>
     </section>
