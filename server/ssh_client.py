@@ -2,8 +2,14 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 from io import StringIO
+import os
 from pathlib import Path
+import shutil
+import stat
+import subprocess
+import tempfile
 from typing import Optional
 
 import paramiko
@@ -12,6 +18,13 @@ from .models import VMConfig
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+
+
+def _normalize_secret(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    value = value.strip()
+    return value or None
 
 
 def _normalize_key_text(key: str) -> str:
@@ -59,17 +72,7 @@ def _decode_embedded_key(key: str) -> Optional[str]:
     return decoded
 
 
-def _load_key_from_json(key: Optional[str], passphrase: Optional[str]) -> Optional[paramiko.PKey]:
-    if not key:
-        return None
-
-    decoded = _decode_embedded_key(key)
-    if decoded is None:
-        return None
-
-    if "PRIVATE KEY" not in decoded:
-        return None
-
+def _parse_private_key(decoded: str, passphrase: Optional[str]) -> tuple[Optional[paramiko.PKey], list[str]]:
     key_classes = [
         key_class
         for key_class in (
@@ -84,15 +87,76 @@ def _load_key_from_json(key: Optional[str], passphrase: Optional[str]) -> Option
     errors = []
     for key_class in key_classes:
         try:
-            return key_class.from_private_key(StringIO(decoded), password=passphrase)
+            return key_class.from_private_key(StringIO(decoded), password=passphrase), errors
         except Exception as exc:
             errors.append(str(exc))
+    return None, errors
 
-    raise ValueError(f"Unable to parse base64 SSH private key: {'; '.join(errors)}")
+
+def _rewrite_private_key(decoded: str, passphrase: Optional[str]) -> Optional[str]:
+    ssh_keygen = shutil.which("ssh-keygen")
+    if not ssh_keygen:
+        return None
+
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        newline="\n",
+        prefix="maintain-tool-key-",
+        dir=ROOT_DIR,
+        delete=False,
+    ) as temp_file:
+        temp_file.write(decoded)
+        key_path = Path(temp_file.name)
+
+    try:
+        key_path.write_text(decoded, encoding="utf-8", newline="\n")
+        os.chmod(key_path, stat.S_IRUSR | stat.S_IWUSR)
+        result = subprocess.run(
+            [ssh_keygen, "-p", "-P", passphrase or "", "-N", passphrase or "", "-m", "PEM", "-f", str(key_path)],
+            capture_output=True,
+            text=True,
+            input="\n\n",
+            check=False,
+        )
+        if result.returncode != 0:
+            return None
+        return key_path.read_text(encoding="utf-8")
+    finally:
+        with contextlib.suppress(OSError):
+            key_path.unlink()
+
+
+def _load_key_from_json(key: Optional[str], passphrase: Optional[str]) -> Optional[paramiko.PKey]:
+    if not key:
+        return None
+
+    passphrase = _normalize_secret(passphrase)
+
+    decoded = _decode_embedded_key(key)
+    if decoded is None:
+        return None
+
+    if "PRIVATE KEY" not in decoded:
+        return None
+
+    parsed_key, errors = _parse_private_key(decoded, passphrase)
+    if parsed_key is not None:
+        return parsed_key
+
+    rewritten = _rewrite_private_key(decoded, passphrase)
+    if rewritten is not None:
+        parsed_key, rewritten_errors = _parse_private_key(rewritten, passphrase)
+        if parsed_key is not None:
+            return parsed_key
+        errors.extend(rewritten_errors)
+
+    raise ValueError(f"Unable to parse embedded SSH private key: {'; '.join(errors)}")
 
 
 def _connect_with_key(vm: VMConfig) -> Optional[paramiko.SSHClient]:
-    pkey = _load_key_from_json(vm.key, vm.password)
+    password = _normalize_secret(vm.password)
+    pkey = _load_key_from_json(vm.key, password)
     key_filename = None if pkey else _resolve_key_path(vm.key)
     if not pkey and not key_filename:
         return None
@@ -104,7 +168,7 @@ def _connect_with_key(vm: VMConfig) -> Optional[paramiko.SSHClient]:
         port=vm.port,
         username=vm.user,
         password=None,
-        passphrase=vm.password,
+        passphrase=password,
         pkey=pkey,
         key_filename=key_filename,
         look_for_keys=False,
@@ -117,7 +181,8 @@ def _connect_with_key(vm: VMConfig) -> Optional[paramiko.SSHClient]:
 
 
 def _connect_with_password(vm: VMConfig) -> paramiko.SSHClient:
-    if not vm.password:
+    password = _normalize_secret(vm.password)
+    if password is None:
         raise ValueError("SSH password is not configured and key authentication failed")
 
     client = paramiko.SSHClient()
@@ -126,7 +191,7 @@ def _connect_with_password(vm: VMConfig) -> paramiko.SSHClient:
         hostname=vm.ip,
         port=vm.port,
         username=vm.user,
-        password=vm.password,
+        password=password,
         look_for_keys=False,
         allow_agent=False,
         timeout=15,
