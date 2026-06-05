@@ -118,9 +118,19 @@ http://127.0.0.1:5173
 
 如果远程命令执行过程中出现 `sudo` 密码提示，后端会默认使用同一个 VM 的 `password` 自动输入 sudo 密码。
 
-`actions` 可以继续使用字符串，也可以使用对象来配置变量。对象格式包含 `script` 和 `variables`。执行时页面会根据 `variables` 弹出输入框，最终把变量值注入到脚本中的 `{{variableName}}` 占位符。
+`actions` 可以继续使用字符串，也可以使用对象来配置变量。对象格式包含 `script` 和 `variables`。执行时会直接使用 `variables` 中配置的默认值，并把变量值注入到脚本中的 `{{variableName}}` 占位符。
 
 变量值会在后端按 shell 参数进行转义后注入，适合放在命令参数位置，例如 `deploy --version {{version}}`。
+
+如果要把平台变量赋值给 sh/bash 脚本里的变量，可以这样写：
+
+```bash
+VERSION={{version}}
+ENV={{env}}
+./deploy.sh "$VERSION" "$ENV"
+```
+
+后端实际执行前会把 `{{version}}`、`{{env}}` 替换为 JSON 中对应变量的值。
 
 `actions` 会作为 bash 命令或脚本内容执行，执行前会先进入对应 service 的 `location` 目录。
 

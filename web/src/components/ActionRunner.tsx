@@ -66,13 +66,7 @@ export function ActionRunner({ config, selection }: Props) {
   function run() {
     if (!config || !selection.vm || !selection.service || !selection.action) return;
     const action = config.vms[selection.vm]?.services[selection.service]?.actions[selection.action];
-    const variableDefaults = getActionVariables(action);
-    const variables: Record<string, string> = {};
-    for (const [name, defaultValue] of Object.entries(variableDefaults)) {
-      const value = prompt(`Value for ${name}`, defaultValue);
-      if (value === null) return;
-      variables[name] = value;
-    }
+    const variables = getActionVariables(action);
 
     terminalRef.current?.reset();
     terminalRef.current?.clear();
