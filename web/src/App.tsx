@@ -96,7 +96,7 @@ export function App() {
     <main className="app-shell">
       <header className="app-header">
         <div>
-          <h1>Remote Ops Tool</h1>
+          <h1>Ops Tool</h1>
           <p>Maintain JSON configs, run SSH actions, and download remote data with SFTP.</p>
         </div>
         <div className="header-actions">

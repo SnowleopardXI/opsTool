@@ -1,4 +1,4 @@
-# Remote Ops Tool
+# Ops Tool
 
 一个本地运行的 Web 远程运维工具，用于维护远程操作 JSON、通过 SSH 执行动作、实时显示命令输出，并通过 SFTP 下载远程文件。
 
@@ -8,8 +8,8 @@
 - 在浏览器中新增、编辑、保存 JSON 配置，配置文件保存在 `configs/`。
 - 通过本地 Python FastAPI 后端调用 SSH，不在浏览器中保存或执行 SSH 逻辑。
 - VM 支持上传 SSH 私钥，前端会转成 base64 保存到 JSON 的 `key` 字段。
-- SSH 执行日志通过 WebSocket 实时输出到页面。
-- 支持 SFTP 浏览远程目录，并下载文件到本地 `downloads/`。
+- SSH 执行日志通过 WebSocket 实时输出到独立可交互 Console 窗口。
+- 支持在独立浏览器窗口中浏览远程 SFTP 目录，上传、下载、重命名远程文件，并显示传输进度。
 
 ## 部署方式
 
@@ -20,7 +20,7 @@
 - Web 页面静态资源。
 - 配置管理 API。
 - SSH 实时执行 WebSocket。
-- SFTP 浏览和下载接口。
+- SFTP 浏览和浏览器下载接口。
 
 ### 1. 安装 Python 依赖
 

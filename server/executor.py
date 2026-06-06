@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import queue as thread_queue
 import re
 import shlex
 import threading
@@ -66,6 +67,7 @@ async def stream_action(
 
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[Message] = asyncio.Queue()
+    input_queue: thread_queue.Queue[str] = thread_queue.Queue()
     interrupt_event = threading.Event()
 
     def publish(message: Message) -> None:
@@ -91,6 +93,12 @@ async def stream_action(
 
             while True:
                 emitted = False
+                while True:
+                    try:
+                        data = input_queue.get_nowait()
+                    except thread_queue.Empty:
+                        break
+                    channel.send(data)
                 if interrupt_event.is_set():
                     channel.send("\x03")
                     publish({"type": "meta", "message": "sent Ctrl+C"})
@@ -136,6 +144,10 @@ async def stream_action(
                 message = await websocket.receive_json()
                 if message.get("type") == "interrupt":
                     interrupt_event.set()
+                elif message.get("type") == "input":
+                    data = message.get("data")
+                    if isinstance(data, str):
+                        input_queue.put(data)
         except WebSocketDisconnect:
             interrupt_event.set()
 

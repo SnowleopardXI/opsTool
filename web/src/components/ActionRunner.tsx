@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
-import "@xterm/xterm/css/xterm.css";
+import xtermStyles from "@xterm/xterm/css/xterm.css?inline";
 
 import { getActionVariables } from "../actionConfig";
 import { executionSocket } from "../api";
@@ -12,69 +12,324 @@ interface Props {
   selection: Selection;
 }
 
+type ConsoleState = "closed" | "opening" | "ready" | "running" | "finished";
+
+const RUN_COOLDOWN_MS = 10_000;
+
+const consoleStateText: Record<ConsoleState, string> = {
+  closed: "Closed",
+  opening: "Opening",
+  ready: "Ready",
+  running: "Running",
+  finished: "Finished",
+};
+
+const darkConsoleTheme = {
+  background: "#0f172a",
+  foreground: "#d1fae5",
+};
+
+const lightConsoleTheme = {
+  background: "#f8fafc",
+  foreground: "#18202a",
+};
+
+function getConsoleTerminalTheme(prefersDark: boolean) {
+  return prefersDark ? darkConsoleTheme : lightConsoleTheme;
+}
+
 export function ActionRunner({ config, selection }: Props) {
   const [running, setRunning] = useState(false);
+  const [consoleState, setConsoleState] = useState<ConsoleState>("closed");
+  const [consoleMessage, setConsoleMessage] = useState("");
+  const [cooldownUntil, setCooldownUntil] = useState(0);
+  const [now, setNow] = useState(Date.now());
   const socketRef = useRef<WebSocket | null>(null);
-  const terminalHostRef = useRef<HTMLDivElement | null>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
+  const consoleWindowRef = useRef<Window | null>(null);
+  const consoleCleanupRef = useRef<() => void>(() => undefined);
+  const consoleCloseTimerRef = useRef<number | null>(null);
 
   const canRun = Boolean(config && selection.vm && selection.service && selection.action);
+  const cooldownRemaining = Math.max(0, Math.ceil((cooldownUntil - now) / 1000));
+  const coolingDown = cooldownRemaining > 0;
+  const runButtonText = running
+    ? cooldownRemaining > 0
+      ? `Running (${cooldownRemaining}s)`
+      : "Running"
+    : cooldownRemaining > 0
+      ? `Run in ${cooldownRemaining}s`
+      : "Run in Console";
 
   useEffect(() => {
-    if (!terminalHostRef.current || terminalRef.current) return;
+    if (!cooldownUntil) return;
 
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, [cooldownUntil]);
+
+  useEffect(() => {
+    if (cooldownUntil > 0 && cooldownUntil <= now) {
+      setCooldownUntil(0);
+    }
+  }, [cooldownUntil, now]);
+
+  useEffect(() => {
+    return () => {
+      socketRef.current?.close();
+      disposeConsole(true);
+    };
+  }, []);
+
+  function stopConsoleCloseTimer() {
+    if (consoleCloseTimerRef.current !== null) {
+      window.clearInterval(consoleCloseTimerRef.current);
+      consoleCloseTimerRef.current = null;
+    }
+  }
+
+  function disposeConsole(closeWindow = false) {
+    stopConsoleCloseTimer();
+    try {
+      consoleCleanupRef.current();
+    } catch {
+      // The popout document may already be gone.
+    }
+    consoleCleanupRef.current = () => undefined;
+
+    try {
+      terminalRef.current?.dispose();
+    } catch {
+      // Disposing after a manual window close can throw in some browsers.
+    }
+    terminalRef.current = null;
+    fitAddonRef.current = null;
+
+    const consoleWindow = consoleWindowRef.current;
+    if (closeWindow && consoleWindow && !consoleWindow.closed) {
+      consoleWindow.close();
+    }
+    consoleWindowRef.current = null;
+  }
+
+  function ensureConsoleWindow(title: string) {
+    const currentWindow = consoleWindowRef.current;
+    if (currentWindow && !currentWindow.closed && terminalRef.current) {
+      currentWindow.document.title = `Console - ${title}`;
+      const subtitle = currentWindow.document.getElementById("console-subtitle");
+      if (subtitle) subtitle.textContent = title;
+      currentWindow.focus();
+      return true;
+    }
+
+    disposeConsole(false);
+    setConsoleState("opening");
+    const consoleWindow = window.open("", "maintain-tool-console", "popup,width=1000,height=640");
+    if (!consoleWindow) {
+      setConsoleState("closed");
+      setConsoleMessage("Console popup was blocked. Allow popups for this site and try again.");
+      return false;
+    }
+
+    consoleWindowRef.current = consoleWindow;
+    consoleWindow.document.open();
+    consoleWindow.document.write(`<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+  </head>
+  <body>
+    <header class="console-header">
+      <strong>Remote Console</strong>
+      <span id="console-subtitle"></span>
+    </header>
+    <main class="console-shell">
+      <div id="terminal-root" class="terminal-root"></div>
+    </main>
+  </body>
+</html>`);
+    consoleWindow.document.close();
+  consoleWindow.document.title = `Console - ${title}`;
+
+    const style = consoleWindow.document.createElement("style");
+    style.textContent = xtermStyles;
+    consoleWindow.document.head.appendChild(style);
+
+    const shellStyle = consoleWindow.document.createElement("style");
+    shellStyle.textContent = `
+      :root {
+        color-scheme: light dark;
+        --console-bg: #f8fafc;
+        --console-border: #cfd8e3;
+        --console-header-bg: #ffffff;
+        --console-muted: #667085;
+        --console-text: #18202a;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --console-bg: #0f172a;
+          --console-border: #334155;
+          --console-header-bg: #111827;
+          --console-muted: #94a3b8;
+          --console-text: #d1fae5;
+        }
+      }
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        background: var(--console-bg);
+        color: var(--console-text);
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      .console-header {
+        align-items: center;
+        background: var(--console-header-bg);
+        border-bottom: 1px solid var(--console-border);
+        display: flex;
+        gap: 12px;
+        height: 44px;
+        padding: 0 14px;
+      }
+      #console-subtitle {
+        color: var(--console-muted);
+        font-size: 13px;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .console-shell {
+        height: calc(100% - 44px);
+        padding: 12px;
+      }
+      .terminal-root {
+        height: 100%;
+        overflow: hidden;
+        width: 100%;
+      }
+      .terminal-root .xterm {
+        height: 100%;
+      }
+    `;
+    consoleWindow.document.head.appendChild(shellStyle);
+
+    const subtitle = consoleWindow.document.getElementById("console-subtitle");
+    if (subtitle) subtitle.textContent = title;
+
+    const terminalHost = consoleWindow.document.getElementById("terminal-root");
+    if (!terminalHost) {
+      disposeConsole(true);
+      setConsoleState("closed");
+      setConsoleMessage("Console window failed to initialize.");
+      return false;
+    }
+
+    const prefersDarkConsole = consoleWindow.matchMedia("(prefers-color-scheme: dark)");
     const terminal = new Terminal({
       convertEol: true,
       cursorBlink: true,
       fontFamily: '"SFMono-Regular", Consolas, monospace',
       fontSize: 13,
       scrollback: 5000,
-      theme: {
-        background: "#0f172a",
-        foreground: "#d1fae5",
-      },
+      theme: getConsoleTerminalTheme(prefersDarkConsole.matches),
     });
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
-    terminal.open(terminalHostRef.current);
+    terminal.open(terminalHost);
     fitAddon.fit();
     window.setTimeout(() => fitAddon.fit(), 0);
-    terminal.write("SSH output will appear here.\r\n");
+    terminal.write("Interactive SSH console ready.\r\n");
     terminalRef.current = terminal;
     fitAddonRef.current = fitAddon;
 
     const fitTerminal = () => fitAddon.fit();
-    const observer = new ResizeObserver(fitTerminal);
-    observer.observe(terminalHostRef.current);
-    window.addEventListener("resize", fitTerminal);
-
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", fitTerminal);
-      socketRef.current?.close();
-      terminal.dispose();
-      terminalRef.current = null;
-      fitAddonRef.current = null;
+    const applyConsoleTheme = () => {
+      terminal.options.theme = getConsoleTerminalTheme(prefersDarkConsole.matches);
     };
-  }, []);
+    const dataDisposable = terminal.onData((data) => {
+      if (socketRef.current?.readyState === WebSocket.OPEN) {
+        socketRef.current.send(JSON.stringify({ type: "input", data }));
+      }
+    });
+    const closeSocket = () => {
+      if (socketRef.current?.readyState === WebSocket.OPEN || socketRef.current?.readyState === WebSocket.CONNECTING) {
+        socketRef.current.close();
+      }
+    };
+
+    consoleWindow.addEventListener("resize", fitTerminal);
+    consoleWindow.addEventListener("beforeunload", closeSocket);
+    prefersDarkConsole.addEventListener("change", applyConsoleTheme);
+    consoleCleanupRef.current = () => {
+      dataDisposable.dispose();
+      consoleWindow.removeEventListener("resize", fitTerminal);
+      consoleWindow.removeEventListener("beforeunload", closeSocket);
+      prefersDarkConsole.removeEventListener("change", applyConsoleTheme);
+    };
+
+    consoleCloseTimerRef.current = window.setInterval(() => {
+      if (!consoleWindow.closed) return;
+
+      closeSocket();
+      disposeConsole(false);
+      setRunning(false);
+      setConsoleState("closed");
+      setConsoleMessage("Console window closed.");
+    }, 500);
+
+    setConsoleState("ready");
+    setConsoleMessage("Console is open in a separate window.");
+    consoleWindow.focus();
+    terminal.focus();
+    return true;
+  }
 
   function writeTerminal(data: string) {
     terminalRef.current?.write(data);
   }
 
+  function focusConsole() {
+    const consoleWindow = consoleWindowRef.current;
+    if (consoleWindow && !consoleWindow.closed) {
+      consoleWindow.focus();
+      terminalRef.current?.focus();
+    }
+  }
+
   function run() {
-    if (!config || !selection.vm || !selection.service || !selection.action) return;
+    if (!config || !selection.vm || !selection.service || !selection.action || running || coolingDown) return;
     const action = config.vms[selection.vm]?.services[selection.service]?.actions[selection.action];
     const variables = getActionVariables(action);
+    const actionTitle = `${config.site} / ${selection.vm} / ${selection.service} / ${selection.action}`;
+
+    if (!ensureConsoleWindow(actionTitle)) return;
 
     terminalRef.current?.reset();
     terminalRef.current?.clear();
     fitAddonRef.current?.fit();
+    writeTerminal(`Starting ${actionTitle}\r\n`);
+
+    if (socketRef.current) {
+      socketRef.current.onclose = null;
+      socketRef.current.close();
+    }
+
+    const nextCooldownUntil = Date.now() + RUN_COOLDOWN_MS;
+    setNow(Date.now());
+    setCooldownUntil(nextCooldownUntil);
     setRunning(true);
+    setConsoleState("running");
+    setConsoleMessage("Action is running in the console window.");
     const socket = executionSocket(config.site, selection.vm, selection.service, selection.action, variables);
     socketRef.current = socket;
 
+    socket.onopen = () => {
+      writeTerminal("\r\n[meta] websocket connected\r\n");
+      terminalRef.current?.focus();
+    };
     socket.onmessage = (event) => {
       const message = JSON.parse(event.data);
       if (message.type === "stdout" || message.type === "stderr") {
@@ -88,7 +343,14 @@ export function ActionRunner({ config, selection }: Props) {
       }
     };
     socket.onerror = () => writeTerminal("\r\n[error] WebSocket failed\r\n");
-    socket.onclose = () => setRunning(false);
+    socket.onclose = () => {
+      if (socketRef.current !== socket) return;
+      socketRef.current = null;
+      setRunning(false);
+      setConsoleState((state) => (state === "closed" ? "closed" : "finished"));
+      setConsoleMessage("Action connection closed.");
+      writeTerminal("\r\n[meta] websocket closed\r\n");
+    };
   }
 
   function interrupt() {
@@ -106,15 +368,19 @@ export function ActionRunner({ config, selection }: Props) {
           ? `${config?.site} / ${selection.vm} / ${selection.service} / ${selection.action}`
           : "Select an action to run it over SSH."}
       </p>
+      <p className="muted">Console: {consoleStateText[consoleState]}</p>
       <div className="button-row">
-        <button className="primary" disabled={!canRun || running} onClick={run}>
-          Run
+        <button className="primary" disabled={!canRun || running || coolingDown} onClick={run}>
+          {runButtonText}
         </button>
         <button disabled={!running} onClick={interrupt}>
           Send Ctrl+C
         </button>
+        <button disabled={consoleState === "closed"} onClick={focusConsole}>
+          Focus Console
+        </button>
       </div>
-      <div className="terminal" ref={terminalHostRef} />
+      {consoleMessage ? <p className="message">{consoleMessage}</p> : null}
     </section>
   );
 }

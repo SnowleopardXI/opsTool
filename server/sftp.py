@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import posixpath
-from pathlib import Path, PurePosixPath
-from typing import Optional
+import stat
+from pathlib import PurePosixPath
+from typing import BinaryIO, Iterator, Optional
 
 from .config_store import load_config
-from .models import DownloadResult, SftpEntry
+from .models import SftpEntry
 from .ssh_client import open_ssh_client
 
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-DOWNLOAD_DIR = ROOT_DIR / "downloads"
+DOWNLOAD_CHUNK_SIZE = 1024 * 1024
 
 
 def _remote_join(base: str, name: str) -> str:
@@ -53,26 +53,93 @@ def list_remote_path(site: str, vm_name: str, remote_path: str) -> list[SftpEntr
         client.close()
 
 
-def download_remote_file(
+def open_remote_file_download(
     site: str,
     vm_name: str,
     remote_path: str,
     local_name: Optional[str],
-) -> DownloadResult:
+) -> tuple[str, int, Iterator[bytes]]:
     config = load_config(site)
     vm = config.vms[vm_name]
-    local_dir = DOWNLOAD_DIR / site / vm_name
-    local_dir.mkdir(parents=True, exist_ok=True)
-    local_path = local_dir / _safe_local_name(remote_path, local_name)
+    filename = _safe_local_name(remote_path, local_name)
 
     client = open_ssh_client(vm)
     try:
         sftp = client.open_sftp()
         try:
-            sftp.get(remote_path, str(local_path))
+            attrs = sftp.stat(remote_path)
+            if attrs.st_mode is not None and stat.S_ISDIR(attrs.st_mode):
+                raise ValueError("remote_path must be a file")
+            remote_file = sftp.open(remote_path, "rb")
+        except Exception:
+            sftp.close()
+            raise
+    except Exception:
+        client.close()
+        raise
+
+    def chunks() -> Iterator[bytes]:
+        try:
+            while True:
+                data = remote_file.read(DOWNLOAD_CHUNK_SIZE)
+                if not data:
+                    break
+                yield data
+        finally:
+            remote_file.close()
+            sftp.close()
+            client.close()
+
+    return filename, attrs.st_size or 0, chunks()
+
+
+def upload_remote_file(
+    site: str,
+    vm_name: str,
+    remote_dir: str,
+    filename: str,
+    source: BinaryIO,
+) -> tuple[str, int]:
+    config = load_config(site)
+    vm = config.vms[vm_name]
+    safe_name = _safe_local_name(filename, filename)
+    remote_path = _remote_join(remote_dir, safe_name)
+
+    client = open_ssh_client(vm)
+    size = 0
+    try:
+        sftp = client.open_sftp()
+        try:
+            with sftp.open(remote_path, "wb") as remote_file:
+                while True:
+                    data = source.read(DOWNLOAD_CHUNK_SIZE)
+                    if not data:
+                        break
+                    remote_file.write(data)
+                    size += len(data)
         finally:
             sftp.close()
     finally:
         client.close()
 
-    return DownloadResult(local_path=str(local_path), size=local_path.stat().st_size)
+    return remote_path, size
+
+
+def rename_remote_path(site: str, vm_name: str, remote_path: str, new_name: str) -> str:
+    config = load_config(site)
+    vm = config.vms[vm_name]
+    safe_name = _safe_local_name(remote_path, new_name)
+    parent = posixpath.dirname(remote_path)
+    new_path = _remote_join(parent, safe_name)
+
+    client = open_ssh_client(vm)
+    try:
+        sftp = client.open_sftp()
+        try:
+            sftp.rename(remote_path, new_path)
+        finally:
+            sftp.close()
+    finally:
+        client.close()
+
+    return new_path

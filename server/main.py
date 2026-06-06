@@ -4,9 +4,10 @@ import asyncio
 import json
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException, Path as ApiPath, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import FastAPI, File, Form, HTTPException, Path as ApiPath, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -14,19 +15,19 @@ from . import config_store
 from .executor import stream_action
 from .models import (
     ConfigSummary,
-    DownloadResult,
     SftpDownloadRequest,
     SftpEntry,
     SftpListRequest,
+    SftpRenameRequest,
     SiteConfig,
 )
-from .sftp import download_remote_file, list_remote_path
+from .sftp import list_remote_path, open_remote_file_download, rename_remote_path, upload_remote_file
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DIST_DIR = ROOT_DIR / "dist"
 
-app = FastAPI(title="Remote Ops Tool")
+app = FastAPI(title="Ops Tool")
 
 app.add_middleware(
     CORSMiddleware,
@@ -34,6 +35,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition", "Content-Length"],
 )
 
 app.mount(
@@ -103,11 +105,10 @@ async def sftp_list(request: SftpListRequest) -> list[SftpEntry]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@app.post("/api/sftp/download", response_model=DownloadResult)
-async def sftp_download(request: SftpDownloadRequest) -> DownloadResult:
+@app.post("/api/sftp/download")
+def sftp_download(request: SftpDownloadRequest) -> StreamingResponse:
     try:
-        return await asyncio.to_thread(
-            download_remote_file,
+        filename, size, chunks = open_remote_file_download(
             request.site,
             request.vm,
             request.remote_path,
@@ -119,6 +120,47 @@ async def sftp_download(request: SftpDownloadRequest) -> DownloadResult:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
+        "Content-Length": str(size),
+    }
+    return StreamingResponse(chunks, media_type="application/octet-stream", headers=headers)
+
+
+@app.post("/api/sftp/upload")
+def sftp_upload(
+    site: Annotated[str, Form(min_length=1)],
+    vm: Annotated[str, Form(min_length=1)],
+    remote_dir: Annotated[str, Form(min_length=1)],
+    file: UploadFile = File(...),
+) -> dict[str, int | str]:
+    try:
+        remote_path, size = upload_remote_file(site, vm, remote_dir, file.filename or "upload", file.file)
+    except (FileNotFoundError, KeyError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    finally:
+        file.file.close()
+
+    return {"remote_path": remote_path, "size": size}
+
+
+@app.post("/api/sftp/rename")
+def sftp_rename(request: SftpRenameRequest) -> dict[str, str]:
+    try:
+        new_path = rename_remote_path(request.site, request.vm, request.remote_path, request.new_name)
+    except (FileNotFoundError, KeyError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    return {"remote_path": new_path}
 
 
 @app.websocket("/ws/execute/{site}/{vm}/{service}/{action}")
@@ -152,7 +194,7 @@ def index():
         return FileResponse(index_path)
     return HTMLResponse(
         """
-        <h1>Remote Ops Tool</h1>
+        <h1>Ops Tool</h1>
         <p>Frontend assets are missing. Run <code>npm install</code> and
         <code>npm run build:web</code>, then restart <code>python3 run.py</code>.</p>
         """,

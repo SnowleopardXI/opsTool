@@ -56,6 +56,13 @@ class SftpDownloadRequest(BaseModel):
     local_name: Optional[str] = None
 
 
+class SftpRenameRequest(BaseModel):
+    site: str
+    vm: str
+    remote_path: str
+    new_name: str
+
+
 class SftpEntry(BaseModel):
     name: str
     path: str

@@ -1,5 +1,11 @@
 import type { ConfigSummary, SftpEntry, SiteConfig } from "./types";
 
+export interface SftpTransferProgress {
+  loaded: number;
+  total?: number;
+  percent?: number;
+}
+
 const isViteDevServer = window.location.port === "5173";
 const API_BASE = isViteDevServer ? "http://127.0.0.1:8000" : window.location.origin;
 const WS_BASE = isViteDevServer
@@ -19,6 +25,30 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     throw new Error(payload?.detail ?? response.statusText);
   }
   return response.json() as Promise<T>;
+}
+
+function fallbackFileName(remotePath: string): string {
+  return remotePath.split(/[\\/]/).filter(Boolean).pop() || "download";
+}
+
+function contentDispositionFileName(header: string | null): string | undefined {
+  if (!header) return undefined;
+
+  const utf8Match = header.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8Match?.[1]) {
+    return decodeURIComponent(utf8Match[1]);
+  }
+
+  const plainMatch = header.match(/filename="?([^";]+)"?/i);
+  return plainMatch?.[1];
+}
+
+function progressFromBytes(loaded: number, total?: number): SftpTransferProgress {
+  return {
+    loaded,
+    total,
+    percent: total && total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : undefined,
+  };
 }
 
 export function listConfigs(): Promise<ConfigSummary[]> {
@@ -50,15 +80,109 @@ export function listSftp(site: string, vm: string, path: string): Promise<SftpEn
   });
 }
 
-export function downloadSftp(
+export async function downloadSftp(
   site: string,
   vm: string,
   remotePath: string,
   localName?: string,
-): Promise<{ local_path: string; size: number }> {
-  return request<{ local_path: string; size: number }>("/api/sftp/download", {
+  onProgress?: (progress: SftpTransferProgress) => void,
+): Promise<{ filename: string; size: number }> {
+  const response = await fetch(`${API_BASE}/api/sftp/download`, {
+    headers: {
+      "Content-Type": "application/json",
+    },
     method: "POST",
     body: JSON.stringify({ site, vm, remote_path: remotePath, local_name: localName }),
+  });
+
+  if (!response.ok) {
+    const payload = await response.json().catch(() => undefined);
+    throw new Error(payload?.detail ?? response.statusText);
+  }
+
+  const total = Number(response.headers.get("Content-Length")) || undefined;
+  const chunks: BlobPart[] = [];
+  let loaded = 0;
+
+  if (response.body) {
+    const reader = response.body.getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) as ArrayBuffer);
+        loaded += value.byteLength;
+        onProgress?.(progressFromBytes(loaded, total));
+      }
+    }
+  } else {
+    const fallbackBlob = await response.blob();
+    loaded = fallbackBlob.size;
+    chunks.push(await fallbackBlob.arrayBuffer());
+    onProgress?.(progressFromBytes(loaded, total));
+  }
+
+  const blob = new Blob(chunks, { type: response.headers.get("Content-Type") ?? "application/octet-stream" });
+  onProgress?.(progressFromBytes(blob.size, total ?? blob.size));
+  const filename = contentDispositionFileName(response.headers.get("Content-Disposition")) ?? localName ?? fallbackFileName(remotePath);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+
+  return { filename, size: blob.size };
+}
+
+export function uploadSftp(
+  site: string,
+  vm: string,
+  remoteDir: string,
+  file: File,
+  onProgress?: (progress: SftpTransferProgress) => void,
+): Promise<{ remote_path: string; size: number }> {
+  const formData = new FormData();
+  formData.set("site", site);
+  formData.set("vm", vm);
+  formData.set("remote_dir", remoteDir);
+  formData.set("file", file);
+
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", `${API_BASE}/api/sftp/upload`);
+
+    request.upload.onprogress = (event) => {
+      onProgress?.(progressFromBytes(event.loaded, event.lengthComputable ? event.total : file.size));
+    };
+
+    request.onload = () => {
+      if (request.status < 200 || request.status >= 300) {
+        try {
+          const payload = JSON.parse(request.responseText);
+          reject(new Error(payload?.detail ?? request.statusText));
+        } catch {
+          reject(new Error(request.statusText));
+        }
+        return;
+      }
+
+      onProgress?.(progressFromBytes(file.size, file.size));
+      resolve(JSON.parse(request.responseText));
+    };
+
+    request.onerror = () => reject(new Error("SFTP upload failed"));
+    request.onabort = () => reject(new Error("SFTP upload was cancelled"));
+    request.send(formData);
+  });
+}
+
+export function renameSftp(site: string, vm: string, remotePath: string, newName: string): Promise<{ remote_path: string }> {
+  return request<{ remote_path: string }>("/api/sftp/rename", {
+    method: "POST",
+    body: JSON.stringify({ site, vm, remote_path: remotePath, new_name: newName }),
   });
 }
 
