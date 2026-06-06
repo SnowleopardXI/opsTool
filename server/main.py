@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import config_store
-from .executor import stream_action
+from .executor import stream_action, stream_service_shell
 from .models import (
     ConfigSummary,
     SftpDownloadRequest,
@@ -176,6 +176,24 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
         return
     except json.JSONDecodeError as exc:
         await websocket.send_json({"type": "error", "message": f"Invalid variables JSON: {exc}"})
+    except (FileNotFoundError, KeyError) as exc:
+        await websocket.send_json({"type": "error", "message": str(exc)})
+    except Exception as exc:
+        await websocket.send_json({"type": "error", "message": str(exc)})
+    finally:
+        try:
+            await websocket.close()
+        except RuntimeError:
+            pass
+
+
+@app.websocket("/ws/shell/{site}/{vm}/{service}")
+async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> None:
+    await websocket.accept()
+    try:
+        await stream_service_shell(websocket, site, vm, service)
+    except WebSocketDisconnect:
+        return
     except (FileNotFoundError, KeyError) as exc:
         await websocket.send_json({"type": "error", "message": str(exc)})
     except Exception as exc:

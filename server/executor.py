@@ -69,12 +69,14 @@ async def stream_action(
     queue: asyncio.Queue[Message] = asyncio.Queue()
     input_queue: thread_queue.Queue[str] = thread_queue.Queue()
     interrupt_event = threading.Event()
+    force_stop_event = threading.Event()
 
     def publish(message: Message) -> None:
         loop.call_soon_threadsafe(queue.put_nowait, message)
 
     def run_remote_command() -> None:
         client = None
+        channel = None
         try:
             publish({"type": "meta", "message": f"connecting to {vm.user}@{vm.ip}:{vm.port}"})
             client = open_ssh_client(vm)
@@ -93,6 +95,10 @@ async def stream_action(
 
             while True:
                 emitted = False
+                if force_stop_event.is_set():
+                    publish({"type": "meta", "message": "force stopping SSH channel"})
+                    channel.close()
+                    break
                 while True:
                     try:
                         data = input_queue.get_nowait()
@@ -131,6 +137,8 @@ async def stream_action(
         except Exception as exc:
             publish({"type": "error", "message": str(exc)})
         finally:
+            if channel is not None and not channel.closed:
+                channel.close()
             if client is not None:
                 client.close()
             publish({"type": "done"})
@@ -144,12 +152,117 @@ async def stream_action(
                 message = await websocket.receive_json()
                 if message.get("type") == "interrupt":
                     interrupt_event.set()
+                elif message.get("type") == "force_stop":
+                    force_stop_event.set()
                 elif message.get("type") == "input":
                     data = message.get("data")
                     if isinstance(data, str):
                         input_queue.put(data)
         except WebSocketDisconnect:
-            interrupt_event.set()
+            force_stop_event.set()
+
+    receiver_task = asyncio.create_task(receive_control_messages())
+    try:
+        while True:
+            message = await queue.get()
+            await websocket.send_json(message)
+            if message.get("type") == "done":
+                break
+    finally:
+        receiver_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await receiver_task
+        await task
+
+
+async def stream_service_shell(websocket: WebSocket, site: str, vm_name: str, service_name: str) -> None:
+    config = load_config(site)
+    vm = config.vms[vm_name]
+    service = vm.services[service_name]
+    location = service.location or "."
+
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[Message] = asyncio.Queue()
+    input_queue: thread_queue.Queue[str] = thread_queue.Queue()
+    interrupt_event = threading.Event()
+    force_stop_event = threading.Event()
+
+    def publish(message: Message) -> None:
+        loop.call_soon_threadsafe(queue.put_nowait, message)
+
+    def run_remote_shell() -> None:
+        client = None
+        channel = None
+        try:
+            publish({"type": "meta", "message": f"connecting to {vm.user}@{vm.ip}:{vm.port}"})
+            client = open_ssh_client(vm)
+
+            transport = client.get_transport()
+            if transport is None:
+                raise RuntimeError("SSH transport is not available")
+
+            channel = transport.open_session()
+            channel.get_pty()
+            channel.invoke_shell()
+            channel.send(f"cd {shlex.quote(location)}\n")
+            publish({"type": "meta", "message": f"connected shell in {location}"})
+
+            while True:
+                emitted = False
+                if force_stop_event.is_set():
+                    publish({"type": "meta", "message": "force stopping SSH shell"})
+                    channel.close()
+                    break
+                while True:
+                    try:
+                        data = input_queue.get_nowait()
+                    except thread_queue.Empty:
+                        break
+                    channel.send(data)
+                if interrupt_event.is_set():
+                    channel.send("\x03")
+                    publish({"type": "meta", "message": "sent Ctrl+C"})
+                    interrupt_event.clear()
+                if channel.recv_ready():
+                    publish({"type": "stdout", "data": channel.recv(4096).decode(errors="replace")})
+                    emitted = True
+                if channel.recv_stderr_ready():
+                    publish({"type": "stderr", "data": channel.recv_stderr(4096).decode(errors="replace")})
+                    emitted = True
+                if channel.closed or channel.exit_status_ready():
+                    while channel.recv_ready():
+                        publish({"type": "stdout", "data": channel.recv(4096).decode(errors="replace")})
+                    while channel.recv_stderr_ready():
+                        publish({"type": "stderr", "data": channel.recv_stderr(4096).decode(errors="replace")})
+                    break
+                if not emitted:
+                    time.sleep(0.1)
+        except Exception as exc:
+            publish({"type": "error", "message": str(exc)})
+        finally:
+            if channel is not None and not channel.closed:
+                channel.close()
+            if client is not None:
+                client.close()
+            publish({"type": "done"})
+
+    worker = asyncio.to_thread(run_remote_shell)
+    task = asyncio.create_task(worker)
+
+    async def receive_control_messages() -> None:
+        try:
+            while not task.done():
+                message = await websocket.receive_json()
+                if message.get("type") == "interrupt":
+                    interrupt_event.set()
+                elif message.get("type") == "force_stop":
+                    force_stop_event.set()
+                elif message.get("type") == "input":
+                    data = message.get("data")
+                    if isinstance(data, str):
+                        input_queue.put(data)
+        except WebSocketDisconnect:
+            force_stop_event.set()
 
     receiver_task = asyncio.create_task(receive_control_messages())
     try:

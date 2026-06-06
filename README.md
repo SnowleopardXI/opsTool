@@ -8,7 +8,8 @@
 - 在浏览器中新增、编辑、保存 JSON 配置，配置文件保存在 `configs/`。
 - 通过本地 Python FastAPI 后端调用 SSH，不在浏览器中保存或执行 SSH 逻辑。
 - VM 支持上传 SSH 私钥，前端会转成 base64 保存到 JSON 的 `key` 字段。
-- SSH 执行日志通过 WebSocket 实时输出到独立可交互 Console 窗口。
+- SSH 执行日志通过 WebSocket 实时输出到独立可交互 Console 窗口，支持 Ctrl+C 和强制停止。
+- 每个 service 都可以打开一个只连接对应 VM 的交互式 SSH Console，并自动进入该 service 的 `location`。
 - 支持在独立浏览器窗口中浏览远程 SFTP 目录，上传、下载、重命名远程文件，并显示传输进度。
 
 ## 部署方式
@@ -19,7 +20,7 @@
 
 - Web 页面静态资源。
 - 配置管理 API。
-- SSH 实时执行 WebSocket。
+- SSH action 执行和 service 交互 shell WebSocket。
 - SFTP 浏览和浏览器下载接口。
 
 ### 1. 安装 Python 依赖

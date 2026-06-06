@@ -201,3 +201,8 @@ export function executionSocket(
   const query = params.toString();
   return new WebSocket(`${WS_BASE}/ws/execute/${parts}${query ? `?${query}` : ""}`);
 }
+
+export function serviceShellSocket(site: string, vm: string, service: string): WebSocket {
+  const parts = [site, vm, service].map(encodeURIComponent).join("/");
+  return new WebSocket(`${WS_BASE}/ws/shell/${parts}`);
+}

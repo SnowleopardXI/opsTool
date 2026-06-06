@@ -4,7 +4,7 @@ import { Terminal } from "@xterm/xterm";
 import xtermStyles from "@xterm/xterm/css/xterm.css?inline";
 
 import { getActionVariables } from "../actionConfig";
-import { executionSocket } from "../api";
+import { executionSocket, serviceShellSocket } from "../api";
 import type { Selection, SiteConfig } from "../types";
 
 interface Props {
@@ -51,7 +51,10 @@ export function ActionRunner({ config, selection }: Props) {
   const consoleCleanupRef = useRef<() => void>(() => undefined);
   const consoleCloseTimerRef = useRef<number | null>(null);
 
-  const canRun = Boolean(config && selection.vm && selection.service && selection.action);
+  const selectedService = selection.vm && selection.service ? config?.vms[selection.vm]?.services[selection.service] : undefined;
+  const selectedAction = selectedService && selection.action ? selectedService.actions[selection.action] : undefined;
+  const canRun = Boolean(config && selection.vm && selection.service && selection.action && selectedAction !== undefined);
+  const canOpenServiceShell = Boolean(config && selection.vm && selection.service && selectedService);
   const cooldownRemaining = Math.max(0, Math.ceil((cooldownUntil - now) / 1000));
   const coolingDown = cooldownRemaining > 0;
   const runButtonText = running
@@ -152,7 +155,7 @@ export function ActionRunner({ config, selection }: Props) {
   </body>
 </html>`);
     consoleWindow.document.close();
-  consoleWindow.document.title = `Console - ${title}`;
+    consoleWindow.document.title = `Console - ${title}`;
 
     const style = consoleWindow.document.createElement("style");
     style.textContent = xtermStyles;
@@ -299,31 +302,7 @@ export function ActionRunner({ config, selection }: Props) {
     }
   }
 
-  function run() {
-    if (!config || !selection.vm || !selection.service || !selection.action || running || coolingDown) return;
-    const action = config.vms[selection.vm]?.services[selection.service]?.actions[selection.action];
-    const variables = getActionVariables(action);
-    const actionTitle = `${config.site} / ${selection.vm} / ${selection.service} / ${selection.action}`;
-
-    if (!ensureConsoleWindow(actionTitle)) return;
-
-    terminalRef.current?.reset();
-    terminalRef.current?.clear();
-    fitAddonRef.current?.fit();
-    writeTerminal(`Starting ${actionTitle}\r\n`);
-
-    if (socketRef.current) {
-      socketRef.current.onclose = null;
-      socketRef.current.close();
-    }
-
-    const nextCooldownUntil = Date.now() + RUN_COOLDOWN_MS;
-    setNow(Date.now());
-    setCooldownUntil(nextCooldownUntil);
-    setRunning(true);
-    setConsoleState("running");
-    setConsoleMessage("Action is running in the console window.");
-    const socket = executionSocket(config.site, selection.vm, selection.service, selection.action, variables);
+  function attachSocket(socket: WebSocket, closedMessage: string) {
     socketRef.current = socket;
 
     socket.onopen = () => {
@@ -348,9 +327,59 @@ export function ActionRunner({ config, selection }: Props) {
       socketRef.current = null;
       setRunning(false);
       setConsoleState((state) => (state === "closed" ? "closed" : "finished"));
-      setConsoleMessage("Action connection closed.");
+      setConsoleMessage(closedMessage);
       writeTerminal("\r\n[meta] websocket closed\r\n");
     };
+  }
+
+  function run() {
+    if (!config || !selection.vm || !selection.service || !selection.action || selectedAction === undefined || running || coolingDown) return;
+    const variables = getActionVariables(selectedAction);
+    const actionTitle = `${config.site} / ${selection.vm} / ${selection.service} / ${selection.action}`;
+
+    if (!ensureConsoleWindow(actionTitle)) return;
+
+    terminalRef.current?.reset();
+    terminalRef.current?.clear();
+    fitAddonRef.current?.fit();
+    writeTerminal(`Starting ${actionTitle}\r\n`);
+
+    if (socketRef.current) {
+      socketRef.current.onclose = null;
+      socketRef.current.close();
+    }
+
+    const nextCooldownUntil = Date.now() + RUN_COOLDOWN_MS;
+    setNow(Date.now());
+    setCooldownUntil(nextCooldownUntil);
+    setRunning(true);
+    setConsoleState("running");
+    setConsoleMessage("Action is running in the console window.");
+    const socket = executionSocket(config.site, selection.vm, selection.service, selection.action, variables);
+    attachSocket(socket, "Action connection closed.");
+  }
+
+  function openServiceSsh() {
+    if (!config || !selection.vm || !selection.service || !canOpenServiceShell || running) return;
+    const shellTitle = `${config.site} / ${selection.vm} / ${selection.service} / SSH`;
+
+    if (!ensureConsoleWindow(shellTitle)) return;
+
+    terminalRef.current?.reset();
+    terminalRef.current?.clear();
+    fitAddonRef.current?.fit();
+    writeTerminal(`Opening service SSH: ${shellTitle}\r\n`);
+
+    if (socketRef.current) {
+      socketRef.current.onclose = null;
+      socketRef.current.close();
+    }
+
+    setRunning(true);
+    setConsoleState("running");
+    setConsoleMessage("Service SSH is open in the console window.");
+    const socket = serviceShellSocket(config.site, selection.vm, selection.service);
+    attachSocket(socket, "Service SSH connection closed.");
   }
 
   function interrupt() {
@@ -360,21 +389,42 @@ export function ActionRunner({ config, selection }: Props) {
     }
   }
 
+  function forceStop() {
+    const socket = socketRef.current;
+    if (!socket) return;
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: "force_stop" }));
+      writeTerminal("\r\n[meta] sent force stop\r\n");
+    } else if (socket.readyState === WebSocket.CONNECTING) {
+      socket.close();
+      writeTerminal("\r\n[meta] closed pending websocket\r\n");
+    }
+    setConsoleMessage("Force stop requested.");
+  }
+
   return (
     <section className="panel">
       <div className="panel-title">Action Runner</div>
       <p className="muted">
         {canRun
           ? `${config?.site} / ${selection.vm} / ${selection.service} / ${selection.action}`
-          : "Select an action to run it over SSH."}
+          : canOpenServiceShell
+            ? `${config?.site} / ${selection.vm} / ${selection.service}`
+            : "Select a service or action to open SSH."}
       </p>
       <p className="muted">Console: {consoleStateText[consoleState]}</p>
       <div className="button-row">
         <button className="primary" disabled={!canRun || running || coolingDown} onClick={run}>
           {runButtonText}
         </button>
+        <button disabled={!canOpenServiceShell || running} onClick={openServiceSsh}>
+          Open Service SSH
+        </button>
         <button disabled={!running} onClick={interrupt}>
           Send Ctrl+C
+        </button>
+        <button className="small-button danger" disabled={!running} onClick={forceStop}>
+          Force Stop
         </button>
         <button disabled={consoleState === "closed"} onClick={focusConsole}>
           Focus Console
