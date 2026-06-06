@@ -5,7 +5,7 @@ import contextlib
 import json
 import tempfile
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Dict, Union
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Path as ApiPath, Query, Request, WebSocket, WebSocketDisconnect
@@ -150,7 +150,7 @@ async def sftp_upload(
     vm: Annotated[str, Query(min_length=1)],
     remote_dir: Annotated[str, Query(min_length=1)],
     filename: Annotated[str, Query(min_length=1)],
-) -> dict[str, int | str]:
+) -> Dict[str, Union[int, str]]:
     source = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
     try:
         async for chunk in request.stream():

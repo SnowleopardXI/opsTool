@@ -37,6 +37,8 @@ interface DiffRow {
   right: DiffCell;
 }
 
+const MAX_BROWSER_OPEN_BYTES = 1 * 1024 * 1024;
+
 function joinRemotePath(base: string, name: string) {
   if (!base || base === ".") return name;
   return `${base.replace(/\/+$/, "")}/${name.replace(/^\/+/, "")}`;
@@ -45,6 +47,10 @@ function joinRemotePath(base: string, name: string) {
 function formatTimestamp(seconds?: number) {
   if (!seconds) return "";
   return new Date(seconds * 1000).toLocaleString();
+}
+
+function safeWindowKey(value: string | undefined) {
+  return (value || "default").replace(/[^A-Za-z0-9_-]+/g, "_");
 }
 
 export function RemoteFileEditor({ config, selection }: Props) {
@@ -73,10 +79,21 @@ export function RemoteFileEditor({ config, selection }: Props) {
   const diffWindowRef = useRef<Window | null>(null);
   const diffRootRef = useRef<Root | null>(null);
   const diffCloseTimerRef = useRef<number | null>(null);
+  const contextKey = `${config?.site ?? ""}/${vm ?? ""}/${service ?? ""}`;
+  const previousContextKeyRef = useRef(contextKey);
 
   const canUse = Boolean(config && vm);
 
   useEffect(() => {
+    if (previousContextKeyRef.current !== contextKey) {
+      stopEditorCloseTimer();
+      stopDiffCloseTimer();
+      editorWindowRef.current = null;
+      editorRootRef.current = null;
+      diffWindowRef.current = null;
+      diffRootRef.current = null;
+      previousContextKeyRef.current = contextKey;
+    }
     setDirectoryPath(defaultPath);
     setEntries([]);
     setFilePath("");
@@ -91,7 +108,7 @@ export function RemoteFileEditor({ config, selection }: Props) {
     setTransfer(null);
     setDownloadingPath(null);
     setDirty(false);
-  }, [defaultPath, config?.site, vm, service]);
+  }, [contextKey, defaultPath, config?.site, vm, service]);
 
   useEffect(() => {
     renderEditorWindow();
@@ -159,7 +176,8 @@ export function RemoteFileEditor({ config, selection }: Props) {
     }
 
     disposeEditorWindow(false);
-    const editorWindow = window.open("", "maintain-tool-remote-editor", "popup,width=1280,height=820");
+    const windowName = `maintain-tool-remote-editor-${safeWindowKey(config?.site)}-${safeWindowKey(vm)}-${safeWindowKey(service)}`;
+    const editorWindow = window.open("", windowName, "popup,width=1120,height=720");
     if (!editorWindow) {
       setMessage("Remote editor popup was blocked. Allow popups for this site and try again.");
       return false;
@@ -260,7 +278,7 @@ export function RemoteFileEditor({ config, selection }: Props) {
       .progress-fill { background: var(--primary); height: 100%; transition: width 120ms ease; }
       .editor-grid { display: grid; gap: 14px; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); min-height: 0; }
       .file-pane, .edit-pane { display: grid; gap: 10px; min-width: 0; }
-      .file-list { display: grid; gap: 8px; max-height: 520px; overflow: auto; }
+      .file-list { display: grid; gap: 8px; max-height: min(360px, 46vh); overflow: auto; }
       .file-row {
         align-items: center;
         background: var(--row-bg);
@@ -276,7 +294,7 @@ export function RemoteFileEditor({ config, selection }: Props) {
       .file-name { min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
       .file-size { color: var(--muted); font-size: 12px; white-space: nowrap; }
       .empty-state { border: 1px dashed var(--panel-border); border-radius: 10px; color: var(--muted); padding: 18px; }
-      .remote-file-textarea { min-height: 420px; resize: vertical; white-space: pre; }
+      .remote-file-textarea { min-height: 260px; max-height: 52vh; resize: vertical; white-space: pre; }
       .remote-diff-box { border-top: 1px solid var(--soft-border); display: grid; gap: 10px; padding-top: 12px; }
       .subsection-title { font-weight: 700; }
       .diff-input-grid { align-items: end; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; }
@@ -297,7 +315,7 @@ export function RemoteFileEditor({ config, selection }: Props) {
       }
       @media (max-width: 900px) {
         .editor-grid, .diff-input-grid { grid-template-columns: 1fr; }
-        .file-list { max-height: 320px; }
+        .file-list { max-height: 260px; }
       }
     `;
     editorWindow.document.head.appendChild(style);
@@ -376,7 +394,8 @@ export function RemoteFileEditor({ config, selection }: Props) {
     }
 
     disposeDiffWindow(false);
-    const diffWindow = window.open("", "maintain-tool-diff-viewer", "popup,width=1320,height=820");
+    const windowName = `maintain-tool-diff-viewer-${safeWindowKey(config?.site)}-${safeWindowKey(vm)}-${safeWindowKey(service)}`;
+    const diffWindow = window.open("", windowName, "popup,width=1180,height=720");
     if (!diffWindow) {
       setMessage("Diff popup was blocked. Allow popups for this site and try again.");
       return false;
@@ -517,10 +536,14 @@ export function RemoteFileEditor({ config, selection }: Props) {
     }
   }
 
-  async function openFile(path = filePath) {
+  async function openFile(path = filePath, size?: number) {
     if (!config || !vm) return;
     const targetPath = path.trim();
     if (!targetPath || !confirmDiscardDirty()) return;
+    if (size !== undefined && size > MAX_BROWSER_OPEN_BYTES) {
+      setMessage(`${targetPath} is larger than 1 MB. Use Download instead of opening it in the browser.`);
+      return;
+    }
     if (!ensureEditorWindow()) return;
     setLoading(true);
     setMessage("");
@@ -729,7 +752,7 @@ interface RemoteEditorWindowProps {
   onCompare: (leftPath?: string, rightPath?: string) => void;
   onCompareBrowser: (content: string, leftPath?: string) => void;
   onDownload: (entry: SftpEntry) => void;
-  onOpenFile: (path?: string) => void;
+  onOpenFile: (path?: string, size?: number) => void;
   onOpenDiff: () => void;
   onRename: (entry: SftpEntry) => void;
   onSave: (content: string) => void;
@@ -846,7 +869,7 @@ function RemoteEditorWindow({
                 <button
                   className="file-name"
                   disabled={busy}
-                  onClick={() => (entry.is_dir ? onBrowse(entry.path) : onOpenFile(entry.path))}
+                  onClick={() => (entry.is_dir ? onBrowse(entry.path) : onOpenFile(entry.path, entry.size))}
                   title={entry.path}
                 >
                   {entry.is_dir ? "[dir]" : "[file]"} {entry.name}

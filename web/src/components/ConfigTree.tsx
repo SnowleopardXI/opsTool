@@ -26,7 +26,7 @@ export function ConfigTree({
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   function isExpanded(key: string) {
-    return expanded[key] ?? true;
+    return expanded[key] ?? false;
   }
 
   function toggle(key: string) {
@@ -254,7 +254,12 @@ export function ConfigTree({
           const siteOpen = siteLoaded && isExpanded(siteKey);
           return (
             <div key={summary.site} className="tree-group">
-              <div className={selection.site === summary.site && !selection.vm ? "tree-row active" : "tree-row"}>
+              <div
+                className={selection.site === summary.site && !selection.vm ? "tree-row active" : "tree-row"}
+                onDoubleClick={() => {
+                  if (siteLoaded) toggle(siteKey);
+                }}
+              >
                 <button className="disclosure" onClick={() => toggle(siteKey)} disabled={!siteLoaded}>
                   {siteOpen ? "▾" : "▸"}
                 </button>
@@ -278,7 +283,10 @@ export function ConfigTree({
                     const vmOpen = isExpanded(vmKey);
                     return (
                       <div key={vmName} className="tree-group">
-                        <div className={selection.vm === vmName && !selection.service ? "tree-row active" : "tree-row"}>
+                        <div
+                          className={selection.vm === vmName && !selection.service ? "tree-row active" : "tree-row"}
+                          onDoubleClick={() => toggle(vmKey)}
+                        >
                           <button className="disclosure" onClick={() => toggle(vmKey)}>
                             {vmOpen ? "▾" : "▸"}
                           </button>
@@ -311,6 +319,7 @@ export function ConfigTree({
                                         ? "tree-row active"
                                         : "tree-row"
                                     }
+                                    onDoubleClick={() => toggle(serviceKey)}
                                   >
                                     <button className="disclosure" onClick={() => toggle(serviceKey)}>
                                       {serviceOpen ? "▾" : "▸"}

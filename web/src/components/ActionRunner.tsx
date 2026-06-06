@@ -39,6 +39,10 @@ function getConsoleTerminalTheme(prefersDark: boolean) {
   return prefersDark ? darkConsoleTheme : lightConsoleTheme;
 }
 
+function safeWindowKey(value: string | undefined) {
+  return (value || "default").replace(/[^A-Za-z0-9_-]+/g, "_");
+}
+
 export function ActionRunner({ config, selection, onSaveConfig }: Props) {
   const [running, setRunning] = useState(false);
   const [savingBeforeRun, setSavingBeforeRun] = useState(false);
@@ -133,7 +137,8 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
 
     disposeConsole(false);
     setConsoleState("opening");
-    const consoleWindow = window.open("", "maintain-tool-console", "popup,width=1000,height=640");
+    const consoleWindowName = `maintain-tool-console-${safeWindowKey(config?.site)}-${safeWindowKey(selection.vm)}-${safeWindowKey(selection.service)}-${safeWindowKey(selection.action)}`;
+    const consoleWindow = window.open("", consoleWindowName, "popup,width=1000,height=640");
     if (!consoleWindow) {
       setConsoleState("closed");
       setConsoleMessage("Console popup was blocked. Allow popups for this site and try again.");

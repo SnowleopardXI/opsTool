@@ -14,7 +14,7 @@ from .config_store import load_config
 from .ssh_client import open_ssh_client
 
 
-MAX_TEXT_FILE_BYTES = 10 * 1024 * 1024
+MAX_TEXT_FILE_BYTES = 1 * 1024 * 1024
 TEXT_ENCODING = "utf-8"
 
 
