@@ -266,7 +266,7 @@ export function ConfigTree({
                 <button className="tree-label" onClick={() => onLoadSite(summary.site)}>
                   Site: {summary.site}
                   <small>
-                    {summary.vm_count} VM / {summary.action_count} actions
+                    {summary.vm_count} VM / {summary.service_count} services
                   </small>
                 </button>
                 {siteLoaded ? (
