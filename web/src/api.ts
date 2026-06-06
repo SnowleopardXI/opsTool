@@ -6,6 +6,25 @@ export interface SftpTransferProgress {
   percent?: number;
 }
 
+export interface RemoteFileContent {
+  path: string;
+  content: string;
+  size: number;
+  modified_at?: number;
+}
+
+export interface RemoteFileSaveResult {
+  path: string;
+  backup_path?: string;
+  size: number;
+}
+
+export interface RemoteFileDiffResult {
+  left_path: string;
+  right_path: string;
+  diff: string;
+}
+
 const isViteDevServer = window.location.port === "5173";
 const API_BASE = isViteDevServer ? "http://127.0.0.1:8000" : window.location.origin;
 const WS_BASE = isViteDevServer
@@ -144,15 +163,17 @@ export function uploadSftp(
   file: File,
   onProgress?: (progress: SftpTransferProgress) => void,
 ): Promise<{ remote_path: string; size: number }> {
-  const formData = new FormData();
-  formData.set("site", site);
-  formData.set("vm", vm);
-  formData.set("remote_dir", remoteDir);
-  formData.set("file", file);
+  const params = new URLSearchParams({
+    site,
+    vm,
+    remote_dir: remoteDir,
+    filename: file.name,
+  });
 
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
-    request.open("POST", `${API_BASE}/api/sftp/upload`);
+    request.open("POST", `${API_BASE}/api/sftp/upload?${params.toString()}`);
+    request.setRequestHeader("Content-Type", file.type || "application/octet-stream");
 
     request.upload.onprogress = (event) => {
       onProgress?.(progressFromBytes(event.loaded, event.lengthComputable ? event.total : file.size));
@@ -175,7 +196,7 @@ export function uploadSftp(
 
     request.onerror = () => reject(new Error("SFTP upload failed"));
     request.onabort = () => reject(new Error("SFTP upload was cancelled"));
-    request.send(formData);
+    request.send(file);
   });
 }
 
@@ -183,6 +204,45 @@ export function renameSftp(site: string, vm: string, remotePath: string, newName
   return request<{ remote_path: string }>("/api/sftp/rename", {
     method: "POST",
     body: JSON.stringify({ site, vm, remote_path: remotePath, new_name: newName }),
+  });
+}
+
+export function openRemoteFile(site: string, vm: string, remotePath: string): Promise<RemoteFileContent> {
+  return request<RemoteFileContent>("/api/remote-file/read", {
+    method: "POST",
+    body: JSON.stringify({ site, vm, remote_path: remotePath }),
+  });
+}
+
+export function saveRemoteFile(
+  site: string,
+  vm: string,
+  remotePath: string,
+  content: string,
+): Promise<RemoteFileSaveResult> {
+  return request<RemoteFileSaveResult>("/api/remote-file/save", {
+    method: "POST",
+    body: JSON.stringify({ site, vm, remote_path: remotePath, content }),
+  });
+}
+
+export function diffRemoteFiles(site: string, vm: string, leftPath: string, rightPath: string): Promise<RemoteFileDiffResult> {
+  return request<RemoteFileDiffResult>("/api/remote-file/diff", {
+    method: "POST",
+    body: JSON.stringify({ site, vm, left_path: leftPath, right_path: rightPath }),
+  });
+}
+
+export function diffRemoteFileWithContent(
+  site: string,
+  vm: string,
+  leftPath: string,
+  rightLabel: string,
+  content: string,
+): Promise<RemoteFileDiffResult> {
+  return request<RemoteFileDiffResult>("/api/remote-file/diff-content", {
+    method: "POST",
+    body: JSON.stringify({ site, vm, left_path: leftPath, right_label: rightLabel, content }),
   });
 }
 

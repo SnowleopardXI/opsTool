@@ -1,0 +1,1074 @@
+import { useEffect, useRef, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+
+import {
+  diffRemoteFileWithContent,
+  diffRemoteFiles,
+  downloadSftp,
+  listSftp,
+  openRemoteFile,
+  renameSftp,
+  saveRemoteFile,
+  uploadSftp,
+  type RemoteFileDiffResult,
+  type SftpTransferProgress,
+} from "../api";
+import type { Selection, SftpEntry, SiteConfig } from "../types";
+
+interface Props {
+  config?: SiteConfig;
+  selection: Selection;
+}
+
+interface TransferState extends SftpTransferProgress {
+  label: string;
+}
+
+interface DiffCell {
+  kind: "added" | "blank" | "changed" | "context" | "removed";
+  lineNumber?: number;
+  text: string;
+}
+
+interface DiffRow {
+  kind: "hunk" | "line";
+  hunk?: string;
+  left: DiffCell;
+  right: DiffCell;
+}
+
+function joinRemotePath(base: string, name: string) {
+  if (!base || base === ".") return name;
+  return `${base.replace(/\/+$/, "")}/${name.replace(/^\/+/, "")}`;
+}
+
+function formatTimestamp(seconds?: number) {
+  if (!seconds) return "";
+  return new Date(seconds * 1000).toLocaleString();
+}
+
+export function RemoteFileEditor({ config, selection }: Props) {
+  const vm = selection.vm ?? Object.keys(config?.vms ?? {})[0];
+  const service = selection.service;
+  const servicePath = service && vm ? config?.vms[vm]?.services[service]?.location : undefined;
+  const defaultPath = servicePath || ".";
+  const [directoryPath, setDirectoryPath] = useState(defaultPath);
+  const [entries, setEntries] = useState<SftpEntry[]>([]);
+  const [filePath, setFilePath] = useState("");
+  const [content, setContent] = useState("");
+  const [openedPath, setOpenedPath] = useState("");
+  const [modifiedAt, setModifiedAt] = useState("");
+  const [backupPath, setBackupPath] = useState("");
+  const [leftPath, setLeftPath] = useState("");
+  const [rightPath, setRightPath] = useState("");
+  const [diff, setDiff] = useState<RemoteFileDiffResult | null>(null);
+  const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [transfer, setTransfer] = useState<TransferState | null>(null);
+  const [downloadingPath, setDownloadingPath] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const editorWindowRef = useRef<Window | null>(null);
+  const editorRootRef = useRef<Root | null>(null);
+  const editorCloseTimerRef = useRef<number | null>(null);
+  const diffWindowRef = useRef<Window | null>(null);
+  const diffRootRef = useRef<Root | null>(null);
+  const diffCloseTimerRef = useRef<number | null>(null);
+
+  const canUse = Boolean(config && vm);
+
+  useEffect(() => {
+    setDirectoryPath(defaultPath);
+    setEntries([]);
+    setFilePath("");
+    setContent("");
+    setOpenedPath("");
+    setModifiedAt("");
+    setBackupPath("");
+    setLeftPath("");
+    setRightPath("");
+    setDiff(null);
+    setMessage("");
+    setTransfer(null);
+    setDownloadingPath(null);
+    setDirty(false);
+  }, [defaultPath, config?.site, vm, service]);
+
+  useEffect(() => {
+    renderEditorWindow();
+    renderDiffWindow();
+  });
+
+  useEffect(() => {
+    return () => {
+      disposeEditorWindow(true);
+      disposeDiffWindow(true);
+    };
+  }, []);
+
+  function stopEditorCloseTimer() {
+    if (editorCloseTimerRef.current !== null) {
+      window.clearInterval(editorCloseTimerRef.current);
+      editorCloseTimerRef.current = null;
+    }
+  }
+
+  function disposeEditorWindow(closeWindow = false) {
+    stopEditorCloseTimer();
+    try {
+      editorRootRef.current?.unmount();
+    } catch {
+      // The popout document may already be gone.
+    }
+    editorRootRef.current = null;
+
+    const editorWindow = editorWindowRef.current;
+    if (closeWindow && editorWindow && !editorWindow.closed) {
+      editorWindow.close();
+    }
+    editorWindowRef.current = null;
+  }
+
+  function stopDiffCloseTimer() {
+    if (diffCloseTimerRef.current !== null) {
+      window.clearInterval(diffCloseTimerRef.current);
+      diffCloseTimerRef.current = null;
+    }
+  }
+
+  function disposeDiffWindow(closeWindow = false) {
+    stopDiffCloseTimer();
+    try {
+      diffRootRef.current?.unmount();
+    } catch {
+      // The popout document may already be gone.
+    }
+    diffRootRef.current = null;
+
+    const diffWindow = diffWindowRef.current;
+    if (closeWindow && diffWindow && !diffWindow.closed) {
+      diffWindow.close();
+    }
+    diffWindowRef.current = null;
+  }
+
+  function ensureEditorWindow() {
+    const currentWindow = editorWindowRef.current;
+    if (currentWindow && !currentWindow.closed && editorRootRef.current) {
+      currentWindow.focus();
+      return true;
+    }
+
+    disposeEditorWindow(false);
+    const editorWindow = window.open("", "maintain-tool-remote-editor", "popup,width=1280,height=820");
+    if (!editorWindow) {
+      setMessage("Remote editor popup was blocked. Allow popups for this site and try again.");
+      return false;
+    }
+
+    editorWindowRef.current = editorWindow;
+    editorWindow.document.open();
+    editorWindow.document.write(`<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Remote File Editor</title>
+  </head>
+  <body>
+    <div id="remote-editor-root"></div>
+  </body>
+</html>`);
+    editorWindow.document.close();
+
+    const style = editorWindow.document.createElement("style");
+    style.textContent = `
+      :root {
+        color: var(--text);
+        background: var(--app-bg);
+        color-scheme: light dark;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        --app-bg: #f4f7fb;
+        --button-bg: #ffffff;
+        --field-bg: #ffffff;
+        --message: #2563eb;
+        --muted: #667085;
+        --panel-border: #dde5ef;
+        --primary: #2563eb;
+        --primary-text: #ffffff;
+        --row-bg: #ffffff;
+        --soft-border: #e6edf5;
+        --success: #16a34a;
+        --terminal-bg: #f8fafc;
+        --terminal-text: #18202a;
+        --text: #18202a;
+        --warning: #d97706;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --app-bg: #0f172a;
+          --button-bg: #182235;
+          --field-bg: #111827;
+          --message: #93c5fd;
+          --muted: #9ca3af;
+          --panel-border: #2f3b4f;
+          --primary: #3b82f6;
+          --primary-text: #ffffff;
+          --row-bg: #111827;
+          --soft-border: #263244;
+          --success: #86efac;
+          --terminal-bg: #0f172a;
+          --terminal-text: #d1fae5;
+          --text: #e5e7eb;
+          --warning: #fbbf24;
+        }
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; }
+      button, input, textarea { font: inherit; }
+      button {
+        background: var(--button-bg);
+        border: 1px solid var(--panel-border);
+        border-radius: 8px;
+        color: var(--text);
+        cursor: pointer;
+        padding: 8px 12px;
+      }
+      button:disabled { cursor: not-allowed; opacity: 0.5; }
+      button.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
+      input, textarea {
+        background: var(--field-bg);
+        border: 1px solid var(--panel-border);
+        border-radius: 8px;
+        color: var(--text);
+        padding: 9px 10px;
+        width: 100%;
+      }
+      textarea { font-family: "SFMono-Regular", Consolas, monospace; }
+      .remote-editor { display: grid; gap: 14px; padding: 18px; }
+      .remote-header { align-items: center; display: flex; gap: 14px; justify-content: space-between; }
+      .remote-header h1 { font-size: 20px; margin: 0 0 4px; }
+      .muted { color: var(--muted); margin: 0; }
+      .message { color: var(--message); margin: 0; }
+      .status { color: var(--success); font-size: 12px; font-weight: 700; }
+      .status.dirty { color: var(--warning); }
+      .path-row, .button-row, .toolbar-row { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; }
+      .path-row input { min-width: 260px; width: auto; flex: 1; }
+      .file-input { max-width: 320px; }
+      .progress-wrap { display: grid; gap: 6px; }
+      .progress-meta { align-items: center; color: var(--muted); display: flex; font-size: 13px; gap: 8px; justify-content: space-between; }
+      .progress-bar { background: var(--soft-border); border-radius: 999px; height: 10px; overflow: hidden; }
+      .progress-fill { background: var(--primary); height: 100%; transition: width 120ms ease; }
+      .editor-grid { display: grid; gap: 14px; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); min-height: 0; }
+      .file-pane, .edit-pane { display: grid; gap: 10px; min-width: 0; }
+      .file-list { display: grid; gap: 8px; max-height: 520px; overflow: auto; }
+      .file-row {
+        align-items: center;
+        background: var(--row-bg);
+        border: 1px solid var(--soft-border);
+        border-radius: 10px;
+        display: grid;
+        gap: 8px;
+        grid-template-columns: minmax(0, 1fr) auto;
+        padding: 8px;
+      }
+      .file-actions { display: flex; gap: 6px; grid-column: 1 / -1; }
+      .file-actions button { flex: 1; padding: 6px 8px; }
+      .file-name { min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+      .file-size { color: var(--muted); font-size: 12px; white-space: nowrap; }
+      .empty-state { border: 1px dashed var(--panel-border); border-radius: 10px; color: var(--muted); padding: 18px; }
+      .remote-file-textarea { min-height: 420px; resize: vertical; white-space: pre; }
+      .remote-diff-box { border-top: 1px solid var(--soft-border); display: grid; gap: 10px; padding-top: 12px; }
+      .subsection-title { font-weight: 700; }
+      .diff-input-grid { align-items: end; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; }
+      .diff-input-grid label { color: var(--text); display: grid; gap: 6px; font-size: 14px; }
+      .diff-output {
+        background: var(--terminal-bg);
+        border: 1px solid var(--soft-border);
+        border-radius: 10px;
+        color: var(--terminal-text);
+        font-family: "SFMono-Regular", Consolas, monospace;
+        font-size: 12px;
+        line-height: 1.5;
+        margin: 0;
+        max-height: 300px;
+        overflow: auto;
+        padding: 12px;
+        white-space: pre-wrap;
+      }
+      @media (max-width: 900px) {
+        .editor-grid, .diff-input-grid { grid-template-columns: 1fr; }
+        .file-list { max-height: 320px; }
+      }
+    `;
+    editorWindow.document.head.appendChild(style);
+
+    const host = editorWindow.document.getElementById("remote-editor-root");
+    if (!host) {
+      disposeEditorWindow(true);
+      setMessage("Remote editor window failed to initialize.");
+      return false;
+    }
+
+    editorRootRef.current = createRoot(host);
+    editorCloseTimerRef.current = window.setInterval(() => {
+      if (!editorWindow.closed) return;
+      disposeEditorWindow(false);
+      setMessage("Remote editor window closed.");
+    }, 500);
+
+    renderEditorWindow();
+    editorWindow.focus();
+    return true;
+  }
+
+  function renderEditorWindow() {
+    const editorWindow = editorWindowRef.current;
+    const editorRoot = editorRootRef.current;
+    if (!editorWindow || editorWindow.closed || !editorRoot) return;
+
+    editorWindow.document.title = `Remote File Editor - ${config?.site ?? "Ops"}`;
+    editorRoot.render(
+      <RemoteEditorWindow
+        backupPath={backupPath}
+        canUse={canUse}
+        content={content}
+        diff={diff}
+        directoryPath={directoryPath}
+        dirty={dirty}
+        entries={entries}
+        filePath={filePath}
+        loading={loading}
+        message={message}
+        modifiedAt={modifiedAt}
+        openedPath={openedPath}
+        servicePath={servicePath}
+        site={config?.site}
+        transfer={transfer}
+        vm={vm}
+        downloadingPath={downloadingPath}
+        leftPath={leftPath}
+        rightPath={rightPath}
+        onBrowse={browse}
+        onChangeContent={() => setDirty(true)}
+        onCompare={compareFiles}
+        onCompareBrowser={compareWithBrowser}
+        onDownload={download}
+        onOpenFile={openFile}
+        onOpenDiff={() => renderDiffWindow(diff, true)}
+        onRename={rename}
+        onSave={saveFile}
+        onSetDirectoryPath={setDirectoryPath}
+        onSetFilePath={setFilePath}
+        onSetLeftPath={setLeftPath}
+        onSetRightPath={setRightPath}
+        onUseCommonName={(name) => setFilePath(joinRemotePath(directoryPath || defaultPath, name))}
+        onUseServicePath={() => setDirectoryPath(defaultPath)}
+        onUpload={upload}
+      />,
+    );
+  }
+
+  function ensureDiffWindow() {
+    const currentWindow = diffWindowRef.current;
+    if (currentWindow && !currentWindow.closed && diffRootRef.current) {
+      currentWindow.focus();
+      return true;
+    }
+
+    disposeDiffWindow(false);
+    const diffWindow = window.open("", "maintain-tool-diff-viewer", "popup,width=1320,height=820");
+    if (!diffWindow) {
+      setMessage("Diff popup was blocked. Allow popups for this site and try again.");
+      return false;
+    }
+
+    diffWindowRef.current = diffWindow;
+    diffWindow.document.open();
+    diffWindow.document.write(`<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Remote File Diff</title>
+  </head>
+  <body>
+    <div id="remote-diff-root"></div>
+  </body>
+</html>`);
+    diffWindow.document.close();
+
+    const style = diffWindow.document.createElement("style");
+    style.textContent = `
+      :root {
+        color-scheme: light dark;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        --app-bg: #f4f7fb;
+        --blank-bg: #f8fafc;
+        --cell-border: #e6edf5;
+        --context-bg: #ffffff;
+        --hunk-bg: #e8f0fe;
+        --line-no: #667085;
+        --muted: #667085;
+        --removed-bg: #fee2e2;
+        --removed-border: #fca5a5;
+        --removed-text: #7f1d1d;
+        --added-bg: #dcfce7;
+        --added-border: #86efac;
+        --added-text: #14532d;
+        --text: #18202a;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --app-bg: #0f172a;
+          --blank-bg: #111827;
+          --cell-border: #263244;
+          --context-bg: #111827;
+          --hunk-bg: #172554;
+          --line-no: #9ca3af;
+          --muted: #9ca3af;
+          --removed-bg: #3f1d24;
+          --removed-border: #7f1d1d;
+          --removed-text: #fecaca;
+          --added-bg: #123222;
+          --added-border: #166534;
+          --added-text: #bbf7d0;
+          --text: #e5e7eb;
+        }
+      }
+      * { box-sizing: border-box; }
+      body { background: var(--app-bg); color: var(--text); margin: 0; }
+      .diff-viewer { display: grid; gap: 14px; padding: 18px; }
+      .diff-header { align-items: start; display: flex; gap: 16px; justify-content: space-between; }
+      h1 { font-size: 20px; margin: 0 0 6px; }
+      .muted { color: var(--muted); margin: 0; overflow-wrap: anywhere; }
+      .diff-grid { border: 1px solid var(--cell-border); border-radius: 10px; display: grid; overflow: hidden; }
+      .diff-labels, .diff-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+      .diff-labels { background: var(--blank-bg); border-bottom: 1px solid var(--cell-border); font-weight: 700; position: sticky; top: 0; z-index: 1; }
+      .diff-label { overflow-wrap: anywhere; padding: 10px 12px; }
+      .diff-label + .diff-label, .diff-cell + .diff-cell { border-left: 1px solid var(--cell-border); }
+      .diff-hunk { background: var(--hunk-bg); border-bottom: 1px solid var(--cell-border); color: var(--text); font-family: "SFMono-Regular", Consolas, monospace; font-size: 12px; padding: 7px 12px; }
+      .diff-cell { border-bottom: 1px solid var(--cell-border); display: grid; font-family: "SFMono-Regular", Consolas, monospace; font-size: 12px; grid-template-columns: 56px minmax(0, 1fr); line-height: 1.5; min-height: 26px; }
+      .diff-no { color: var(--line-no); padding: 4px 8px; text-align: right; user-select: none; }
+      .diff-text { overflow-wrap: anywhere; padding: 4px 10px; white-space: pre-wrap; }
+      .diff-cell.context { background: var(--context-bg); }
+      .diff-cell.blank { background: var(--blank-bg); }
+      .diff-cell.removed, .diff-cell.changed-left { background: var(--removed-bg); color: var(--removed-text); }
+      .diff-cell.added, .diff-cell.changed-right { background: var(--added-bg); color: var(--added-text); }
+      .diff-cell.removed, .diff-cell.changed-left { box-shadow: inset 3px 0 0 var(--removed-border); }
+      .diff-cell.added, .diff-cell.changed-right { box-shadow: inset 3px 0 0 var(--added-border); }
+      .empty-state { border: 1px dashed var(--cell-border); border-radius: 10px; color: var(--muted); padding: 18px; }
+      @media (max-width: 820px) {
+        .diff-labels, .diff-row { grid-template-columns: 1fr; }
+        .diff-cell + .diff-cell, .diff-label + .diff-label { border-left: 0; }
+      }
+    `;
+    diffWindow.document.head.appendChild(style);
+
+    const host = diffWindow.document.getElementById("remote-diff-root");
+    if (!host) {
+      disposeDiffWindow(true);
+      setMessage("Diff window failed to initialize.");
+      return false;
+    }
+
+    diffRootRef.current = createRoot(host);
+    diffCloseTimerRef.current = window.setInterval(() => {
+      if (!diffWindow.closed) return;
+      disposeDiffWindow(false);
+    }, 500);
+
+    diffWindow.focus();
+    return true;
+  }
+
+  function renderDiffWindow(nextDiff = diff, openIfNeeded = false) {
+    if (!nextDiff) return;
+    if (openIfNeeded && !ensureDiffWindow()) return;
+
+    const diffWindow = diffWindowRef.current;
+    const diffRoot = diffRootRef.current;
+    if (!diffWindow || diffWindow.closed || !diffRoot) return;
+
+    diffWindow.document.title = `Diff - ${nextDiff.left_path} <> ${nextDiff.right_path}`;
+    diffRoot.render(<DiffViewerWindow diff={nextDiff} />);
+    diffWindow.focus();
+  }
+
+  function confirmDiscardDirty() {
+    if (!dirty) return true;
+    const promptWindow = editorWindowRef.current && !editorWindowRef.current.closed ? editorWindowRef.current : window;
+    return promptWindow.confirm("Current file has unsaved changes. Discard them?");
+  }
+
+  async function browse(nextPath = directoryPath) {
+    if (!config || !vm) return;
+    if (!ensureEditorWindow()) return;
+    setLoading(true);
+    setMessage("");
+    try {
+      const normalizedPath = nextPath.trim() || ".";
+      const result = await listSftp(config.site, vm, normalizedPath);
+      setEntries(result);
+      setDirectoryPath(normalizedPath);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function openFile(path = filePath) {
+    if (!config || !vm) return;
+    const targetPath = path.trim();
+    if (!targetPath || !confirmDiscardDirty()) return;
+    if (!ensureEditorWindow()) return;
+    setLoading(true);
+    setMessage("");
+    setDiff(null);
+    try {
+      const result = await openRemoteFile(config.site, vm, targetPath);
+      setFilePath(result.path);
+      setOpenedPath(result.path);
+      setContent(result.content);
+      setModifiedAt(formatTimestamp(result.modified_at));
+      setBackupPath("");
+      setLeftPath("");
+      setRightPath(result.path);
+      setDirty(false);
+      setMessage(`Opened ${result.path} (${result.size} bytes)`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function saveFile(nextContent = content) {
+    if (!config || !vm) return;
+    const targetPath = (openedPath || filePath).trim();
+    if (!targetPath) return;
+    if (!ensureEditorWindow()) return;
+    setLoading(true);
+    setMessage("");
+    setDiff(null);
+    try {
+      const result = await saveRemoteFile(config.site, vm, targetPath, nextContent);
+      setFilePath(result.path);
+      setOpenedPath(result.path);
+      setContent(nextContent);
+      setBackupPath(result.backup_path ?? "");
+      setLeftPath(result.backup_path ?? "");
+      setRightPath(result.path);
+      setDirty(false);
+      setMessage(
+        result.backup_path
+          ? `Saved ${result.path}; backup created at ${result.backup_path}`
+          : `Saved ${result.path}; no previous file was found to back up`,
+      );
+      if (directoryPath) {
+        const refreshed = await listSftp(config.site, vm, directoryPath);
+        setEntries(refreshed);
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function upload(file: File) {
+    if (!config || !vm) return;
+    if (!ensureEditorWindow()) return;
+    setMessage("");
+    setTransfer({ label: `Uploading ${file.name}`, loaded: 0, total: file.size, percent: 0 });
+    try {
+      const result = await uploadSftp(config.site, vm, directoryPath || ".", file, (progress) => {
+        setTransfer({ label: `Uploading ${file.name}`, ...progress });
+      });
+      const refreshed = await listSftp(config.site, vm, directoryPath || ".");
+      setEntries(refreshed);
+      setMessage(`Uploaded ${result.remote_path} (${result.size} bytes)`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setTransfer(null);
+    }
+  }
+
+  async function download(entry: SftpEntry) {
+    if (!config || !vm || entry.is_dir) return;
+    if (!ensureEditorWindow()) return;
+    setMessage("");
+    setDownloadingPath(entry.path);
+    setTransfer({ label: `Downloading ${entry.name}`, loaded: 0, total: entry.size, percent: 0 });
+    try {
+      const result = await downloadSftp(config.site, vm, entry.path, entry.name, (progress) => {
+        setTransfer({ label: `Downloading ${entry.name}`, ...progress });
+      });
+      setMessage(`Sent ${result.filename} to browser downloads (${result.size} bytes)`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDownloadingPath(null);
+      setTransfer(null);
+    }
+  }
+
+  async function rename(entry: SftpEntry) {
+    if (!config || !vm) return;
+    const promptWindow = editorWindowRef.current && !editorWindowRef.current.closed ? editorWindowRef.current : window;
+    const newName = promptWindow.prompt("Rename to", entry.name)?.trim();
+    if (!newName || newName === entry.name) return;
+
+    setMessage("");
+    setLoading(true);
+    try {
+      const result = await renameSftp(config.site, vm, entry.path, newName);
+      const refreshed = await listSftp(config.site, vm, directoryPath || ".");
+      setEntries(refreshed);
+      if (openedPath === entry.path) {
+        setOpenedPath(result.remote_path);
+        setFilePath(result.remote_path);
+        setRightPath(result.remote_path);
+      }
+      setMessage(`Renamed to ${result.remote_path}`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function compareFiles(nextLeft = leftPath, nextRight = rightPath || openedPath || filePath) {
+    if (!config || !vm) return;
+    if (!nextLeft.trim() || !nextRight.trim()) {
+      setMessage("Select two remote files to compare.");
+      return;
+    }
+    if (!ensureEditorWindow()) return;
+    setLoading(true);
+    setMessage("");
+    try {
+      const result = await diffRemoteFiles(config.site, vm, nextLeft.trim(), nextRight.trim());
+      setDiff(result);
+      setLeftPath(result.left_path);
+      setRightPath(result.right_path);
+      renderDiffWindow(result, true);
+      setMessage(result.diff ? "Diff opened in comparison window." : "Files are identical; comparison window opened.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function compareWithBrowser(browserContent: string, nextLeft = leftPath || backupPath || openedPath || filePath) {
+    if (!config || !vm) return;
+    if (!nextLeft.trim()) {
+      setMessage("Select a remote file to compare with browser content.");
+      return;
+    }
+    if (!ensureEditorWindow()) return;
+    setLoading(true);
+    setMessage("");
+    try {
+      const rightLabel = `${openedPath || filePath || "browser content"} (browser)`;
+      const result = await diffRemoteFileWithContent(config.site, vm, nextLeft.trim(), rightLabel, browserContent);
+      setDiff(result);
+      setLeftPath(result.left_path);
+      setRightPath(result.right_path);
+      renderDiffWindow(result, true);
+      setMessage(result.diff ? "Browser diff opened in comparison window." : "Browser content matches the remote file; comparison window opened.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <section className="panel">
+      <div className="panel-title">
+        Remote File Editor
+        <span className={dirty ? "status dirty" : "status"}>{dirty ? "Modified" : openedPath ? "Opened" : "Ready"}</span>
+      </div>
+      <p className="muted">{canUse ? `VM: ${vm}${servicePath ? ` / base: ${servicePath}` : ""}` : "Select or create a VM first."}</p>
+      <div className="path-row remote-file-path-row">
+        <input value={directoryPath} onChange={(event) => setDirectoryPath(event.target.value)} placeholder="/remote/directory" />
+        <button disabled={!canUse || loading} onClick={() => browse()}>
+          {loading ? "Working" : "Browse Files"}
+        </button>
+      </div>
+      {message ? <p className="message">{message}</p> : null}
+    </section>
+  );
+}
+
+interface RemoteEditorWindowProps {
+  backupPath: string;
+  canUse: boolean;
+  content: string;
+  diff: RemoteFileDiffResult | null;
+  directoryPath: string;
+  dirty: boolean;
+  entries: SftpEntry[];
+  filePath: string;
+  loading: boolean;
+  message: string;
+  modifiedAt: string;
+  openedPath: string;
+  servicePath?: string;
+  site?: string;
+  transfer: TransferState | null;
+  vm?: string;
+  downloadingPath: string | null;
+  leftPath: string;
+  rightPath: string;
+  onBrowse: (path?: string) => void;
+  onChangeContent: () => void;
+  onCompare: (leftPath?: string, rightPath?: string) => void;
+  onCompareBrowser: (content: string, leftPath?: string) => void;
+  onDownload: (entry: SftpEntry) => void;
+  onOpenFile: (path?: string) => void;
+  onOpenDiff: () => void;
+  onRename: (entry: SftpEntry) => void;
+  onSave: (content: string) => void;
+  onSetDirectoryPath: (path: string) => void;
+  onSetFilePath: (path: string) => void;
+  onSetLeftPath: (path: string) => void;
+  onSetRightPath: (path: string) => void;
+  onUseCommonName: (name: string) => void;
+  onUseServicePath: () => void;
+  onUpload: (file: File) => void;
+}
+
+function RemoteEditorWindow({
+  backupPath,
+  canUse,
+  content,
+  diff,
+  directoryPath,
+  dirty,
+  entries,
+  filePath,
+  loading,
+  message,
+  modifiedAt,
+  openedPath,
+  servicePath,
+  site,
+  transfer,
+  vm,
+  downloadingPath,
+  leftPath,
+  rightPath,
+  onBrowse,
+  onChangeContent,
+  onCompare,
+  onCompareBrowser,
+  onDownload,
+  onOpenFile,
+  onOpenDiff,
+  onRename,
+  onSave,
+  onSetDirectoryPath,
+  onSetFilePath,
+  onSetLeftPath,
+  onSetRightPath,
+  onUseCommonName,
+  onUseServicePath,
+  onUpload,
+}: RemoteEditorWindowProps) {
+  const busy = loading || Boolean(transfer);
+  const [draftContent, setDraftContent] = useState(content);
+
+  useEffect(() => {
+    setDraftContent(content);
+  }, [content, openedPath]);
+
+  return (
+    <main className="remote-editor">
+      <header className="remote-header">
+        <div>
+          <h1>Remote File Editor</h1>
+          <p className="muted">{canUse ? `${site} / ${vm}${servicePath ? ` / base: ${servicePath}` : ""}` : "Select or create a VM first."}</p>
+        </div>
+        <span className={dirty ? "status dirty" : "status"}>{dirty ? "Modified" : openedPath ? "Opened" : "Ready"}</span>
+      </header>
+      <div className="path-row">
+        <input
+          value={directoryPath}
+          onChange={(event) => onSetDirectoryPath(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") onBrowse(directoryPath);
+          }}
+          placeholder="/remote/directory"
+        />
+        <button className="primary" disabled={!canUse || busy} onClick={() => onBrowse(directoryPath)}>
+          {loading ? "Working" : "Browse"}
+        </button>
+        <button disabled={!servicePath || busy} onClick={onUseServicePath}>
+          Service Path
+        </button>
+      </div>
+      <div className="button-row">
+        <button disabled={!directoryPath || busy} onClick={() => onUseCommonName(".env")}>
+          .env
+        </button>
+        <button disabled={!directoryPath || busy} onClick={() => onUseCommonName("config.json")}>
+          config.json
+        </button>
+        <button disabled={!directoryPath || busy} onClick={() => onUseCommonName("docker-compose.yml")}>
+          docker-compose.yml
+        </button>
+      </div>
+      <div className="toolbar-row">
+        <input
+          className="file-input"
+          disabled={!canUse || busy}
+          type="file"
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (file) onUpload(file);
+          }}
+        />
+      </div>
+      {message ? <p className="message">{message}</p> : null}
+      {transfer ? <TransferProgress transfer={transfer} /> : null}
+      <div className="editor-grid">
+        <section className="file-pane">
+          <div className="subsection-title">Remote Files</div>
+          <div className="file-list">
+            {entries.length === 0 ? <div className="empty-state">{loading ? "Loading..." : "No files loaded."}</div> : null}
+            {entries.map((entry) => (
+              <div className="file-row" key={entry.path}>
+                <button
+                  className="file-name"
+                  disabled={busy}
+                  onClick={() => (entry.is_dir ? onBrowse(entry.path) : onOpenFile(entry.path))}
+                  title={entry.path}
+                >
+                  {entry.is_dir ? "[dir]" : "[file]"} {entry.name}
+                </button>
+                <span className="file-size">{entry.is_dir ? "dir" : `${entry.size} bytes`}</span>
+                <div className="file-actions">
+                  <button disabled={busy || entry.is_dir || downloadingPath === entry.path} onClick={() => onDownload(entry)}>
+                    {downloadingPath === entry.path ? "Downloading" : "Download"}
+                  </button>
+                  <button disabled={busy} onClick={() => onRename(entry)}>
+                    Rename
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+        <section className="edit-pane">
+          <div className="path-row">
+            <input value={filePath} onChange={(event) => onSetFilePath(event.target.value)} placeholder="/remote/path/config.json" />
+            <button disabled={!canUse || busy || !filePath.trim()} onClick={() => onOpenFile(filePath)}>
+              Open File
+            </button>
+            <button disabled={!canUse || busy || !(openedPath || filePath.trim())} onClick={() => onSave(draftContent)}>
+              Save With Backup
+            </button>
+          </div>
+          {openedPath ? (
+            <p className="muted">
+              Opened: {openedPath}
+              {modifiedAt ? ` / modified: ${modifiedAt}` : ""}
+            </p>
+          ) : null}
+          {backupPath ? <p className="muted">Last backup: {backupPath}</p> : null}
+          <textarea
+            className="remote-file-textarea"
+            value={draftContent}
+            onChange={(event) => {
+              setDraftContent(event.target.value);
+              onChangeContent();
+            }}
+            placeholder="Click a remote UTF-8 text file to edit it here."
+            rows={14}
+          />
+          <div className="remote-diff-box">
+            <div className="subsection-title">Remote File Diff</div>
+            <div className="diff-input-grid">
+              <label>
+                Left
+                <input value={leftPath} onChange={(event) => onSetLeftPath(event.target.value)} placeholder="/remote/file.old" />
+              </label>
+              <label>
+                Right
+                <input value={rightPath} onChange={(event) => onSetRightPath(event.target.value)} placeholder="/remote/file.new" />
+              </label>
+              <button disabled={!canUse || busy} onClick={() => onCompare(leftPath, rightPath)}>
+                Compare
+              </button>
+              <button disabled={!canUse || busy || !(leftPath || backupPath || openedPath || filePath)} onClick={() => onCompareBrowser(draftContent, leftPath || backupPath || openedPath || filePath)}>
+                Compare Browser
+              </button>
+            </div>
+            {diff ? (
+              <div className="toolbar-row">
+                <p className="muted">
+                  Last diff: {diff.left_path} {"<->"} {diff.right_path}
+                </p>
+                <button disabled={busy} onClick={onOpenDiff}>
+                  Open Diff Window
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </section>
+      </div>
+    </main>
+  );
+}
+
+function DiffViewerWindow({ diff }: { diff: RemoteFileDiffResult }) {
+  const rows = parseUnifiedDiff(diff.diff);
+
+  return (
+    <main className="diff-viewer">
+      <header className="diff-header">
+        <div>
+          <h1>Remote File Diff</h1>
+          <p className="muted">Left: {diff.left_path}</p>
+          <p className="muted">Right: {diff.right_path}</p>
+        </div>
+      </header>
+      {rows.length === 0 ? (
+        <div className="empty-state">No differences.</div>
+      ) : (
+        <section className="diff-grid">
+          <div className="diff-labels">
+            <div className="diff-label">{diff.left_path}</div>
+            <div className="diff-label">{diff.right_path}</div>
+          </div>
+          {rows.map((row, index) =>
+            row.kind === "hunk" ? (
+              <div className="diff-hunk" key={`hunk-${index}`}>
+                {row.hunk}
+              </div>
+            ) : (
+              <div className="diff-row" key={`line-${index}`}>
+                <DiffCellView cell={row.left} side="left" />
+                <DiffCellView cell={row.right} side="right" />
+              </div>
+            ),
+          )}
+        </section>
+      )}
+    </main>
+  );
+}
+
+function DiffCellView({ cell, side }: { cell: DiffCell; side: "left" | "right" }) {
+  const className = cell.kind === "changed" ? `changed-${side}` : cell.kind;
+  return (
+    <div className={`diff-cell ${className}`}>
+      <span className="diff-no">{cell.lineNumber ?? ""}</span>
+      <span className="diff-text">{cell.text}</span>
+    </div>
+  );
+}
+
+function parseUnifiedDiff(diffText: string): DiffRow[] {
+  if (!diffText.trim()) return [];
+
+  const rows: DiffRow[] = [];
+  const removed: DiffCell[] = [];
+  const added: DiffCell[] = [];
+  let leftLine = 0;
+  let rightLine = 0;
+
+  function blank(): DiffCell {
+    return { kind: "blank", text: "" };
+  }
+
+  function flushChanges() {
+    const max = Math.max(removed.length, added.length);
+    for (let index = 0; index < max; index += 1) {
+      const left = removed[index] ?? blank();
+      const right = added[index] ?? blank();
+      rows.push({
+        kind: "line",
+        left: right.kind === "added" && left.kind === "removed" ? { ...left, kind: "changed" } : left,
+        right: right.kind === "added" && left.kind === "removed" ? { ...right, kind: "changed" } : right,
+      });
+    }
+    removed.length = 0;
+    added.length = 0;
+  }
+
+  const lines = diffText.split(/\r?\n/);
+  if (lines[lines.length - 1] === "") lines.pop();
+
+  for (const line of lines) {
+    if (line.startsWith("--- ") || line.startsWith("+++ ")) continue;
+    if (line.startsWith("@@")) {
+      flushChanges();
+      const match = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      if (match) {
+        leftLine = Number(match[1]);
+        rightLine = Number(match[2]);
+      }
+      rows.push({ kind: "hunk", hunk: line, left: blank(), right: blank() });
+      continue;
+    }
+    if (line.startsWith("\\")) continue;
+
+    const prefix = line[0];
+    const text = line.slice(1);
+    if (prefix === " ") {
+      flushChanges();
+      rows.push({
+        kind: "line",
+        left: { kind: "context", lineNumber: leftLine, text },
+        right: { kind: "context", lineNumber: rightLine, text },
+      });
+      leftLine += 1;
+      rightLine += 1;
+    } else if (prefix === "-") {
+      removed.push({ kind: "removed", lineNumber: leftLine, text });
+      leftLine += 1;
+    } else if (prefix === "+") {
+      added.push({ kind: "added", lineNumber: rightLine, text });
+      rightLine += 1;
+    }
+  }
+
+  flushChanges();
+  return rows;
+}
+
+function TransferProgress({ transfer }: { transfer: TransferState }) {
+  const percent = transfer.percent ?? 0;
+  const loaded = formatBytes(transfer.loaded);
+  const total = transfer.total ? formatBytes(transfer.total) : undefined;
+
+  return (
+    <div className="progress-wrap">
+      <div className="progress-meta">
+        <span>{transfer.label}</span>
+        <span>{total ? `${loaded} / ${total}` : loaded}</span>
+      </div>
+      <div className="progress-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+        <div className="progress-fill" style={{ width: `${percent}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  return `${value.toFixed(value >= 10 ? 1 : 2)} ${units[unitIndex]}`;
+}

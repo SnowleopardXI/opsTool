@@ -10,6 +10,7 @@ import type { Selection, SiteConfig } from "../types";
 interface Props {
   config?: SiteConfig;
   selection: Selection;
+  onSaveConfig: () => Promise<SiteConfig | undefined>;
 }
 
 type ConsoleState = "closed" | "opening" | "ready" | "running" | "finished";
@@ -38,8 +39,9 @@ function getConsoleTerminalTheme(prefersDark: boolean) {
   return prefersDark ? darkConsoleTheme : lightConsoleTheme;
 }
 
-export function ActionRunner({ config, selection }: Props) {
+export function ActionRunner({ config, selection, onSaveConfig }: Props) {
   const [running, setRunning] = useState(false);
+  const [savingBeforeRun, setSavingBeforeRun] = useState(false);
   const [consoleState, setConsoleState] = useState<ConsoleState>("closed");
   const [consoleMessage, setConsoleMessage] = useState("");
   const [cooldownUntil, setCooldownUntil] = useState(0);
@@ -61,9 +63,11 @@ export function ActionRunner({ config, selection }: Props) {
     ? cooldownRemaining > 0
       ? `Running (${cooldownRemaining}s)`
       : "Running"
-    : cooldownRemaining > 0
-      ? `Run in ${cooldownRemaining}s`
-      : "Run in Console";
+    : savingBeforeRun
+      ? "Saving..."
+      : cooldownRemaining > 0
+        ? `Run in ${cooldownRemaining}s`
+        : "Run in Console";
 
   useEffect(() => {
     if (!cooldownUntil) return;
@@ -332,10 +336,30 @@ export function ActionRunner({ config, selection }: Props) {
     };
   }
 
-  function run() {
-    if (!config || !selection.vm || !selection.service || !selection.action || selectedAction === undefined || running || coolingDown) return;
-    const variables = getActionVariables(selectedAction);
-    const actionTitle = `${config.site} / ${selection.vm} / ${selection.service} / ${selection.action}`;
+  async function run() {
+    if (!config || !selection.vm || !selection.service || !selection.action || selectedAction === undefined || running || savingBeforeRun || coolingDown) return;
+
+    setSavingBeforeRun(true);
+    setConsoleMessage("Saving config before running action...");
+    const savedConfig = await onSaveConfig().catch((error) => {
+      setConsoleMessage(error instanceof Error ? error.message : String(error));
+      return undefined;
+    });
+    setSavingBeforeRun(false);
+
+    if (!savedConfig) {
+      setConsoleMessage("Config save failed. Action was not started.");
+      return;
+    }
+
+    const savedAction = savedConfig.vms[selection.vm]?.services[selection.service]?.actions[selection.action];
+    if (savedAction === undefined) {
+      setConsoleMessage("Saved config does not contain the selected action. Action was not started.");
+      return;
+    }
+
+    const variables = getActionVariables(savedAction);
+    const actionTitle = `${savedConfig.site} / ${selection.vm} / ${selection.service} / ${selection.action}`;
 
     if (!ensureConsoleWindow(actionTitle)) return;
 
@@ -354,8 +378,8 @@ export function ActionRunner({ config, selection }: Props) {
     setCooldownUntil(nextCooldownUntil);
     setRunning(true);
     setConsoleState("running");
-    setConsoleMessage("Action is running in the console window.");
-    const socket = executionSocket(config.site, selection.vm, selection.service, selection.action, variables);
+    setConsoleMessage("Config saved. Action is running in the console window.");
+    const socket = executionSocket(savedConfig.site, selection.vm, selection.service, selection.action, variables);
     attachSocket(socket, "Action connection closed.");
   }
 
@@ -414,10 +438,10 @@ export function ActionRunner({ config, selection }: Props) {
       </p>
       <p className="muted">Console: {consoleStateText[consoleState]}</p>
       <div className="button-row">
-        <button className="primary" disabled={!canRun || running || coolingDown} onClick={run}>
+        <button className="primary" disabled={!canRun || running || savingBeforeRun || coolingDown} onClick={run}>
           {runButtonText}
         </button>
-        <button disabled={!canOpenServiceShell || running} onClick={openServiceSsh}>
+        <button disabled={!canOpenServiceShell || running || savingBeforeRun} onClick={openServiceSsh}>
           Open Service SSH
         </button>
         <button disabled={!running} onClick={interrupt}>

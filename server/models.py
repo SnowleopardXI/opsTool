@@ -63,6 +63,53 @@ class SftpRenameRequest(BaseModel):
     new_name: str
 
 
+class RemoteFileReadRequest(BaseModel):
+    site: str
+    vm: str
+    remote_path: str
+
+
+class RemoteFileSaveRequest(BaseModel):
+    site: str
+    vm: str
+    remote_path: str
+    content: str
+
+
+class RemoteFileDiffRequest(BaseModel):
+    site: str
+    vm: str
+    left_path: str
+    right_path: str
+
+
+class RemoteFileDiffContentRequest(BaseModel):
+    site: str
+    vm: str
+    left_path: str
+    right_label: str
+    content: str
+
+
+class RemoteFileContent(BaseModel):
+    path: str
+    content: str
+    size: int
+    modified_at: Optional[int] = None
+
+
+class RemoteFileSaveResult(BaseModel):
+    path: str
+    backup_path: Optional[str] = None
+    size: int
+
+
+class RemoteFileDiffResult(BaseModel):
+    left_path: str
+    right_path: str
+    diff: str
+
+
 class SftpEntry(BaseModel):
     name: str
     path: str

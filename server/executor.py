@@ -158,14 +158,18 @@ async def stream_action(
                     data = message.get("data")
                     if isinstance(data, str):
                         input_queue.put(data)
-        except WebSocketDisconnect:
+        except (WebSocketDisconnect, RuntimeError):
             force_stop_event.set()
 
     receiver_task = asyncio.create_task(receive_control_messages())
     try:
         while True:
             message = await queue.get()
-            await websocket.send_json(message)
+            try:
+                await websocket.send_json(message)
+            except (WebSocketDisconnect, RuntimeError):
+                force_stop_event.set()
+                break
             if message.get("type") == "done":
                 break
     finally:
@@ -261,14 +265,18 @@ async def stream_service_shell(websocket: WebSocket, site: str, vm_name: str, se
                     data = message.get("data")
                     if isinstance(data, str):
                         input_queue.put(data)
-        except WebSocketDisconnect:
+        except (WebSocketDisconnect, RuntimeError):
             force_stop_event.set()
 
     receiver_task = asyncio.create_task(receive_control_messages())
     try:
         while True:
             message = await queue.get()
-            await websocket.send_json(message)
+            try:
+                await websocket.send_json(message)
+            except (WebSocketDisconnect, RuntimeError):
+                force_stop_event.set()
+                break
             if message.get("type") == "done":
                 break
     finally:

@@ -358,6 +358,57 @@ textarea {
   text-overflow: ellipsis;
 }
 
+.remote-file-path-row {
+  align-items: center;
+}
+
+.remote-file-shortcuts {
+  margin-top: -6px;
+}
+
+.remote-file-textarea {
+  min-height: 320px;
+  resize: vertical;
+  white-space: pre;
+}
+
+.remote-diff-box {
+  border-top: 1px solid var(--soft-border);
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+}
+
+.diff-input-grid {
+  align-items: end;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+
+.diff-input-grid label {
+  color: var(--text);
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.diff-output {
+  background: var(--terminal-bg);
+  border: 1px solid var(--soft-border);
+  border-radius: 10px;
+  color: var(--terminal-text);
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 0;
+  max-height: 360px;
+  overflow: auto;
+  padding: 12px;
+  white-space: pre-wrap;
+}
+
 .status {
   border-radius: 999px;
   color: var(--success);
@@ -435,6 +486,10 @@ textarea {
   }
 
   .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .diff-input-grid {
     grid-template-columns: 1fr;
   }
 }

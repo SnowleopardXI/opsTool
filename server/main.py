@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import tempfile
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import FastAPI, File, Form, HTTPException, Path as ApiPath, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Path as ApiPath, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,12 +17,20 @@ from . import config_store
 from .executor import stream_action, stream_service_shell
 from .models import (
     ConfigSummary,
+    RemoteFileContent,
+    RemoteFileDiffContentRequest,
+    RemoteFileDiffRequest,
+    RemoteFileDiffResult,
+    RemoteFileReadRequest,
+    RemoteFileSaveRequest,
+    RemoteFileSaveResult,
     SftpDownloadRequest,
     SftpEntry,
     SftpListRequest,
     SftpRenameRequest,
     SiteConfig,
 )
+from .remote_files import diff_remote_text_files, diff_remote_text_with_content, read_remote_text_file, save_remote_text_file
 from .sftp import list_remote_path, open_remote_file_download, rename_remote_path, upload_remote_file
 
 
@@ -43,6 +53,11 @@ app.mount(
     StaticFiles(directory=DIST_DIR / "assets", check_dir=False),
     name="assets",
 )
+
+
+async def _send_ws_error(websocket: WebSocket, message: str) -> None:
+    with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+        await websocket.send_json({"type": "error", "message": message})
 
 
 @app.on_event("startup")
@@ -129,14 +144,19 @@ def sftp_download(request: SftpDownloadRequest) -> StreamingResponse:
 
 
 @app.post("/api/sftp/upload")
-def sftp_upload(
-    site: Annotated[str, Form(min_length=1)],
-    vm: Annotated[str, Form(min_length=1)],
-    remote_dir: Annotated[str, Form(min_length=1)],
-    file: UploadFile = File(...),
+async def sftp_upload(
+    request: Request,
+    site: Annotated[str, Query(min_length=1)],
+    vm: Annotated[str, Query(min_length=1)],
+    remote_dir: Annotated[str, Query(min_length=1)],
+    filename: Annotated[str, Query(min_length=1)],
 ) -> dict[str, int | str]:
+    source = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
     try:
-        remote_path, size = upload_remote_file(site, vm, remote_dir, file.filename or "upload", file.file)
+        async for chunk in request.stream():
+            source.write(chunk)
+        source.seek(0)
+        remote_path, size = await asyncio.to_thread(upload_remote_file, site, vm, remote_dir, filename, source)
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -144,7 +164,7 @@ def sftp_upload(
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     finally:
-        file.file.close()
+        source.close()
 
     return {"remote_path": remote_path, "size": size}
 
@@ -163,6 +183,82 @@ def sftp_rename(request: SftpRenameRequest) -> dict[str, str]:
     return {"remote_path": new_path}
 
 
+@app.post("/api/remote-file/read", response_model=RemoteFileContent)
+async def remote_file_read(request: RemoteFileReadRequest) -> RemoteFileContent:
+    try:
+        path, content, size, modified_at = await asyncio.to_thread(
+            read_remote_text_file,
+            request.site,
+            request.vm,
+            request.remote_path,
+        )
+    except (FileNotFoundError, KeyError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return RemoteFileContent(path=path, content=content, size=size, modified_at=modified_at)
+
+
+@app.post("/api/remote-file/save", response_model=RemoteFileSaveResult)
+async def remote_file_save(request: RemoteFileSaveRequest) -> RemoteFileSaveResult:
+    try:
+        path, backup_path, size = await asyncio.to_thread(
+            save_remote_text_file,
+            request.site,
+            request.vm,
+            request.remote_path,
+            request.content,
+        )
+    except (FileNotFoundError, KeyError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return RemoteFileSaveResult(path=path, backup_path=backup_path, size=size)
+
+
+@app.post("/api/remote-file/diff", response_model=RemoteFileDiffResult)
+async def remote_file_diff(request: RemoteFileDiffRequest) -> RemoteFileDiffResult:
+    try:
+        left_path, right_path, diff = await asyncio.to_thread(
+            diff_remote_text_files,
+            request.site,
+            request.vm,
+            request.left_path,
+            request.right_path,
+        )
+    except (FileNotFoundError, KeyError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return RemoteFileDiffResult(left_path=left_path, right_path=right_path, diff=diff)
+
+
+@app.post("/api/remote-file/diff-content", response_model=RemoteFileDiffResult)
+async def remote_file_diff_content(request: RemoteFileDiffContentRequest) -> RemoteFileDiffResult:
+    try:
+        left_path, right_path, diff = await asyncio.to_thread(
+            diff_remote_text_with_content,
+            request.site,
+            request.vm,
+            request.left_path,
+            request.right_label,
+            request.content,
+        )
+    except (FileNotFoundError, KeyError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return RemoteFileDiffResult(left_path=left_path, right_path=right_path, diff=diff)
+
+
 @app.websocket("/ws/execute/{site}/{vm}/{service}/{action}")
 async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, action: str) -> None:
     await websocket.accept()
@@ -175,11 +271,11 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
     except WebSocketDisconnect:
         return
     except json.JSONDecodeError as exc:
-        await websocket.send_json({"type": "error", "message": f"Invalid variables JSON: {exc}"})
+        await _send_ws_error(websocket, f"Invalid variables JSON: {exc}")
     except (FileNotFoundError, KeyError) as exc:
-        await websocket.send_json({"type": "error", "message": str(exc)})
+        await _send_ws_error(websocket, str(exc))
     except Exception as exc:
-        await websocket.send_json({"type": "error", "message": str(exc)})
+        await _send_ws_error(websocket, str(exc))
     finally:
         try:
             await websocket.close()
@@ -195,9 +291,9 @@ async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> No
     except WebSocketDisconnect:
         return
     except (FileNotFoundError, KeyError) as exc:
-        await websocket.send_json({"type": "error", "message": str(exc)})
+        await _send_ws_error(websocket, str(exc))
     except Exception as exc:
-        await websocket.send_json({"type": "error", "message": str(exc)})
+        await _send_ws_error(websocket, str(exc))
     finally:
         try:
             await websocket.close()

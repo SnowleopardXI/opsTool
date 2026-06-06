@@ -1,0 +1,275 @@
+from __future__ import annotations
+
+import contextlib
+import difflib
+import errno
+import posixpath
+import shlex
+import stat
+from datetime import datetime
+from typing import Optional
+from uuid import uuid4
+
+from .config_store import load_config
+from .ssh_client import open_ssh_client
+
+
+MAX_TEXT_FILE_BYTES = 10 * 1024 * 1024
+TEXT_ENCODING = "utf-8"
+
+
+class SudoSaveError(ValueError):
+    pass
+
+
+def _ensure_plain_remote_path(remote_path: str) -> str:
+    path = remote_path.strip()
+    if not path:
+        raise ValueError("remote_path is required")
+    return path
+
+
+def _decode_text(data: bytes, remote_path: str) -> str:
+    try:
+        return data.decode(TEXT_ENCODING)
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{remote_path} is not a UTF-8 text file") from exc
+
+
+def _read_file_bytes(sftp, remote_path: str) -> tuple[bytes, int, Optional[int]]:
+    attrs = sftp.stat(remote_path)
+    if attrs.st_mode is not None and stat.S_ISDIR(attrs.st_mode):
+        raise ValueError("remote_path must be a file")
+    size = attrs.st_size or 0
+    if size > MAX_TEXT_FILE_BYTES:
+        raise ValueError(f"remote file is larger than {MAX_TEXT_FILE_BYTES} bytes")
+    with sftp.open(remote_path, "rb") as remote_file:
+        return remote_file.read(), size, attrs.st_mtime
+
+
+def read_remote_text_file(site: str, vm_name: str, remote_path: str) -> tuple[str, str, int, Optional[int]]:
+    path = _ensure_plain_remote_path(remote_path)
+    config = load_config(site)
+    vm = config.vms[vm_name]
+    client = open_ssh_client(vm)
+    try:
+        sftp = client.open_sftp()
+        try:
+            data, size, modified_at = _read_file_bytes(sftp, path)
+            return path, _decode_text(data, path), size, modified_at
+        finally:
+            sftp.close()
+    finally:
+        client.close()
+
+
+def _backup_path(sftp, remote_path: str) -> str:
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    candidate = f"{remote_path}.{timestamp}.bak"
+    index = 1
+    while True:
+        try:
+            sftp.stat(candidate)
+        except FileNotFoundError:
+            return candidate
+        candidate = f"{remote_path}.{timestamp}.{index}.bak"
+        index += 1
+
+
+def _is_permission_denied(exc: BaseException) -> bool:
+    if isinstance(exc, PermissionError):
+        return True
+    if getattr(exc, "errno", None) == errno.EACCES:
+        return True
+    return "Permission denied" in str(exc)
+
+
+def _manual_permission_message(reason: str) -> str:
+    return f"Permission denied. {reason} Please update the file manually on the host."
+
+
+def _run_sudo_script(client, password: Optional[str], script: str, check: bool = True) -> tuple[int, str, str]:
+    if not password:
+        raise SudoSaveError(
+            _manual_permission_message("Sudo cannot be attempted because this VM has no configured password.")
+        )
+
+    command = f"sudo -S -p '' -- sh -c {shlex.quote(script)}"
+    stdin, stdout, stderr = client.exec_command(command, get_pty=True, timeout=30)
+    try:
+        stdin.write(f"{password}\n")
+        stdin.flush()
+    finally:
+        stdin.channel.shutdown_write()
+
+    exit_code = stdout.channel.recv_exit_status()
+    stdout_text = stdout.read().decode(errors="replace")
+    stderr_text = stderr.read().decode(errors="replace")
+    if check and exit_code != 0:
+        raise SudoSaveError(_manual_permission_message("Sudo save failed with the configured VM password."))
+    return exit_code, stdout_text, stderr_text
+
+
+def _sudo_path_exists(client, password: Optional[str], remote_path: str) -> bool:
+    script = f"if [ -e {shlex.quote(remote_path)} ]; then exit 0; else exit 2; fi"
+    exit_code, _, stderr_text = _run_sudo_script(client, password, script, check=False)
+    if exit_code == 0:
+        return True
+    if exit_code == 2:
+        return False
+    raise SudoSaveError(_manual_permission_message("Sudo could not inspect the remote path.")) from RuntimeError(stderr_text)
+
+
+def _sudo_backup_path(client, password: Optional[str], remote_path: str) -> str:
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    candidate = f"{remote_path}.{timestamp}.bak"
+    index = 1
+    while _sudo_path_exists(client, password, candidate):
+        candidate = f"{remote_path}.{timestamp}.{index}.bak"
+        index += 1
+    return candidate
+
+
+def _save_remote_text_file_sftp(sftp, path: str, payload: bytes) -> tuple[str, Optional[str], int]:
+    backup_path: Optional[str] = None
+
+    try:
+        current_data, _, _ = _read_file_bytes(sftp, path)
+    except FileNotFoundError:
+        current_data = None
+
+    if current_data is not None:
+        backup_path = _backup_path(sftp, path)
+        with sftp.open(backup_path, "wb") as backup_file:
+            backup_file.write(current_data)
+
+    parent = posixpath.dirname(path)
+    if parent and parent != ".":
+        sftp.stat(parent)
+    with sftp.open(path, "wb") as remote_file:
+        remote_file.write(payload)
+
+    return path, backup_path, len(payload)
+
+
+def _save_remote_text_file_sudo(client, sftp, vm_password: Optional[str], path: str, payload: bytes) -> tuple[str, Optional[str], int]:
+    temp_path = f"/tmp/maintain-tool-{uuid4().hex}.tmp"
+    backup_path: Optional[str] = None
+
+    try:
+        with sftp.open(temp_path, "wb") as temp_file:
+            temp_file.write(payload)
+        with contextlib.suppress(OSError):
+            sftp.chmod(temp_path, 0o600)
+
+        parent = posixpath.dirname(path)
+        if parent and parent != "." and not _sudo_path_exists(client, vm_password, parent):
+            raise FileNotFoundError(parent)
+
+        target_exists = _sudo_path_exists(client, vm_password, path)
+        if target_exists:
+            backup_path = _sudo_backup_path(client, vm_password, path)
+            _run_sudo_script(
+                client,
+                vm_password,
+                f"cp -p -- {shlex.quote(path)} {shlex.quote(backup_path)}",
+            )
+
+        _run_sudo_script(
+            client,
+            vm_password,
+            f"cp -- {shlex.quote(temp_path)} {shlex.quote(path)}",
+        )
+    except SudoSaveError:
+        raise
+    except PermissionError as exc:
+        raise SudoSaveError(_manual_permission_message("Sudo save failed with the configured VM password.")) from exc
+    finally:
+        with contextlib.suppress(OSError):
+            sftp.remove(temp_path)
+
+    return path, backup_path, len(payload)
+
+
+def save_remote_text_file(site: str, vm_name: str, remote_path: str, content: str) -> tuple[str, Optional[str], int]:
+    path = _ensure_plain_remote_path(remote_path)
+    payload = content.encode(TEXT_ENCODING)
+    config = load_config(site)
+    vm = config.vms[vm_name]
+
+    client = open_ssh_client(vm)
+    try:
+        sftp = client.open_sftp()
+        try:
+            try:
+                return _save_remote_text_file_sftp(sftp, path, payload)
+            except Exception as exc:
+                if not _is_permission_denied(exc):
+                    raise
+                return _save_remote_text_file_sudo(client, sftp, vm.password, path, payload)
+        finally:
+            sftp.close()
+    finally:
+        client.close()
+
+
+def diff_remote_text_files(site: str, vm_name: str, left_path: str, right_path: str) -> tuple[str, str, str]:
+    left = _ensure_plain_remote_path(left_path)
+    right = _ensure_plain_remote_path(right_path)
+    config = load_config(site)
+    vm = config.vms[vm_name]
+
+    client = open_ssh_client(vm)
+    try:
+        sftp = client.open_sftp()
+        try:
+            left_data, _, _ = _read_file_bytes(sftp, left)
+            right_data, _, _ = _read_file_bytes(sftp, right)
+        finally:
+            sftp.close()
+    finally:
+        client.close()
+
+    left_text = _decode_text(left_data, left)
+    right_text = _decode_text(right_data, right)
+    diff = _unified_diff_text(left_text, right_text, left, right)
+    return left, right, diff
+
+
+def diff_remote_text_with_content(
+    site: str,
+    vm_name: str,
+    left_path: str,
+    right_label: str,
+    content: str,
+) -> tuple[str, str, str]:
+    left = _ensure_plain_remote_path(left_path)
+    label = right_label.strip() or "browser content"
+    config = load_config(site)
+    vm = config.vms[vm_name]
+
+    client = open_ssh_client(vm)
+    try:
+        sftp = client.open_sftp()
+        try:
+            left_data, _, _ = _read_file_bytes(sftp, left)
+        finally:
+            sftp.close()
+    finally:
+        client.close()
+
+    left_text = _decode_text(left_data, left)
+    diff = _unified_diff_text(left_text, content, left, label)
+    return left, label, diff
+
+
+def _unified_diff_text(left_text: str, right_text: str, left_label: str, right_label: str) -> str:
+    return "".join(
+        difflib.unified_diff(
+            left_text.splitlines(keepends=True),
+            right_text.splitlines(keepends=True),
+            fromfile=left_label,
+            tofile=right_label,
+            lineterm="\n",
+        )
+    )

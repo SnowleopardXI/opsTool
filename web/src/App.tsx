@@ -4,7 +4,7 @@ import { createConfig, getConfig, listConfigs, saveConfig } from "./api";
 import { ActionRunner } from "./components/ActionRunner";
 import { ConfigEditor } from "./components/ConfigEditor";
 import { ConfigTree } from "./components/ConfigTree";
-import { SftpPanel } from "./components/SftpPanel";
+import { RemoteFileEditor } from "./components/RemoteFileEditor";
 import type { ConfigSummary, Selection, SiteConfig } from "./types";
 
 function newSiteConfig(site: string): SiteConfig {
@@ -40,16 +40,18 @@ export function App() {
     }
   }
 
-  async function saveCurrentConfig() {
-    if (!config) return;
+  async function saveCurrentConfig(): Promise<SiteConfig | undefined> {
+    if (!config) return undefined;
     setError("");
     try {
       const saved = await saveConfig(config);
       setConfig(saved);
       setDirty(false);
-      await refreshSummaries();
+      refreshSummaries().catch((err) => setError(err instanceof Error ? err.message : String(err)));
+      return saved;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      return undefined;
     }
   }
 
@@ -97,7 +99,7 @@ export function App() {
       <header className="app-header">
         <div>
           <h1>Ops Tool</h1>
-          <p>Maintain JSON configs, run SSH actions, and download remote data with SFTP.</p>
+          <p>Maintain JSON configs, run SSH actions, and manage remote files.</p>
         </div>
         <div className="header-actions">
           <button onClick={() => setMenuCollapsed((value) => !value)}>
@@ -136,8 +138,8 @@ export function App() {
             onSave={saveCurrentConfig}
             onReload={reloadCurrentConfig}
           />
-          <ActionRunner config={config} selection={selection} />
-          <SftpPanel config={config} selection={selection} />
+          <ActionRunner config={config} selection={selection} onSaveConfig={saveCurrentConfig} />
+          <RemoteFileEditor config={config} selection={selection} />
         </div>
       </div>
     </main>
