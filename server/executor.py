@@ -18,6 +18,9 @@ from .ssh_client import open_ssh_client
 Message = Dict[str, Any]
 SUDO_PROMPT_RE = re.compile(r"(?i)(\[sudo\]\s*)?password(?:\s+for\s+\S+)?\s*:")
 VARIABLE_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+PTY_TERM = "xterm-256color"
+DEFAULT_PTY_COLS = 120
+DEFAULT_PTY_ROWS = 40
 
 
 def _action_script(action: Any) -> str:
@@ -51,6 +54,19 @@ def _contains_sudo_prompt(buffer: str) -> bool:
     return bool(SUDO_PROMPT_RE.search(buffer[-500:]))
 
 
+def _open_pty(channel, cols: int = DEFAULT_PTY_COLS, rows: int = DEFAULT_PTY_ROWS) -> None:
+    channel.get_pty(term=PTY_TERM, width=max(cols, 1), height=max(rows, 1))
+
+
+def _resize_pty(channel, cols: int, rows: int) -> None:
+    if channel is None or channel.closed:
+        return
+    try:
+        channel.resize_pty(width=max(cols, 1), height=max(rows, 1))
+    except Exception:
+        pass
+
+
 async def stream_action(
     websocket: WebSocket,
     site: str,
@@ -70,6 +86,7 @@ async def stream_action(
     input_queue: thread_queue.Queue[str] = thread_queue.Queue()
     interrupt_event = threading.Event()
     force_stop_event = threading.Event()
+    channel_ref: Dict[str, Any] = {"channel": None, "cols": DEFAULT_PTY_COLS, "rows": DEFAULT_PTY_ROWS}
 
     def publish(message: Message) -> None:
         loop.call_soon_threadsafe(queue.put_nowait, message)
@@ -87,7 +104,8 @@ async def stream_action(
                 raise RuntimeError("SSH transport is not available")
 
             channel = transport.open_session()
-            channel.get_pty()
+            channel_ref["channel"] = channel
+            _open_pty(channel, channel_ref["cols"], channel_ref["rows"])
             channel.exec_command(command)
 
             recent_output = ""
@@ -137,6 +155,7 @@ async def stream_action(
         except Exception as exc:
             publish({"type": "error", "message": str(exc)})
         finally:
+            channel_ref["channel"] = None
             if channel is not None and not channel.closed:
                 channel.close()
             if client is not None:
@@ -154,6 +173,13 @@ async def stream_action(
                     interrupt_event.set()
                 elif message.get("type") == "force_stop":
                     force_stop_event.set()
+                elif message.get("type") == "resize":
+                    cols = message.get("cols")
+                    rows = message.get("rows")
+                    if isinstance(cols, int) and isinstance(rows, int):
+                        channel_ref["cols"] = max(cols, 1)
+                        channel_ref["rows"] = max(rows, 1)
+                        _resize_pty(channel_ref["channel"], channel_ref["cols"], channel_ref["rows"])
                 elif message.get("type") == "input":
                     data = message.get("data")
                     if isinstance(data, str):
@@ -190,6 +216,7 @@ async def stream_service_shell(websocket: WebSocket, site: str, vm_name: str, se
     input_queue: thread_queue.Queue[str] = thread_queue.Queue()
     interrupt_event = threading.Event()
     force_stop_event = threading.Event()
+    channel_ref: Dict[str, Any] = {"channel": None, "cols": DEFAULT_PTY_COLS, "rows": DEFAULT_PTY_ROWS}
 
     def publish(message: Message) -> None:
         loop.call_soon_threadsafe(queue.put_nowait, message)
@@ -206,7 +233,8 @@ async def stream_service_shell(websocket: WebSocket, site: str, vm_name: str, se
                 raise RuntimeError("SSH transport is not available")
 
             channel = transport.open_session()
-            channel.get_pty()
+            channel_ref["channel"] = channel
+            _open_pty(channel, channel_ref["cols"], channel_ref["rows"])
             channel.invoke_shell()
             channel.send(f"cd {shlex.quote(location)}\n")
             publish({"type": "meta", "message": f"connected shell in {location}"})
@@ -244,6 +272,7 @@ async def stream_service_shell(websocket: WebSocket, site: str, vm_name: str, se
         except Exception as exc:
             publish({"type": "error", "message": str(exc)})
         finally:
+            channel_ref["channel"] = None
             if channel is not None and not channel.closed:
                 channel.close()
             if client is not None:
@@ -261,6 +290,13 @@ async def stream_service_shell(websocket: WebSocket, site: str, vm_name: str, se
                     interrupt_event.set()
                 elif message.get("type") == "force_stop":
                     force_stop_event.set()
+                elif message.get("type") == "resize":
+                    cols = message.get("cols")
+                    rows = message.get("rows")
+                    if isinstance(cols, int) and isinstance(rows, int):
+                        channel_ref["cols"] = max(cols, 1)
+                        channel_ref["rows"] = max(rows, 1)
+                        _resize_pty(channel_ref["channel"], channel_ref["cols"], channel_ref["rows"])
                 elif message.get("type") == "input":
                     data = message.get("data")
                     if isinstance(data, str):
