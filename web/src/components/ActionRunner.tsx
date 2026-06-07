@@ -356,7 +356,7 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
 
     const prefersDarkConsole = consoleWindow.matchMedia("(prefers-color-scheme: dark)");
     const terminal = new Terminal({
-      convertEol: false,
+      convertEol: true,
       cursorBlink: true,
       fontFamily: '"SFMono-Regular", Consolas, monospace',
       fontSize: 13,
@@ -370,18 +370,7 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
     window.setTimeout(() => fitAddon.fit(), 0);
     terminal.write("Interactive SSH console ready.\r\n");
 
-    const fitTerminal = () => {
-      fitAddon.fit();
-      if (activeContextKeyRef.current === contextKey && socketRef.current?.readyState === WebSocket.OPEN) {
-        socketRef.current.send(
-          JSON.stringify({
-            type: "resize",
-            cols: terminal.cols,
-            rows: terminal.rows,
-          }),
-        );
-      }
-    };
+    const fitTerminal = () => fitAddon.fit();
     const applyConsoleTheme = () => {
       terminal.options.theme = getConsoleTerminalTheme(prefersDarkConsole.matches);
     };
@@ -473,17 +462,6 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
 
     socket.onopen = () => {
       writeTerminal("\r\n[meta] websocket connected\r\n");
-      const session = sessionsRef.current.get(contextKey);
-      if (session) {
-        session.fitAddon.fit();
-        socket.send(
-          JSON.stringify({
-            type: "resize",
-            cols: session.terminal.cols,
-            rows: session.terminal.rows,
-          }),
-        );
-      }
       getActiveSession()?.terminal.focus();
     };
     socket.onmessage = (event) => {
