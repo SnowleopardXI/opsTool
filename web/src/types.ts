@@ -7,6 +7,7 @@ export type ActionValue = string | ActionConfig;
 
 export interface ServiceConfig {
   location: string;
+  use_sudo?: boolean;
   actions: Record<string, ActionValue>;
 }
 

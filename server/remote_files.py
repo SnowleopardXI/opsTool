@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import contextlib
 import difflib
-import errno
 import posixpath
 import shlex
 import stat
@@ -65,14 +64,6 @@ def _backup_path(sftp, remote_path: str) -> str:
             return candidate
         candidate = f"{remote_path}.{timestamp}.{index}.bak"
         index += 1
-
-
-def _is_permission_denied(exc: BaseException) -> bool:
-    if isinstance(exc, PermissionError):
-        return True
-    if getattr(exc, "errno", None) == errno.EACCES:
-        return True
-    return "Permission denied" in str(exc)
 
 
 def _manual_permission_message(reason: str) -> str:
@@ -187,19 +178,23 @@ def _save_remote_text_file_sudo(
     return path, backup_path, len(payload)
 
 
-def save_remote_text_file(site: str, vm_name: str, remote_path: str, content: str) -> tuple[str, Optional[str], int]:
+def save_remote_text_file(
+    site: str,
+    vm_name: str,
+    remote_path: str,
+    content: str,
+    use_sudo: bool = False,
+) -> tuple[str, Optional[str], int]:
     path = _ensure_plain_remote_path(remote_path)
     payload = content.encode(TEXT_ENCODING)
     config = load_config(site)
     vm = config.vms[vm_name]
 
-    try:
-        with lease_sftp_connection(site, vm_name) as (_, sftp):
-            return _save_remote_text_file_sftp(sftp, path, payload)
-    except Exception as exc:
-        if not _is_permission_denied(exc):
-            raise
+    if use_sudo:
         return _save_remote_text_file_sudo(site, vm_name, vm.password, path, payload)
+
+    with lease_sftp_connection(site, vm_name) as (_, sftp):
+        return _save_remote_text_file_sftp(sftp, path, payload)
 
 
 def diff_remote_text_files(site: str, vm_name: str, left_path: str, right_path: str) -> tuple[str, str, str]:

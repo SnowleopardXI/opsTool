@@ -81,6 +81,23 @@ export function ConfigEditor({
     });
   }
 
+  function updateServiceUseSudo(value: boolean) {
+    if (!selection.vm || !selectedVm || !selection.service || !selectedService) return;
+    update({
+      ...currentConfig,
+      vms: {
+        ...currentConfig.vms,
+        [selection.vm]: {
+          ...selectedVm,
+          services: {
+            ...selectedVm.services,
+            [selection.service]: { ...selectedService, use_sudo: value },
+          },
+        },
+      },
+    });
+  }
+
   function updateAction(value: string) {
     if (!selection.vm || !selectedVm || !selection.service || !selectedService || !selection.action) return;
     update({
@@ -226,10 +243,20 @@ export function ConfigEditor({
           </>
         ) : null}
         {selectedService ? (
-          <label className="full-width">
-            Service Location
-            <input value={selectedService.location} onChange={(event) => updateServiceLocation(event.target.value)} />
-          </label>
+          <>
+            <label className="full-width">
+              Service Location
+              <input value={selectedService.location} onChange={(event) => updateServiceLocation(event.target.value)} />
+            </label>
+            <label className="checkbox-label full-width">
+              <input
+                type="checkbox"
+                checked={Boolean(selectedService.use_sudo)}
+                onChange={(event) => updateServiceUseSudo(event.target.checked)}
+              />
+              Use sudo for actions and file saves
+            </label>
+          </>
         ) : null}
         {selectedService && selection.action ? (
           <label className="full-width">

@@ -54,6 +54,22 @@ export function ServiceDetail({ config, selection, onChange, onSelectAction, onR
     });
   }
 
+  function updateServiceUseSudo(value: boolean) {
+    onChange({
+      ...currentConfig,
+      vms: {
+        ...currentConfig.vms,
+        [currentVmName]: {
+          ...currentVm,
+          services: {
+            ...currentVm.services,
+            [currentServiceName]: { ...currentService, use_sudo: value },
+          },
+        },
+      },
+    });
+  }
+
   function updateActionScript(actionName: string, value: string) {
     onChange({
       ...currentConfig,
@@ -267,6 +283,14 @@ export function ServiceDetail({ config, selection, onChange, onSelectAction, onR
         <label>
           Service Location
           <input value={selectedService.location} onChange={(event) => updateServiceLocation(event.target.value)} />
+        </label>
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            checked={Boolean(selectedService.use_sudo)}
+            onChange={(event) => updateServiceUseSudo(event.target.checked)}
+          />
+          Use sudo for actions and file saves
         </label>
       </div>
 

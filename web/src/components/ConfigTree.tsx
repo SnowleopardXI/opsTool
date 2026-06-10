@@ -87,7 +87,7 @@ export function ConfigTree({
           ...vm,
           services: {
             ...vm.services,
-            [name]: { location: ".", actions: {} },
+            [name]: { location: ".", use_sudo: false, actions: {} },
           },
         },
       },

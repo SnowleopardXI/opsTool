@@ -18,6 +18,8 @@ import type { Selection, SftpEntry, SiteConfig } from "../types";
 interface Props {
   config?: SiteConfig;
   selection: Selection;
+  onChange: (config: SiteConfig) => void;
+  theme?: "light" | "dark";
 }
 
 interface TransferState extends SftpTransferProgress {
@@ -44,6 +46,15 @@ function joinRemotePath(base: string, name: string) {
   return `${base.replace(/\/+$/, "")}/${name.replace(/^\/+/, "")}`;
 }
 
+function parentRemotePath(path: string) {
+  const normalized = (path.trim() || ".").replace(/\/+$/, "") || "/";
+  if (normalized === "." || normalized === "/") return undefined;
+  const slashIndex = normalized.lastIndexOf("/");
+  if (slashIndex < 0) return ".";
+  if (slashIndex === 0) return "/";
+  return normalized.slice(0, slashIndex);
+}
+
 function formatTimestamp(seconds?: number) {
   if (!seconds) return "";
   return new Date(seconds * 1000).toLocaleString();
@@ -53,10 +64,14 @@ function safeWindowKey(value: string | undefined) {
   return (value || "default").replace(/[^A-Za-z0-9_-]+/g, "_");
 }
 
-export function RemoteFileEditor({ config, selection }: Props) {
+export function RemoteFileEditor({ config, selection, onChange, theme = "light" }: Props) {
   const vm = selection.vm ?? Object.keys(config?.vms ?? {})[0];
   const service = selection.service;
-  const servicePath = service && vm ? config?.vms[vm]?.services[service]?.location : undefined;
+  const selectedVm = vm ? config?.vms[vm] : undefined;
+  const selectedService = service && selectedVm ? selectedVm.services[service] : undefined;
+  const servicePath = selectedService?.location;
+  const serviceUseSudo = Boolean(selectedService?.use_sudo);
+  const canToggleServiceUseSudo = Boolean(config && vm && service && selectedVm && selectedService);
   const defaultPath = servicePath || ".";
   const [directoryPath, setDirectoryPath] = useState(defaultPath);
   const [entries, setEntries] = useState<SftpEntry[]>([]);
@@ -79,6 +94,7 @@ export function RemoteFileEditor({ config, selection }: Props) {
   const diffWindowRef = useRef<Window | null>(null);
   const diffRootRef = useRef<Root | null>(null);
   const diffCloseTimerRef = useRef<number | null>(null);
+  const downloadAbortControllerRef = useRef<AbortController | null>(null);
   const contextKey = `${config?.site ?? ""}/${vm ?? ""}/${service ?? ""}`;
   const previousContextKeyRef = useRef(contextKey);
 
@@ -105,6 +121,8 @@ export function RemoteFileEditor({ config, selection }: Props) {
     setRightPath("");
     setDiff(null);
     setMessage("");
+    downloadAbortControllerRef.current?.abort();
+    downloadAbortControllerRef.current = null;
     setTransfer(null);
     setDownloadingPath(null);
     setDirty(false);
@@ -117,6 +135,8 @@ export function RemoteFileEditor({ config, selection }: Props) {
 
   useEffect(() => {
     return () => {
+      downloadAbortControllerRef.current?.abort();
+      downloadAbortControllerRef.current = null;
       disposeEditorWindow(true);
       disposeDiffWindow(true);
     };
@@ -197,6 +217,7 @@ export function RemoteFileEditor({ config, selection }: Props) {
   </body>
 </html>`);
     editorWindow.document.close();
+    editorWindow.document.documentElement.dataset.theme = theme;
 
     const style = editorWindow.document.createElement("style");
     style.textContent = `
@@ -205,40 +226,38 @@ export function RemoteFileEditor({ config, selection }: Props) {
         background: var(--app-bg);
         color-scheme: light dark;
         font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        --app-bg: #f4f7fb;
+        --app-bg: #f8f9fa;
         --button-bg: #ffffff;
         --field-bg: #ffffff;
-        --message: #2563eb;
-        --muted: #667085;
-        --panel-border: #dde5ef;
-        --primary: #2563eb;
+        --message: #0d6efd;
+        --muted: #6c757d;
+        --panel-border: #dee2e6;
+        --primary: #0d6efd;
         --primary-text: #ffffff;
         --row-bg: #ffffff;
-        --soft-border: #e6edf5;
-        --success: #16a34a;
-        --terminal-bg: #f8fafc;
-        --terminal-text: #18202a;
-        --text: #18202a;
-        --warning: #d97706;
+        --soft-border: #e9ecef;
+        --success: #198754;
+        --terminal-bg: #212529;
+        --terminal-text: #f8f9fa;
+        --text: #212529;
+        --warning: #fd7e14;
       }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --app-bg: #0f172a;
-          --button-bg: #182235;
-          --field-bg: #111827;
-          --message: #93c5fd;
-          --muted: #9ca3af;
-          --panel-border: #2f3b4f;
-          --primary: #3b82f6;
+      :root[data-theme="dark"] {
+          --app-bg: #212529;
+          --button-bg: #2b3035;
+          --field-bg: #212529;
+          --message: #6ea8fe;
+          --muted: #adb5bd;
+          --panel-border: #495057;
+          --primary: #0d6efd;
           --primary-text: #ffffff;
-          --row-bg: #111827;
-          --soft-border: #263244;
-          --success: #86efac;
-          --terminal-bg: #0f172a;
-          --terminal-text: #d1fae5;
-          --text: #e5e7eb;
-          --warning: #fbbf24;
-        }
+          --row-bg: #2b3035;
+          --soft-border: #343a40;
+          --success: #75b798;
+          --terminal-bg: #111315;
+          --terminal-text: #f8f9fa;
+          --text: #f8f9fa;
+          --warning: #feb272;
       }
       * { box-sizing: border-box; }
       body { margin: 0; }
@@ -246,19 +265,19 @@ export function RemoteFileEditor({ config, selection }: Props) {
       button {
         background: var(--button-bg);
         border: 1px solid var(--panel-border);
-        border-radius: 8px;
+        border-radius: 6px;
         color: var(--text);
         cursor: pointer;
-        padding: 8px 12px;
+        padding: 6px 12px;
       }
       button:disabled { cursor: not-allowed; opacity: 0.5; }
       button.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
       input, textarea {
         background: var(--field-bg);
         border: 1px solid var(--panel-border);
-        border-radius: 8px;
+        border-radius: 6px;
         color: var(--text);
-        padding: 9px 10px;
+        padding: 6px 12px;
         width: 100%;
       }
       textarea { font-family: "SFMono-Regular", Consolas, monospace; }
@@ -271,29 +290,111 @@ export function RemoteFileEditor({ config, selection }: Props) {
       .status.dirty { color: var(--warning); }
       .path-row, .button-row, .toolbar-row { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; }
       .path-row input { min-width: 260px; width: auto; flex: 1; }
+      .checkbox-label { align-items: center; color: var(--text); display: inline-flex; gap: 8px; white-space: nowrap; }
+      .checkbox-label input { width: auto; }
       .file-input { max-width: 320px; }
       .progress-wrap { display: grid; gap: 6px; }
       .progress-meta { align-items: center; color: var(--muted); display: flex; font-size: 13px; gap: 8px; justify-content: space-between; }
       .progress-bar { background: var(--soft-border); border-radius: 999px; height: 10px; overflow: hidden; }
       .progress-fill { background: var(--primary); height: 100%; transition: width 120ms ease; }
-      .editor-grid { display: grid; gap: 14px; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); min-height: 0; }
-      .file-pane, .edit-pane { display: grid; gap: 10px; min-width: 0; }
-      .file-list { display: grid; gap: 8px; max-height: min(360px, 46vh); overflow: auto; }
+      .editor-grid {
+        align-items: start;
+        display: grid;
+        gap: 14px;
+        grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+        min-height: 0;
+      }
+      .file-pane, .edit-pane { align-content: start; display: grid; gap: 10px; min-width: 0; }
+      .file-browser-address { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr) auto auto; }
+      .file-list-shell { border: 1px solid var(--panel-border); border-radius: 6px; overflow: hidden; }
+      .file-list-header {
+        align-items: center;
+        background: var(--button-bg);
+        border-bottom: 1px solid var(--panel-border);
+        color: var(--muted);
+        display: grid;
+        font-size: 12px;
+        font-weight: 700;
+        gap: 8px;
+        grid-template-columns: minmax(0, 1fr) 72px 124px;
+        padding: 6px 8px;
+      }
+      .file-list { display: block; height: min(420px, 54vh); overflow: auto; }
       .file-row {
         align-items: center;
         background: var(--row-bg);
-        border: 1px solid var(--soft-border);
-        border-radius: 10px;
+        border: 0;
+        border-bottom: 1px solid var(--soft-border);
         display: grid;
         gap: 8px;
-        grid-template-columns: minmax(0, 1fr) auto;
-        padding: 8px;
+        grid-template-columns: minmax(0, 1fr) 72px 124px;
+        min-height: 32px;
+        padding: 0 8px;
       }
-      .file-actions { display: flex; gap: 6px; grid-column: 1 / -1; }
-      .file-actions button { flex: 1; padding: 6px 8px; }
-      .file-name { min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+      .file-row:last-child { border-bottom: 0; }
+      .file-row:hover { background: color-mix(in srgb, var(--primary) 8%, var(--row-bg)); }
+      .file-row.selected { background: color-mix(in srgb, var(--primary) 18%, var(--row-bg)); }
+      .file-main {
+        align-items: center;
+        background: transparent;
+        border: 0;
+        border-radius: 0;
+        display: flex;
+        gap: 7px;
+        min-width: 0;
+        padding: 5px 0;
+        text-align: left;
+      }
+      .file-main:hover:not(:disabled) { background: transparent; border-color: transparent; }
+      .file-icon {
+        border-radius: 2px;
+        flex: 0 0 18px;
+        height: 14px;
+        position: relative;
+        width: 18px;
+      }
+      .file-icon.folder { background: #ffc107; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.08); }
+      .file-icon.folder::before {
+        background: #ffd761;
+        border-radius: 2px 2px 0 0;
+        content: "";
+        height: 5px;
+        left: 2px;
+        position: absolute;
+        top: -3px;
+        width: 9px;
+      }
+      .file-icon.file {
+        background: #d7ecff;
+        border: 1px solid #7ab8f5;
+        height: 18px;
+        width: 14px;
+      }
+      .file-icon.file::after {
+        background: #7ab8f5;
+        box-shadow: 0 4px 0 #7ab8f5, 0 8px 0 #7ab8f5;
+        content: "";
+        height: 1px;
+        left: 3px;
+        position: absolute;
+        top: 5px;
+        width: 7px;
+      }
+      .file-icon.up { background: #9bd58e; }
+      .file-icon.up::before {
+        border-bottom: 7px solid #2f7d32;
+        border-left: 5px solid transparent;
+        border-right: 5px solid transparent;
+        content: "";
+        left: 4px;
+        position: absolute;
+        top: 3px;
+      }
+      .file-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .file-size { color: var(--muted); font-size: 12px; white-space: nowrap; }
-      .empty-state { border: 1px dashed var(--panel-border); border-radius: 10px; color: var(--muted); padding: 18px; }
+      .file-actions { display: flex; gap: 4px; justify-content: flex-end; }
+      .file-actions button { font-size: 12px; padding: 3px 6px; }
+      .empty-state { border: 1px dashed var(--panel-border); border-radius: 6px; color: var(--muted); padding: 18px; }
       .remote-file-textarea { min-height: 260px; max-height: 52vh; resize: vertical; white-space: pre; }
       .remote-diff-box { border-top: 1px solid var(--soft-border); display: grid; gap: 10px; padding-top: 12px; }
       .subsection-title { font-weight: 700; }
@@ -302,7 +403,7 @@ export function RemoteFileEditor({ config, selection }: Props) {
       .diff-output {
         background: var(--terminal-bg);
         border: 1px solid var(--soft-border);
-        border-radius: 10px;
+        border-radius: 6px;
         color: var(--terminal-text);
         font-family: "SFMono-Regular", Consolas, monospace;
         font-size: 12px;
@@ -315,7 +416,9 @@ export function RemoteFileEditor({ config, selection }: Props) {
       }
       @media (max-width: 900px) {
         .editor-grid, .diff-input-grid { grid-template-columns: 1fr; }
-        .file-list { max-height: 260px; }
+        .file-browser-address { grid-template-columns: 1fr; }
+        .file-list-header, .file-row { grid-template-columns: minmax(0, 1fr) 64px 108px; }
+        .file-list { height: 260px; }
       }
     `;
     editorWindow.document.head.appendChild(style);
@@ -344,6 +447,7 @@ export function RemoteFileEditor({ config, selection }: Props) {
     const editorRoot = editorRootRef.current;
     if (!editorWindow || editorWindow.closed || !editorRoot) return;
 
+    editorWindow.document.documentElement.dataset.theme = theme;
     editorWindow.document.title = `Remote File Editor - ${config?.site ?? "Ops"}`;
     editorRoot.render(
       <RemoteEditorWindow
@@ -360,9 +464,11 @@ export function RemoteFileEditor({ config, selection }: Props) {
         modifiedAt={modifiedAt}
         openedPath={openedPath}
         servicePath={servicePath}
+        serviceUseSudo={serviceUseSudo}
         site={config?.site}
         transfer={transfer}
         vm={vm}
+        canToggleServiceUseSudo={canToggleServiceUseSudo}
         downloadingPath={downloadingPath}
         leftPath={leftPath}
         rightPath={rightPath}
@@ -379,9 +485,11 @@ export function RemoteFileEditor({ config, selection }: Props) {
         onSetFilePath={setFilePath}
         onSetLeftPath={setLeftPath}
         onSetRightPath={setRightPath}
+        onSetServiceUseSudo={updateServiceUseSudo}
         onUseCommonName={(name) => setFilePath(joinRemotePath(directoryPath || defaultPath, name))}
         onUseServicePath={() => setDirectoryPath(defaultPath)}
         onUpload={upload}
+        onCancelDownload={cancelDownload}
       />,
     );
   }
@@ -415,44 +523,43 @@ export function RemoteFileEditor({ config, selection }: Props) {
   </body>
 </html>`);
     diffWindow.document.close();
+    diffWindow.document.documentElement.dataset.theme = theme;
 
     const style = diffWindow.document.createElement("style");
     style.textContent = `
       :root {
         color-scheme: light dark;
         font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        --app-bg: #f4f7fb;
-        --blank-bg: #f8fafc;
-        --cell-border: #e6edf5;
+        --app-bg: #f8f9fa;
+        --blank-bg: #f1f3f5;
+        --cell-border: #dee2e6;
         --context-bg: #ffffff;
-        --hunk-bg: #e8f0fe;
-        --line-no: #667085;
-        --muted: #667085;
-        --removed-bg: #fee2e2;
-        --removed-border: #fca5a5;
-        --removed-text: #7f1d1d;
-        --added-bg: #dcfce7;
-        --added-border: #86efac;
-        --added-text: #14532d;
-        --text: #18202a;
+        --hunk-bg: #cfe2ff;
+        --line-no: #6c757d;
+        --muted: #6c757d;
+        --removed-bg: #f8d7da;
+        --removed-border: #f1aeb5;
+        --removed-text: #842029;
+        --added-bg: #d1e7dd;
+        --added-border: #a3cfbb;
+        --added-text: #0f5132;
+        --text: #212529;
       }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --app-bg: #0f172a;
-          --blank-bg: #111827;
-          --cell-border: #263244;
-          --context-bg: #111827;
-          --hunk-bg: #172554;
-          --line-no: #9ca3af;
-          --muted: #9ca3af;
-          --removed-bg: #3f1d24;
-          --removed-border: #7f1d1d;
-          --removed-text: #fecaca;
-          --added-bg: #123222;
-          --added-border: #166534;
-          --added-text: #bbf7d0;
-          --text: #e5e7eb;
-        }
+      :root[data-theme="dark"] {
+          --app-bg: #212529;
+          --blank-bg: #343a40;
+          --cell-border: #495057;
+          --context-bg: #2b3035;
+          --hunk-bg: #031633;
+          --line-no: #adb5bd;
+          --muted: #adb5bd;
+          --removed-bg: #2c0b0e;
+          --removed-border: #842029;
+          --removed-text: #ea868f;
+          --added-bg: #051b11;
+          --added-border: #0f5132;
+          --added-text: #75b798;
+          --text: #f8f9fa;
       }
       * { box-sizing: border-box; }
       body { background: var(--app-bg); color: var(--text); margin: 0; }
@@ -460,7 +567,7 @@ export function RemoteFileEditor({ config, selection }: Props) {
       .diff-header { align-items: start; display: flex; gap: 16px; justify-content: space-between; }
       h1 { font-size: 20px; margin: 0 0 6px; }
       .muted { color: var(--muted); margin: 0; overflow-wrap: anywhere; }
-      .diff-grid { border: 1px solid var(--cell-border); border-radius: 10px; display: grid; overflow: hidden; }
+      .diff-grid { border: 1px solid var(--cell-border); border-radius: 6px; display: grid; overflow: hidden; }
       .diff-labels, .diff-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
       .diff-labels { background: var(--blank-bg); border-bottom: 1px solid var(--cell-border); font-weight: 700; position: sticky; top: 0; z-index: 1; }
       .diff-label { overflow-wrap: anywhere; padding: 10px 12px; }
@@ -475,7 +582,7 @@ export function RemoteFileEditor({ config, selection }: Props) {
       .diff-cell.added, .diff-cell.changed-right { background: var(--added-bg); color: var(--added-text); }
       .diff-cell.removed, .diff-cell.changed-left { box-shadow: inset 3px 0 0 var(--removed-border); }
       .diff-cell.added, .diff-cell.changed-right { box-shadow: inset 3px 0 0 var(--added-border); }
-      .empty-state { border: 1px dashed var(--cell-border); border-radius: 10px; color: var(--muted); padding: 18px; }
+      .empty-state { border: 1px dashed var(--cell-border); border-radius: 6px; color: var(--muted); padding: 18px; }
       @media (max-width: 820px) {
         .diff-labels, .diff-row { grid-template-columns: 1fr; }
         .diff-cell + .diff-cell, .diff-label + .diff-label { border-left: 0; }
@@ -508,6 +615,7 @@ export function RemoteFileEditor({ config, selection }: Props) {
     const diffRoot = diffRootRef.current;
     if (!diffWindow || diffWindow.closed || !diffRoot) return;
 
+    diffWindow.document.documentElement.dataset.theme = theme;
     diffWindow.document.title = `Diff - ${nextDiff.left_path} <> ${nextDiff.right_path}`;
     diffRoot.render(<DiffViewerWindow diff={nextDiff} />);
     diffWindow.focus();
@@ -575,7 +683,7 @@ export function RemoteFileEditor({ config, selection }: Props) {
     setMessage("");
     setDiff(null);
     try {
-      const result = await saveRemoteFile(config.site, vm, targetPath, nextContent);
+      const result = await saveRemoteFile(config.site, vm, targetPath, nextContent, serviceUseSudo);
       setFilePath(result.path);
       setOpenedPath(result.path);
       setContent(nextContent);
@@ -621,20 +729,36 @@ export function RemoteFileEditor({ config, selection }: Props) {
   async function download(entry: SftpEntry) {
     if (!config || !vm || entry.is_dir) return;
     if (!ensureEditorWindow()) return;
+    downloadAbortControllerRef.current?.abort();
+    const controller = new AbortController();
+    downloadAbortControllerRef.current = controller;
     setMessage("");
     setDownloadingPath(entry.path);
     setTransfer({ label: `Downloading ${entry.name}`, loaded: 0, total: entry.size, percent: 0 });
     try {
       const result = await downloadSftp(config.site, vm, entry.path, entry.name, (progress) => {
         setTransfer({ label: `Downloading ${entry.name}`, ...progress });
-      });
+      }, controller.signal);
       setMessage(`Sent ${result.filename} to browser downloads (${result.size} bytes)`);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : String(error));
+      const cancelled =
+        (error instanceof DOMException && error.name === "AbortError") ||
+        (error instanceof Error && /abort|cancel/i.test(error.message));
+      setMessage(cancelled ? "Download cancelled." : error instanceof Error ? error.message : String(error));
     } finally {
+      if (downloadAbortControllerRef.current === controller) {
+        downloadAbortControllerRef.current = null;
+      }
       setDownloadingPath(null);
       setTransfer(null);
     }
+  }
+
+  function cancelDownload() {
+    if (!downloadAbortControllerRef.current) return;
+    downloadAbortControllerRef.current.abort();
+    downloadAbortControllerRef.current = null;
+    setMessage("Cancelling download...");
   }
 
   async function rename(entry: SftpEntry) {
@@ -660,6 +784,23 @@ export function RemoteFileEditor({ config, selection }: Props) {
     } finally {
       setLoading(false);
     }
+  }
+
+  function updateServiceUseSudo(value: boolean) {
+    if (!config || !vm || !service || !selectedVm || !selectedService) return;
+    onChange({
+      ...config,
+      vms: {
+        ...config.vms,
+        [vm]: {
+          ...selectedVm,
+          services: {
+            ...selectedVm.services,
+            [service]: { ...selectedService, use_sudo: value },
+          },
+        },
+      },
+    });
   }
 
   async function compareFiles(nextLeft = leftPath, nextRight = rightPath || openedPath || filePath) {
@@ -721,6 +862,15 @@ export function RemoteFileEditor({ config, selection }: Props) {
         <button disabled={!canUse || loading} onClick={() => browse()}>
           {loading ? "Working" : "Browse Files"}
         </button>
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            checked={serviceUseSudo}
+            disabled={!canToggleServiceUseSudo}
+            onChange={(event) => updateServiceUseSudo(event.target.checked)}
+          />
+          Use sudo
+        </label>
       </div>
       {message ? <p className="message">{message}</p> : null}
     </section>
@@ -741,9 +891,11 @@ interface RemoteEditorWindowProps {
   modifiedAt: string;
   openedPath: string;
   servicePath?: string;
+  serviceUseSudo: boolean;
   site?: string;
   transfer: TransferState | null;
   vm?: string;
+  canToggleServiceUseSudo: boolean;
   downloadingPath: string | null;
   leftPath: string;
   rightPath: string;
@@ -760,9 +912,11 @@ interface RemoteEditorWindowProps {
   onSetFilePath: (path: string) => void;
   onSetLeftPath: (path: string) => void;
   onSetRightPath: (path: string) => void;
+  onSetServiceUseSudo: (value: boolean) => void;
   onUseCommonName: (name: string) => void;
   onUseServicePath: () => void;
   onUpload: (file: File) => void;
+  onCancelDownload: () => void;
 }
 
 function RemoteEditorWindow({
@@ -779,9 +933,11 @@ function RemoteEditorWindow({
   modifiedAt,
   openedPath,
   servicePath,
+  serviceUseSudo,
   site,
   transfer,
   vm,
+  canToggleServiceUseSudo,
   downloadingPath,
   leftPath,
   rightPath,
@@ -798,12 +954,16 @@ function RemoteEditorWindow({
   onSetFilePath,
   onSetLeftPath,
   onSetRightPath,
+  onSetServiceUseSudo,
   onUseCommonName,
   onUseServicePath,
   onUpload,
+  onCancelDownload,
 }: RemoteEditorWindowProps) {
   const busy = loading || Boolean(transfer);
+  const canCancelDownload = Boolean(downloadingPath);
   const [draftContent, setDraftContent] = useState(content);
+  const parentPath = parentRemotePath(directoryPath);
 
   useEffect(() => {
     setDraftContent(content);
@@ -818,22 +978,6 @@ function RemoteEditorWindow({
         </div>
         <span className={dirty ? "status dirty" : "status"}>{dirty ? "Modified" : openedPath ? "Opened" : "Ready"}</span>
       </header>
-      <div className="path-row">
-        <input
-          value={directoryPath}
-          onChange={(event) => onSetDirectoryPath(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") onBrowse(directoryPath);
-          }}
-          placeholder="/remote/directory"
-        />
-        <button className="primary" disabled={!canUse || busy} onClick={() => onBrowse(directoryPath)}>
-          {loading ? "Working" : "Browse"}
-        </button>
-        <button disabled={!servicePath || busy} onClick={onUseServicePath}>
-          Service Path
-        </button>
-      </div>
       <div className="button-row">
         <button disabled={!directoryPath || busy} onClick={() => onUseCommonName("appsettings.json")}>
           appsettings.json
@@ -856,35 +1000,87 @@ function RemoteEditorWindow({
             if (file) onUpload(file);
           }}
         />
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            checked={serviceUseSudo}
+            disabled={!canToggleServiceUseSudo || busy}
+            onChange={(event) => onSetServiceUseSudo(event.target.checked)}
+          />
+          Use sudo
+        </label>
       </div>
       {message ? <p className="message">{message}</p> : null}
       {transfer ? <TransferProgress transfer={transfer} /> : null}
+      {canCancelDownload ? (
+        <div className="toolbar-row">
+          <button type="button" onClick={onCancelDownload}>
+            Cancel Download
+          </button>
+        </div>
+      ) : null}
       <div className="editor-grid">
         <section className="file-pane">
-          <div className="subsection-title">Remote Files</div>
-          <div className="file-list">
-            {entries.length === 0 ? <div className="empty-state">{loading ? "Loading..." : "No files loaded."}</div> : null}
-            {entries.map((entry) => (
-              <div className="file-row" key={entry.path}>
-                <button
-                  className="file-name"
-                  disabled={busy}
-                  onClick={() => (entry.is_dir ? onBrowse(entry.path) : onOpenFile(entry.path, entry.size))}
-                  title={entry.path}
-                >
-                  {entry.is_dir ? "[dir]" : "[file]"} {entry.name}
-                </button>
-                <span className="file-size">{entry.is_dir ? "dir" : `${entry.size} bytes`}</span>
-                <div className="file-actions">
-                  <button disabled={busy || entry.is_dir || downloadingPath === entry.path} onClick={() => onDownload(entry)}>
-                    {downloadingPath === entry.path ? "Downloading" : "Download"}
+          <div className="file-browser-address">
+            <input
+              value={directoryPath}
+              onChange={(event) => onSetDirectoryPath(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") onBrowse(directoryPath);
+              }}
+              placeholder="/remote/directory"
+            />
+            <button className="primary" disabled={!canUse || busy} onClick={() => onBrowse(directoryPath)}>
+              {loading ? "Working" : "Browse"}
+            </button>
+            <button disabled={!servicePath || busy} onClick={onUseServicePath}>
+              Service Path
+            </button>
+          </div>
+          <div className="file-list-shell">
+            <div className="file-list-header">
+              <span>Name</span>
+              <span>Size</span>
+              <span></span>
+            </div>
+            <div className="file-list">
+              {parentPath ? (
+                <div className="file-row parent-row">
+                  <button className="file-main" disabled={busy} onClick={() => onBrowse(parentPath)} title={parentPath}>
+                    <span className="file-icon up" aria-hidden="true"></span>
+                    <span className="file-name-text">..</span>
                   </button>
-                  <button disabled={busy} onClick={() => onRename(entry)}>
-                    Rename
-                  </button>
+                  <span className="file-size">parent</span>
+                  <span></span>
                 </div>
-              </div>
-            ))}
+              ) : null}
+              {entries.length === 0 ? <div className="empty-state">{loading ? "Loading..." : "No files loaded."}</div> : null}
+              {entries.map((entry) => {
+                const selected = !entry.is_dir && (openedPath === entry.path || filePath === entry.path);
+                return (
+                  <div className={selected ? "file-row selected" : "file-row"} key={entry.path}>
+                    <button
+                      className="file-main"
+                      disabled={busy}
+                      onClick={() => (entry.is_dir ? onBrowse(entry.path) : onOpenFile(entry.path, entry.size))}
+                      title={entry.path}
+                    >
+                      <span className={entry.is_dir ? "file-icon folder" : "file-icon file"} aria-hidden="true"></span>
+                      <span className="file-name-text">{entry.name}</span>
+                    </button>
+                    <span className="file-size">{entry.is_dir ? "" : `${entry.size} bytes`}</span>
+                    <div className="file-actions">
+                      <button disabled={busy || entry.is_dir || downloadingPath === entry.path} onClick={() => onDownload(entry)}>
+                        {downloadingPath === entry.path ? "..." : "Download"}
+                      </button>
+                      <button disabled={busy} onClick={() => onRename(entry)}>
+                        Rename
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </section>
         <section className="edit-pane">

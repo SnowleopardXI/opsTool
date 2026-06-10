@@ -64,6 +64,15 @@ def load_config(site: str) -> SiteConfig:
     return SiteConfig.model_validate(data)
 
 
+def load_all_configs() -> dict[str, SiteConfig]:
+    ensure_config_dir()
+    combined: dict[str, SiteConfig] = {}
+    for path in sorted(CONFIG_DIR.glob("*.json")):
+        cfg = load_config(path.stem)
+        combined[cfg.site] = cfg
+    return combined
+
+
 def save_config(config: SiteConfig) -> SiteConfig:
     ensure_config_dir()
     _validate_site_name(config.site)

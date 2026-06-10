@@ -73,7 +73,7 @@ export function VmDetail({
           ...currentVm,
           services: {
             ...currentVm.services,
-            [name]: { location: ".", actions: {} },
+            [name]: { location: ".", use_sudo: false, actions: {} },
           },
         },
       },

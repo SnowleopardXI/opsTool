@@ -111,6 +111,7 @@ export async function downloadSftp(
   remotePath: string,
   localName?: string,
   onProgress?: (progress: SftpTransferProgress) => void,
+  signal?: AbortSignal,
 ): Promise<{ filename: string; size: number }> {
   const response = await fetch(`${API_BASE}/api/sftp/download`, {
     headers: {
@@ -118,6 +119,7 @@ export async function downloadSftp(
     },
     method: "POST",
     body: JSON.stringify({ site, vm, remote_path: remotePath, local_name: localName }),
+    signal,
   });
 
   if (!response.ok) {
@@ -225,10 +227,11 @@ export function saveRemoteFile(
   vm: string,
   remotePath: string,
   content: string,
+  useSudo = false,
 ): Promise<RemoteFileSaveResult> {
   return request<RemoteFileSaveResult>("/api/remote-file/save", {
     method: "POST",
-    body: JSON.stringify({ site, vm, remote_path: remotePath, content }),
+    body: JSON.stringify({ site, vm, remote_path: remotePath, content, use_sudo: useSudo }),
   });
 }
 

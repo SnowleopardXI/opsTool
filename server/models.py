@@ -12,6 +12,7 @@ class ActionConfig(BaseModel):
 
 class ServiceConfig(BaseModel):
     location: str = Field(default=".", description="Remote working directory for actions")
+    use_sudo: bool = Field(default=False, description="Run service actions and file saves through sudo")
     actions: Dict[str, Union[str, ActionConfig]] = Field(default_factory=dict)
 
 
@@ -27,6 +28,10 @@ class VMConfig(BaseModel):
 class SiteConfig(BaseModel):
     site: str
     vms: Dict[str, VMConfig] = Field(default_factory=dict)
+
+
+class CombinedConfigsResponse(BaseModel):
+    configs: Dict[str, SiteConfig] = Field(default_factory=dict)
 
 
 class ConfigSummary(BaseModel):
@@ -74,6 +79,7 @@ class RemoteFileSaveRequest(BaseModel):
     vm: str
     remote_path: str
     content: str
+    use_sudo: bool = False
 
 
 class RemoteFileDiffRequest(BaseModel):

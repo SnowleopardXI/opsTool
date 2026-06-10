@@ -10,9 +10,11 @@ import { VmDetail } from "./components/VmDetail";
 import type { ConfigSummary, Selection, SiteConfig } from "./types";
 
 type AppTabKind = "site" | "vm" | "service";
+type ThemeMode = "light" | "dark";
 
 const TABS_STORAGE_KEY = "maintainTool.tabs";
 const ACTIVE_TAB_STORAGE_KEY = "maintainTool.activeTabKey";
+const THEME_STORAGE_KEY = "maintainTool.theme";
 
 interface AppTab {
   key: string;
@@ -57,6 +59,16 @@ function loadStoredActiveTabKey() {
   }
 }
 
+function loadStoredTheme(): ThemeMode {
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (stored === "light" || stored === "dark") return stored;
+  } catch {
+    // Ignore storage failures in private browsing or locked-down environments.
+  }
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
 export function App() {
   const [summaries, setSummaries] = useState<ConfigSummary[]>([]);
   const [config, setConfig] = useState<SiteConfig>();
@@ -64,6 +76,7 @@ export function App() {
   const [tabs, setTabs] = useState<AppTab[]>(loadStoredTabs);
   const [homeExpanded, setHomeExpanded] = useState<Record<string, boolean>>({});
   const [activeTabKey, setActiveTabKey] = useState(loadStoredActiveTabKey);
+  const [theme, setTheme] = useState<ThemeMode>(loadStoredTheme);
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState("");
 
@@ -85,6 +98,16 @@ export function App() {
       // Ignore storage failures in private browsing or locked-down environments.
     }
   }, [activeTabKey]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage failures in private browsing or locked-down environments.
+    }
+  }, [theme]);
 
   async function refreshSummaries() {
     const result = await listConfigs();
@@ -470,7 +493,7 @@ export function App() {
           onRenameService={renameService}
           onDeleteService={deleteService}
         />
-        <RemoteFileEditor config={config} selection={activeSelection} />
+        <RemoteFileEditor config={config} selection={activeSelection} onChange={changeConfig} theme={theme} />
       </>
     );
   }
@@ -504,6 +527,13 @@ export function App() {
           <p>Maintain JSON configs, run SSH actions, and manage remote files.</p>
         </div>
         <div className="header-actions">
+          <button
+            type="button"
+            className="theme-toggle"
+            onClick={() => setTheme((current) => (current === "dark" ? "light" : "dark"))}
+          >
+            {theme === "dark" ? "Light" : "Dark"}
+          </button>
           <button onClick={reloadCurrentConfig} disabled={!config}>
             Reload JSON
           </button>

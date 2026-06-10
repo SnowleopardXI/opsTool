@@ -9,6 +9,7 @@
             "services": {
                 "service1": {
                     "location": "/data/service1",
+                    "use_sudo": false,
                     "actions": {
                         "deploy": {
                             "script": "deploy --version {{version}} --env {{env}}",
@@ -21,7 +22,8 @@
                     }
                 },
                 "service2": {
-                    "location": "/data/service2"
+                    "location": "/data/service2",
+                    "use_sudo": false
                 }
             }
         }

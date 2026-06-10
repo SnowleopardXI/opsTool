@@ -8,14 +8,15 @@ from pathlib import Path
 from typing import Annotated, Dict, Union
 from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException, Path as ApiPath, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi import Body, FastAPI, HTTPException, Path as ApiPath, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import config_store
 from .executor import stream_action, stream_service_shell, stream_vm_shell
 from .models import (
+    CombinedConfigsResponse,
     ConfigSummary,
     RemoteFileContent,
     RemoteFileDiffContentRequest,
@@ -55,6 +56,46 @@ app.mount(
     name="assets",
 )
 
+SITE_CONFIG_EXAMPLE = {
+    "site": "demo-site",
+    "vms": {
+        "vm-web-01": {
+            "ip": "10.0.0.21",
+            "user": "ubuntu",
+            "port": 22,
+            "password": "",
+            "services": {
+                "nginx": {
+                    "location": "/srv/nginx",
+                    "use_sudo": True,
+                    "actions": {
+                        "restart": "sudo systemctl restart nginx",
+                        "status": {
+                            "script": "sudo systemctl status nginx --no-pager",
+                            "variables": {},
+                        },
+                    },
+                }
+            },
+        }
+    },
+}
+
+CONFIG_SUMMARY_LIST_EXAMPLE = [
+    {
+        "site": "demo-site",
+        "vm_count": 1,
+        "service_count": 1,
+        "action_count": 2,
+    }
+]
+
+COMBINED_CONFIGS_EXAMPLE = {
+    "configs": {
+        "demo-site": SITE_CONFIG_EXAMPLE,
+    }
+}
+
 
 async def _send_ws_error(websocket: WebSocket, message: str) -> None:
     with contextlib.suppress(RuntimeError, WebSocketDisconnect):
@@ -71,26 +112,118 @@ def shutdown() -> None:
     close_sftp_pool()
 
 
-@app.get("/api/health")
+@app.get(
+    "/api/health",
+    summary="Health check",
+    responses={
+        200: {
+            "description": "Service status",
+            "content": {
+                "application/json": {
+                    "example": {"status": "ok"},
+                }
+            },
+        }
+    },
+)
 def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/api/configs", response_model=list[ConfigSummary])
+@app.get("/swagger", include_in_schema=False)
+def swagger() -> RedirectResponse:
+    return RedirectResponse(url="/docs")
+
+
+@app.get(
+    "/api/configs",
+    response_model=list[ConfigSummary],
+    summary="List config summaries",
+    responses={
+        200: {
+            "description": "Config summary list",
+            "content": {
+                "application/json": {
+                    "example": CONFIG_SUMMARY_LIST_EXAMPLE,
+                }
+            },
+        }
+    },
+)
 def list_configs() -> list[ConfigSummary]:
     return config_store.list_configs()
 
 
-@app.get("/api/configs/{site}", response_model=SiteConfig)
-def get_config(site: Annotated[str, ApiPath(min_length=1)]) -> SiteConfig:
+@app.get(
+    "/api/configs/combined",
+    response_model=CombinedConfigsResponse,
+    summary="Get all config JSON as one combined document",
+    responses={
+        200: {
+            "description": "Combined configuration map",
+            "content": {
+                "application/json": {
+                    "example": COMBINED_CONFIGS_EXAMPLE,
+                }
+            },
+        }
+    },
+)
+def get_combined_configs() -> CombinedConfigsResponse:
+    return CombinedConfigsResponse(configs=config_store.load_all_configs())
+
+
+@app.get(
+    "/api/configs/{site}",
+    response_model=SiteConfig,
+    summary="Get one site config",
+    responses={
+        200: {
+            "description": "Site config JSON",
+            "content": {
+                "application/json": {
+                    "example": SITE_CONFIG_EXAMPLE,
+                }
+            },
+        }
+    },
+)
+def get_config(site: Annotated[str, ApiPath(min_length=1, description="Site name", example="demo-site")]) -> SiteConfig:
     try:
         return config_store.load_config(site)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@app.put("/api/configs/{site}", response_model=SiteConfig)
-def put_config(site: Annotated[str, ApiPath(min_length=1)], config: SiteConfig) -> SiteConfig:
+@app.put(
+    "/api/configs/{site}",
+    response_model=SiteConfig,
+    summary="Replace one site config",
+    responses={
+        200: {
+            "description": "Saved site config",
+            "content": {
+                "application/json": {
+                    "example": SITE_CONFIG_EXAMPLE,
+                }
+            },
+        }
+    },
+)
+def put_config(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name", example="demo-site")],
+    config: Annotated[
+        SiteConfig,
+        Body(
+            openapi_examples={
+                "default": {
+                    "summary": "Site config payload",
+                    "value": SITE_CONFIG_EXAMPLE,
+                }
+            }
+        ),
+    ],
+) -> SiteConfig:
     if site != config.site:
         raise HTTPException(status_code=400, detail="path site must match config.site")
     try:
@@ -99,16 +232,55 @@ def put_config(site: Annotated[str, ApiPath(min_length=1)], config: SiteConfig) 
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.post("/api/configs", response_model=SiteConfig)
-def create_config(config: SiteConfig) -> SiteConfig:
+@app.post(
+    "/api/configs",
+    response_model=SiteConfig,
+    summary="Create a site config",
+    responses={
+        200: {
+            "description": "Created site config",
+            "content": {
+                "application/json": {
+                    "example": SITE_CONFIG_EXAMPLE,
+                }
+            },
+        }
+    },
+)
+def create_config(
+    config: Annotated[
+        SiteConfig,
+        Body(
+            openapi_examples={
+                "default": {
+                    "summary": "Site config payload",
+                    "value": SITE_CONFIG_EXAMPLE,
+                }
+            }
+        ),
+    ]
+) -> SiteConfig:
     try:
         return config_store.save_config(config)
     except config_store.ConfigStoreError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.delete("/api/configs/{site}")
-def delete_config(site: Annotated[str, ApiPath(min_length=1)]) -> dict[str, str]:
+@app.delete(
+    "/api/configs/{site}",
+    summary="Delete a site config",
+    responses={
+        200: {
+            "description": "Delete result",
+            "content": {
+                "application/json": {
+                    "example": {"status": "deleted"},
+                }
+            },
+        }
+    },
+)
+def delete_config(site: Annotated[str, ApiPath(min_length=1, description="Site name", example="demo-site")]) -> dict[str, str]:
     try:
         config_store.delete_config(site)
     except FileNotFoundError as exc:
@@ -116,8 +288,49 @@ def delete_config(site: Annotated[str, ApiPath(min_length=1)]) -> dict[str, str]
     return {"status": "deleted"}
 
 
-@app.post("/api/sftp/list", response_model=list[SftpEntry])
-async def sftp_list(request: SftpListRequest) -> list[SftpEntry]:
+@app.post(
+    "/api/sftp/list",
+    response_model=list[SftpEntry],
+    summary="List files in a remote directory",
+    responses={
+        200: {
+            "description": "Directory entries",
+            "content": {
+                "application/json": {
+                    "example": [
+                        {
+                            "name": "nginx.conf",
+                            "path": "/etc/nginx/nginx.conf",
+                            "is_dir": False,
+                            "size": 1291,
+                            "modified_at": 1717996800,
+                        },
+                        {
+                            "name": "sites-enabled",
+                            "path": "/etc/nginx/sites-enabled",
+                            "is_dir": True,
+                            "size": 4096,
+                            "modified_at": 1717996700,
+                        },
+                    ]
+                }
+            },
+        }
+    },
+)
+async def sftp_list(
+    request: Annotated[
+        SftpListRequest,
+        Body(
+            openapi_examples={
+                "default": {
+                    "summary": "List remote directory",
+                    "value": {"site": "demo-site", "vm": "vm-web-01", "path": "/etc/nginx"},
+                }
+            }
+        ),
+    ]
+) -> list[SftpEntry]:
     try:
         return await asyncio.to_thread(list_remote_path, request.site, request.vm, request.path)
     except (FileNotFoundError, KeyError) as exc:
@@ -126,8 +339,38 @@ async def sftp_list(request: SftpListRequest) -> list[SftpEntry]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@app.post("/api/sftp/download")
-def sftp_download(request: SftpDownloadRequest) -> StreamingResponse:
+@app.post(
+    "/api/sftp/download",
+    summary="Download one remote file",
+    responses={
+        200: {
+            "description": "Binary file stream",
+            "content": {
+                "application/octet-stream": {
+                    "schema": {"type": "string", "format": "binary"},
+                }
+            },
+        }
+    },
+)
+def sftp_download(
+    request: Annotated[
+        SftpDownloadRequest,
+        Body(
+            openapi_examples={
+                "default": {
+                    "summary": "Download remote file",
+                    "value": {
+                        "site": "demo-site",
+                        "vm": "vm-web-01",
+                        "remote_path": "/etc/nginx/nginx.conf",
+                        "local_name": "nginx.conf",
+                    },
+                }
+            }
+        ),
+    ]
+) -> StreamingResponse:
     try:
         filename, size, chunks = open_remote_file_download(
             request.site,
@@ -149,13 +392,26 @@ def sftp_download(request: SftpDownloadRequest) -> StreamingResponse:
     return StreamingResponse(chunks, media_type="application/octet-stream", headers=headers)
 
 
-@app.post("/api/sftp/upload")
+@app.post(
+    "/api/sftp/upload",
+    summary="Upload raw file bytes to remote directory",
+    responses={
+        200: {
+            "description": "Uploaded file metadata",
+            "content": {
+                "application/json": {
+                    "example": {"remote_path": "/etc/nginx/nginx.conf", "size": 1291},
+                }
+            },
+        }
+    },
+)
 async def sftp_upload(
     request: Request,
-    site: Annotated[str, Query(min_length=1)],
-    vm: Annotated[str, Query(min_length=1)],
-    remote_dir: Annotated[str, Query(min_length=1)],
-    filename: Annotated[str, Query(min_length=1)],
+    site: Annotated[str, Query(min_length=1, description="Site name", example="demo-site")],
+    vm: Annotated[str, Query(min_length=1, description="VM name", example="vm-web-01")],
+    remote_dir: Annotated[str, Query(min_length=1, description="Target remote directory", example="/etc/nginx")],
+    filename: Annotated[str, Query(min_length=1, description="Target file name", example="nginx.conf")],
 ) -> Dict[str, Union[int, str]]:
     source = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
     try:
@@ -175,8 +431,38 @@ async def sftp_upload(
     return {"remote_path": remote_path, "size": size}
 
 
-@app.post("/api/sftp/rename")
-def sftp_rename(request: SftpRenameRequest) -> dict[str, str]:
+@app.post(
+    "/api/sftp/rename",
+    summary="Rename one remote path",
+    responses={
+        200: {
+            "description": "Renamed path",
+            "content": {
+                "application/json": {
+                    "example": {"remote_path": "/etc/nginx/nginx.backup.conf"},
+                }
+            },
+        }
+    },
+)
+def sftp_rename(
+    request: Annotated[
+        SftpRenameRequest,
+        Body(
+            openapi_examples={
+                "default": {
+                    "summary": "Rename remote file",
+                    "value": {
+                        "site": "demo-site",
+                        "vm": "vm-web-01",
+                        "remote_path": "/etc/nginx/nginx.conf",
+                        "new_name": "nginx.backup.conf",
+                    },
+                }
+            }
+        ),
+    ]
+) -> dict[str, str]:
     try:
         new_path = rename_remote_path(request.site, request.vm, request.remote_path, request.new_name)
     except (FileNotFoundError, KeyError) as exc:
@@ -189,8 +475,43 @@ def sftp_rename(request: SftpRenameRequest) -> dict[str, str]:
     return {"remote_path": new_path}
 
 
-@app.post("/api/remote-file/read", response_model=RemoteFileContent)
-async def remote_file_read(request: RemoteFileReadRequest) -> RemoteFileContent:
+@app.post(
+    "/api/remote-file/read",
+    response_model=RemoteFileContent,
+    summary="Read UTF-8 text from remote file",
+    responses={
+        200: {
+            "description": "Remote file text content",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "path": "/etc/nginx/nginx.conf",
+                        "content": "user nginx;\nworker_processes auto;\n",
+                        "size": 1291,
+                        "modified_at": 1717996800,
+                    },
+                }
+            },
+        }
+    },
+)
+async def remote_file_read(
+    request: Annotated[
+        RemoteFileReadRequest,
+        Body(
+            openapi_examples={
+                "default": {
+                    "summary": "Read remote file",
+                    "value": {
+                        "site": "demo-site",
+                        "vm": "vm-web-01",
+                        "remote_path": "/etc/nginx/nginx.conf",
+                    },
+                }
+            }
+        ),
+    ]
+) -> RemoteFileContent:
     try:
         path, content, size, modified_at = await asyncio.to_thread(
             read_remote_text_file,
@@ -207,8 +528,44 @@ async def remote_file_read(request: RemoteFileReadRequest) -> RemoteFileContent:
     return RemoteFileContent(path=path, content=content, size=size, modified_at=modified_at)
 
 
-@app.post("/api/remote-file/save", response_model=RemoteFileSaveResult)
-async def remote_file_save(request: RemoteFileSaveRequest) -> RemoteFileSaveResult:
+@app.post(
+    "/api/remote-file/save",
+    response_model=RemoteFileSaveResult,
+    summary="Save UTF-8 text to remote file",
+    responses={
+        200: {
+            "description": "Save result with optional backup",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "path": "/etc/nginx/nginx.conf",
+                        "backup_path": "/etc/nginx/nginx.conf.bak.20260611_101530",
+                        "size": 1310,
+                    },
+                }
+            },
+        }
+    },
+)
+async def remote_file_save(
+    request: Annotated[
+        RemoteFileSaveRequest,
+        Body(
+            openapi_examples={
+                "default": {
+                    "summary": "Save remote file",
+                    "value": {
+                        "site": "demo-site",
+                        "vm": "vm-web-01",
+                        "remote_path": "/etc/nginx/nginx.conf",
+                        "content": "user nginx;\nworker_processes auto;\n",
+                        "use_sudo": True,
+                    },
+                }
+            }
+        ),
+    ]
+) -> RemoteFileSaveResult:
     try:
         path, backup_path, size = await asyncio.to_thread(
             save_remote_text_file,
@@ -216,6 +573,7 @@ async def remote_file_save(request: RemoteFileSaveRequest) -> RemoteFileSaveResu
             request.vm,
             request.remote_path,
             request.content,
+            request.use_sudo,
         )
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -226,8 +584,43 @@ async def remote_file_save(request: RemoteFileSaveRequest) -> RemoteFileSaveResu
     return RemoteFileSaveResult(path=path, backup_path=backup_path, size=size)
 
 
-@app.post("/api/remote-file/diff", response_model=RemoteFileDiffResult)
-async def remote_file_diff(request: RemoteFileDiffRequest) -> RemoteFileDiffResult:
+@app.post(
+    "/api/remote-file/diff",
+    response_model=RemoteFileDiffResult,
+    summary="Diff two remote files",
+    responses={
+        200: {
+            "description": "Unified diff text",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "left_path": "/etc/nginx/nginx.conf.bak",
+                        "right_path": "/etc/nginx/nginx.conf",
+                        "diff": "@@ -1,2 +1,2 @@\n-user nginx;\n+user www-data;\n worker_processes auto;\n",
+                    },
+                }
+            },
+        }
+    },
+)
+async def remote_file_diff(
+    request: Annotated[
+        RemoteFileDiffRequest,
+        Body(
+            openapi_examples={
+                "default": {
+                    "summary": "Diff two remote files",
+                    "value": {
+                        "site": "demo-site",
+                        "vm": "vm-web-01",
+                        "left_path": "/etc/nginx/nginx.conf.bak",
+                        "right_path": "/etc/nginx/nginx.conf",
+                    },
+                }
+            }
+        ),
+    ]
+) -> RemoteFileDiffResult:
     try:
         left_path, right_path, diff = await asyncio.to_thread(
             diff_remote_text_files,
@@ -245,8 +638,44 @@ async def remote_file_diff(request: RemoteFileDiffRequest) -> RemoteFileDiffResu
     return RemoteFileDiffResult(left_path=left_path, right_path=right_path, diff=diff)
 
 
-@app.post("/api/remote-file/diff-content", response_model=RemoteFileDiffResult)
-async def remote_file_diff_content(request: RemoteFileDiffContentRequest) -> RemoteFileDiffResult:
+@app.post(
+    "/api/remote-file/diff-content",
+    response_model=RemoteFileDiffResult,
+    summary="Diff remote file against provided content",
+    responses={
+        200: {
+            "description": "Unified diff text",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "left_path": "/etc/nginx/nginx.conf",
+                        "right_path": "browser content (browser)",
+                        "diff": "@@ -1,2 +1,2 @@\n-user nginx;\n+user www-data;\n worker_processes auto;\n",
+                    },
+                }
+            },
+        }
+    },
+)
+async def remote_file_diff_content(
+    request: Annotated[
+        RemoteFileDiffContentRequest,
+        Body(
+            openapi_examples={
+                "default": {
+                    "summary": "Diff remote file with browser text",
+                    "value": {
+                        "site": "demo-site",
+                        "vm": "vm-web-01",
+                        "left_path": "/etc/nginx/nginx.conf",
+                        "right_label": "browser content",
+                        "content": "user www-data;\nworker_processes auto;\n",
+                    },
+                }
+            }
+        ),
+    ]
+) -> RemoteFileDiffResult:
     try:
         left_path, right_path, diff = await asyncio.to_thread(
             diff_remote_text_with_content,
