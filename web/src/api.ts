@@ -92,6 +92,12 @@ export function createConfig(config: SiteConfig): Promise<SiteConfig> {
   });
 }
 
+export function deleteConfig(site: string): Promise<{ status: string }> {
+  return request<{ status: string }>(`/api/configs/${encodeURIComponent(site)}`, {
+    method: "DELETE",
+  });
+}
+
 export function listSftp(site: string, vm: string, path: string): Promise<SftpEntry[]> {
   return request<SftpEntry[]>("/api/sftp/list", {
     method: "POST",
@@ -264,5 +270,10 @@ export function executionSocket(
 
 export function serviceShellSocket(site: string, vm: string, service: string): WebSocket {
   const parts = [site, vm, service].map(encodeURIComponent).join("/");
+  return new WebSocket(`${WS_BASE}/ws/shell/${parts}`);
+}
+
+export function vmShellSocket(site: string, vm: string): WebSocket {
+  const parts = [site, vm].map(encodeURIComponent).join("/");
   return new WebSocket(`${WS_BASE}/ws/shell/${parts}`);
 }

@@ -18,6 +18,8 @@ from .ssh_client import open_ssh_client
 Message = Dict[str, Any]
 SUDO_PROMPT_RE = re.compile(r"(?i)(\[sudo\]\s*)?password(?:\s+for\s+\S+)?\s*:")
 VARIABLE_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+DEFAULT_PTY_WIDTH = 160
+DEFAULT_PTY_HEIGHT = 48
 
 
 def _action_script(action: Any) -> str:
@@ -42,8 +44,11 @@ def _render_script(script: str, defaults: Dict[str, str], values: Dict[str, str]
     return VARIABLE_RE.sub(replace, script)
 
 
-def _build_command(location: str, action: Any, variables: Dict[str, str]) -> str:
-    script = _render_script(_action_script(action), _action_variables(action), variables)
+def _build_action_script(action: Any, variables: Dict[str, str]) -> str:
+    return _render_script(_action_script(action), _action_variables(action), variables)
+
+
+def _build_command(location: str, script: str) -> str:
     return f"cd {shlex.quote(location or '.')} && bash -lc {shlex.quote(script)}"
 
 
@@ -63,11 +68,14 @@ async def stream_action(
     vm = config.vms[vm_name]
     service = vm.services[service_name]
     action = service.actions[action_name]
-    command = _build_command(service.location, action, variables or {})
+    location = service.location or "."
+    script = _build_action_script(action, variables or {})
+    command = _build_command(location, script)
 
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[Message] = asyncio.Queue()
     input_queue: thread_queue.Queue[str] = thread_queue.Queue()
+    resize_queue: thread_queue.Queue[tuple[int, int]] = thread_queue.Queue()
     interrupt_event = threading.Event()
     force_stop_event = threading.Event()
 
@@ -78,16 +86,16 @@ async def stream_action(
         client = None
         channel = None
         try:
+            publish({"type": "command", "location": location, "script": script})
             publish({"type": "meta", "message": f"connecting to {vm.user}@{vm.ip}:{vm.port}"})
             client = open_ssh_client(vm)
-            publish({"type": "meta", "message": f"running: {command}"})
 
             transport = client.get_transport()
             if transport is None:
                 raise RuntimeError("SSH transport is not available")
 
             channel = transport.open_session()
-            channel.get_pty()
+            channel.get_pty(width=DEFAULT_PTY_WIDTH, height=DEFAULT_PTY_HEIGHT)
             channel.exec_command(command)
 
             recent_output = ""
@@ -105,6 +113,12 @@ async def stream_action(
                     except thread_queue.Empty:
                         break
                     channel.send(data)
+                while True:
+                    try:
+                        cols, rows = resize_queue.get_nowait()
+                    except thread_queue.Empty:
+                        break
+                    channel.resize_pty(width=cols, height=rows)
                 if interrupt_event.is_set():
                     channel.send("\x03")
                     publish({"type": "meta", "message": "sent Ctrl+C"})
@@ -158,6 +172,11 @@ async def stream_action(
                     data = message.get("data")
                     if isinstance(data, str):
                         input_queue.put(data)
+                elif message.get("type") == "resize":
+                    cols = message.get("cols")
+                    rows = message.get("rows")
+                    if isinstance(cols, int) and isinstance(rows, int) and cols > 0 and rows > 0:
+                        resize_queue.put((cols, rows))
         except (WebSocketDisconnect, RuntimeError):
             force_stop_event.set()
 
@@ -185,9 +204,23 @@ async def stream_service_shell(websocket: WebSocket, site: str, vm_name: str, se
     service = vm.services[service_name]
     location = service.location or "."
 
+    await _stream_shell(websocket, vm, location)
+
+
+async def stream_vm_shell(websocket: WebSocket, site: str, vm_name: str) -> None:
+    config = load_config(site)
+    vm = config.vms[vm_name]
+
+    await _stream_shell(websocket, vm, None)
+
+
+async def _stream_shell(websocket: WebSocket, vm: Any, location: Optional[str]) -> None:
+    shell_location = location or ""
+
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[Message] = asyncio.Queue()
     input_queue: thread_queue.Queue[str] = thread_queue.Queue()
+    resize_queue: thread_queue.Queue[tuple[int, int]] = thread_queue.Queue()
     interrupt_event = threading.Event()
     force_stop_event = threading.Event()
 
@@ -206,10 +239,13 @@ async def stream_service_shell(websocket: WebSocket, site: str, vm_name: str, se
                 raise RuntimeError("SSH transport is not available")
 
             channel = transport.open_session()
-            channel.get_pty()
+            channel.get_pty(width=DEFAULT_PTY_WIDTH, height=DEFAULT_PTY_HEIGHT)
             channel.invoke_shell()
-            channel.send(f"cd {shlex.quote(location)}\n")
-            publish({"type": "meta", "message": f"connected shell in {location}"})
+            if shell_location:
+                channel.send(f"cd {shlex.quote(shell_location)}\n")
+                publish({"type": "meta", "message": f"connected shell in {shell_location}"})
+            else:
+                publish({"type": "meta", "message": "connected VM shell"})
 
             while True:
                 emitted = False
@@ -223,6 +259,12 @@ async def stream_service_shell(websocket: WebSocket, site: str, vm_name: str, se
                     except thread_queue.Empty:
                         break
                     channel.send(data)
+                while True:
+                    try:
+                        cols, rows = resize_queue.get_nowait()
+                    except thread_queue.Empty:
+                        break
+                    channel.resize_pty(width=cols, height=rows)
                 if interrupt_event.is_set():
                     channel.send("\x03")
                     publish({"type": "meta", "message": "sent Ctrl+C"})
@@ -265,6 +307,11 @@ async def stream_service_shell(websocket: WebSocket, site: str, vm_name: str, se
                     data = message.get("data")
                     if isinstance(data, str):
                         input_queue.put(data)
+                elif message.get("type") == "resize":
+                    cols = message.get("cols")
+                    rows = message.get("rows")
+                    if isinstance(cols, int) and isinstance(rows, int) and cols > 0 and rows > 0:
+                        resize_queue.put((cols, rows))
         except (WebSocketDisconnect, RuntimeError):
             force_stop_event.set()
 

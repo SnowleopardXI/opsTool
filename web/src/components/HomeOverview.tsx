@@ -1,0 +1,150 @@
+import type { ConfigSummary, Selection, SiteConfig } from "../types";
+
+interface Props {
+  summaries: ConfigSummary[];
+  config?: SiteConfig;
+  selection: Selection;
+  expanded: Record<string, boolean>;
+  onCreateSite: () => void;
+  onExpandSite: (site: string) => void;
+  onToggleExpanded: (key: string, defaultOpen: boolean) => void;
+  onOpenSite: (site: string) => void;
+  onOpenVm: (selection: Required<Pick<Selection, "site" | "vm">>) => void;
+  onOpenService: (selection: Required<Pick<Selection, "site" | "vm" | "service">>) => void;
+}
+
+export function HomeOverview({
+  summaries,
+  config,
+  selection,
+  expanded,
+  onCreateSite,
+  onExpandSite,
+  onToggleExpanded,
+  onOpenSite,
+  onOpenVm,
+  onOpenService,
+}: Props) {
+  function isOpen(key: string, defaultOpen: boolean) {
+    return expanded[key] ?? defaultOpen;
+  }
+
+  if (summaries.length === 0) {
+    return (
+      <section className="panel home-overview">
+        <div className="panel-title">
+          Sites
+          <button type="button" className="small-button" onClick={onCreateSite}>
+            + Site
+          </button>
+        </div>
+        <p className="muted">No site config has been created yet.</p>
+      </section>
+    );
+  }
+
+  return (
+    <section className="panel home-overview">
+      <div className="panel-title">
+        Sites / VMs / Services
+        <button type="button" className="small-button" onClick={onCreateSite}>
+          + Site
+        </button>
+      </div>
+      <div className="overview-tree">
+        {summaries.map((summary) => {
+          const loaded = config?.site === summary.site;
+          const siteKey = `site:${summary.site}`;
+          const siteOpen = loaded && isOpen(siteKey, true);
+          return (
+            <div className="overview-tree-group" key={summary.site}>
+              <div className={loaded ? "overview-tree-row site active" : "overview-tree-row site"}>
+                <button
+                  type="button"
+                  className="overview-disclosure-button"
+                  onClick={() => {
+                    if (loaded) {
+                      onToggleExpanded(siteKey, true);
+                      return;
+                    }
+                    onExpandSite(summary.site);
+                  }}
+                  title={siteOpen ? "Collapse site" : "Expand site"}
+                >
+                  {siteOpen ? "▾" : "▸"}
+                </button>
+                <button type="button" className="overview-row-main" onClick={() => onOpenSite(summary.site)}>
+                  <span className="overview-main-label">Site: {summary.site}</span>
+                  <span className="overview-meta">
+                    {summary.vm_count} VM / {summary.service_count} services / {summary.action_count} actions
+                  </span>
+                </button>
+              </div>
+
+              {siteOpen ? (
+                <div className="overview-tree-children">
+                  {Object.entries(config.vms).map(([vmName, vm]) => {
+                    const vmKey = `${siteKey}:vm:${vmName}`;
+                    const vmOpen = isOpen(vmKey, false);
+                    return (
+                      <div className="overview-tree-group" key={vmName}>
+                        <div
+                          className={
+                            selection.vm === vmName && !selection.service
+                              ? "overview-tree-row vm active"
+                              : "overview-tree-row vm"
+                          }
+                        >
+                          <button
+                            type="button"
+                            className="overview-disclosure-button"
+                            onClick={() => onToggleExpanded(vmKey, false)}
+                            title={vmOpen ? "Collapse VM" : "Expand VM"}
+                          >
+                            {vmOpen ? "▾" : "▸"}
+                          </button>
+                          <button type="button" className="overview-row-main" onClick={() => onOpenVm({ site: config.site, vm: vmName })}>
+                            <span className="overview-main-label">VM: {vmName}</span>
+                            <span className="overview-meta">{vm.ip}</span>
+                          </button>
+                        </div>
+                        {vmOpen ? (
+                          <div className="overview-tree-children service-level">
+                            {Object.keys(vm.services).length > 0 ? (
+                              Object.entries(vm.services).map(([serviceName, service]) => (
+                                <div
+                                  className={
+                                    selection.vm === vmName && selection.service === serviceName
+                                      ? "overview-tree-row service active"
+                                      : "overview-tree-row service"
+                                  }
+                                  key={serviceName}
+                                >
+                                  <span className="overview-leaf-marker">•</span>
+                                  <button
+                                    type="button"
+                                    className="overview-row-main"
+                                    onClick={() => onOpenService({ site: config.site, vm: vmName, service: serviceName })}
+                                  >
+                                    <span className="overview-main-label">Service: {serviceName}</span>
+                                    <span className="overview-meta">{service.location}</span>
+                                  </button>
+                                </div>
+                              ))
+                            ) : (
+                              <span className="muted empty-services">No services</span>
+                            )}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}

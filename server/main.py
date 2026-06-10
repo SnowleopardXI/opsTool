@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import config_store
-from .executor import stream_action, stream_service_shell
+from .executor import stream_action, stream_service_shell, stream_vm_shell
 from .models import (
     ConfigSummary,
     RemoteFileContent,
@@ -32,6 +32,7 @@ from .models import (
 )
 from .remote_files import diff_remote_text_files, diff_remote_text_with_content, read_remote_text_file, save_remote_text_file
 from .sftp import list_remote_path, open_remote_file_download, rename_remote_path, upload_remote_file
+from .sftp_pool import close_sftp_pool
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -63,6 +64,11 @@ async def _send_ws_error(websocket: WebSocket, message: str) -> None:
 @app.on_event("startup")
 def startup() -> None:
     config_store.ensure_config_dir()
+
+
+@app.on_event("shutdown")
+def shutdown() -> None:
+    close_sftp_pool()
 
 
 @app.get("/api/health")
@@ -288,6 +294,24 @@ async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> No
     await websocket.accept()
     try:
         await stream_service_shell(websocket, site, vm, service)
+    except WebSocketDisconnect:
+        return
+    except (FileNotFoundError, KeyError) as exc:
+        await _send_ws_error(websocket, str(exc))
+    except Exception as exc:
+        await _send_ws_error(websocket, str(exc))
+    finally:
+        try:
+            await websocket.close()
+        except RuntimeError:
+            pass
+
+
+@app.websocket("/ws/shell/{site}/{vm}")
+async def vm_shell_ws(websocket: WebSocket, site: str, vm: str) -> None:
+    await websocket.accept()
+    try:
+        await stream_vm_shell(websocket, site, vm)
     except WebSocketDisconnect:
         return
     except (FileNotFoundError, KeyError) as exc:

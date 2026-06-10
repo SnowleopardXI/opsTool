@@ -11,7 +11,7 @@ from typing import Optional
 from uuid import uuid4
 
 from .config_store import load_config
-from .ssh_client import open_ssh_client
+from .sftp_pool import lease_sftp_connection, lease_ssh_client
 
 
 MAX_TEXT_FILE_BYTES = 1 * 1024 * 1024
@@ -49,18 +49,9 @@ def _read_file_bytes(sftp, remote_path: str) -> tuple[bytes, int, Optional[int]]
 
 def read_remote_text_file(site: str, vm_name: str, remote_path: str) -> tuple[str, str, int, Optional[int]]:
     path = _ensure_plain_remote_path(remote_path)
-    config = load_config(site)
-    vm = config.vms[vm_name]
-    client = open_ssh_client(vm)
-    try:
-        sftp = client.open_sftp()
-        try:
-            data, size, modified_at = _read_file_bytes(sftp, path)
-            return path, _decode_text(data, path), size, modified_at
-        finally:
-            sftp.close()
-    finally:
-        client.close()
+    with lease_sftp_connection(site, vm_name) as (_, sftp):
+        data, size, modified_at = _read_file_bytes(sftp, path)
+        return path, _decode_text(data, path), size, modified_at
 
 
 def _backup_path(sftp, remote_path: str) -> str:
@@ -89,16 +80,12 @@ def _manual_permission_message(reason: str) -> str:
 
 
 def _run_sudo_script(client, password: Optional[str], script: str, check: bool = True) -> tuple[int, str, str]:
-    if not password:
-        raise SudoSaveError(
-            _manual_permission_message("Sudo cannot be attempted because this VM has no configured password.")
-        )
-
     command = f"sudo -S -p '' -- sh -c {shlex.quote(script)}"
     stdin, stdout, stderr = client.exec_command(command, get_pty=True, timeout=30)
     try:
-        stdin.write(f"{password}\n")
-        stdin.flush()
+        if password:
+            stdin.write(f"{password}\n")
+            stdin.flush()
     finally:
         stdin.channel.shutdown_write()
 
@@ -106,7 +93,7 @@ def _run_sudo_script(client, password: Optional[str], script: str, check: bool =
     stdout_text = stdout.read().decode(errors="replace")
     stderr_text = stderr.read().decode(errors="replace")
     if check and exit_code != 0:
-        raise SudoSaveError(_manual_permission_message("Sudo save failed with the configured VM password."))
+        raise SudoSaveError(_manual_permission_message("Sudo save failed."))
     return exit_code, stdout_text, stderr_text
 
 
@@ -152,41 +139,50 @@ def _save_remote_text_file_sftp(sftp, path: str, payload: bytes) -> tuple[str, O
     return path, backup_path, len(payload)
 
 
-def _save_remote_text_file_sudo(client, sftp, vm_password: Optional[str], path: str, payload: bytes) -> tuple[str, Optional[str], int]:
+def _save_remote_text_file_sudo(
+    site: str,
+    vm_name: str,
+    vm_password: Optional[str],
+    path: str,
+    payload: bytes,
+) -> tuple[str, Optional[str], int]:
     temp_path = f"/tmp/maintain-tool-{uuid4().hex}.tmp"
     backup_path: Optional[str] = None
 
     try:
-        with sftp.open(temp_path, "wb") as temp_file:
-            temp_file.write(payload)
-        with contextlib.suppress(OSError):
-            sftp.chmod(temp_path, 0o600)
+        with lease_sftp_connection(site, vm_name) as (_, sftp):
+            with sftp.open(temp_path, "wb") as temp_file:
+                temp_file.write(payload)
+            with contextlib.suppress(OSError):
+                sftp.chmod(temp_path, 0o600)
 
-        parent = posixpath.dirname(path)
-        if parent and parent != "." and not _sudo_path_exists(client, vm_password, parent):
-            raise FileNotFoundError(parent)
+        with lease_ssh_client(site, vm_name) as client:
+            parent = posixpath.dirname(path)
+            if parent and parent != "." and not _sudo_path_exists(client, vm_password, parent):
+                raise FileNotFoundError(parent)
 
-        target_exists = _sudo_path_exists(client, vm_password, path)
-        if target_exists:
-            backup_path = _sudo_backup_path(client, vm_password, path)
+            target_exists = _sudo_path_exists(client, vm_password, path)
+            if target_exists:
+                backup_path = _sudo_backup_path(client, vm_password, path)
+                _run_sudo_script(
+                    client,
+                    vm_password,
+                    f"cp -p -- {shlex.quote(path)} {shlex.quote(backup_path)}",
+                )
+
             _run_sudo_script(
                 client,
                 vm_password,
-                f"cp -p -- {shlex.quote(path)} {shlex.quote(backup_path)}",
+                f"cp -- {shlex.quote(temp_path)} {shlex.quote(path)}",
             )
-
-        _run_sudo_script(
-            client,
-            vm_password,
-            f"cp -- {shlex.quote(temp_path)} {shlex.quote(path)}",
-        )
     except SudoSaveError:
         raise
     except PermissionError as exc:
-        raise SudoSaveError(_manual_permission_message("Sudo save failed with the configured VM password.")) from exc
+        raise SudoSaveError(_manual_permission_message("Sudo save failed.")) from exc
     finally:
-        with contextlib.suppress(OSError):
-            sftp.remove(temp_path)
+        with contextlib.suppress(Exception):
+            with lease_sftp_connection(site, vm_name) as (_, sftp):
+                sftp.remove(temp_path)
 
     return path, backup_path, len(payload)
 
@@ -197,38 +193,22 @@ def save_remote_text_file(site: str, vm_name: str, remote_path: str, content: st
     config = load_config(site)
     vm = config.vms[vm_name]
 
-    client = open_ssh_client(vm)
     try:
-        sftp = client.open_sftp()
-        try:
-            try:
-                return _save_remote_text_file_sftp(sftp, path, payload)
-            except Exception as exc:
-                if not _is_permission_denied(exc):
-                    raise
-                return _save_remote_text_file_sudo(client, sftp, vm.password, path, payload)
-        finally:
-            sftp.close()
-    finally:
-        client.close()
+        with lease_sftp_connection(site, vm_name) as (_, sftp):
+            return _save_remote_text_file_sftp(sftp, path, payload)
+    except Exception as exc:
+        if not _is_permission_denied(exc):
+            raise
+        return _save_remote_text_file_sudo(site, vm_name, vm.password, path, payload)
 
 
 def diff_remote_text_files(site: str, vm_name: str, left_path: str, right_path: str) -> tuple[str, str, str]:
     left = _ensure_plain_remote_path(left_path)
     right = _ensure_plain_remote_path(right_path)
-    config = load_config(site)
-    vm = config.vms[vm_name]
 
-    client = open_ssh_client(vm)
-    try:
-        sftp = client.open_sftp()
-        try:
-            left_data, _, _ = _read_file_bytes(sftp, left)
-            right_data, _, _ = _read_file_bytes(sftp, right)
-        finally:
-            sftp.close()
-    finally:
-        client.close()
+    with lease_sftp_connection(site, vm_name) as (_, sftp):
+        left_data, _, _ = _read_file_bytes(sftp, left)
+        right_data, _, _ = _read_file_bytes(sftp, right)
 
     left_text = _decode_text(left_data, left)
     right_text = _decode_text(right_data, right)
@@ -245,18 +225,9 @@ def diff_remote_text_with_content(
 ) -> tuple[str, str, str]:
     left = _ensure_plain_remote_path(left_path)
     label = right_label.strip() or "browser content"
-    config = load_config(site)
-    vm = config.vms[vm_name]
 
-    client = open_ssh_client(vm)
-    try:
-        sftp = client.open_sftp()
-        try:
-            left_data, _, _ = _read_file_bytes(sftp, left)
-        finally:
-            sftp.close()
-    finally:
-        client.close()
+    with lease_sftp_connection(site, vm_name) as (_, sftp):
+        left_data, _, _ = _read_file_bytes(sftp, left)
 
     left_text = _decode_text(left_data, left)
     diff = _unified_diff_text(left_text, content, left, label)

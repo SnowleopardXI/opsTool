@@ -835,11 +835,11 @@ function RemoteEditorWindow({
         </button>
       </div>
       <div className="button-row">
-        <button disabled={!directoryPath || busy} onClick={() => onUseCommonName(".env")}>
-          .env
+        <button disabled={!directoryPath || busy} onClick={() => onUseCommonName("appsettings.json")}>
+          appsettings.json
         </button>
-        <button disabled={!directoryPath || busy} onClick={() => onUseCommonName("config.json")}>
-          config.json
+        <button disabled={!directoryPath || busy} onClick={() => onUseCommonName("restart.sh")}>
+          restart.sh
         </button>
         <button disabled={!directoryPath || busy} onClick={() => onUseCommonName("docker-compose.yml")}>
           docker-compose.yml

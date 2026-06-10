@@ -6,8 +6,8 @@ interface Props {
   summaries: ConfigSummary[];
   config?: SiteConfig;
   selection: Selection;
-  collapsed: boolean;
-  onToggleCollapsed: () => void;
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
   onLoadSite: (site: string) => void;
   onSelect: (selection: Selection) => void;
   onChange: (config: SiteConfig) => void;
@@ -243,9 +243,11 @@ export function ConfigTree({
     <aside className="panel tree-panel">
       <div className="panel-title">
         Menu
-        <button className="small-button" onClick={onToggleCollapsed}>
-          Collapse
-        </button>
+        {onToggleCollapsed ? (
+          <button className="small-button" onClick={onToggleCollapsed}>
+            Collapse
+          </button>
+        ) : null}
       </div>
       <div className="tree">
         {summaries.map((summary) => {

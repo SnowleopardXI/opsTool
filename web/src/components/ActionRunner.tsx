@@ -4,7 +4,7 @@ import { Terminal } from "@xterm/xterm";
 import xtermStyles from "@xterm/xterm/css/xterm.css?inline";
 
 import { getActionVariables } from "../actionConfig";
-import { executionSocket, serviceShellSocket } from "../api";
+import { executionSocket, serviceShellSocket, vmShellSocket } from "../api";
 import type { Selection, SiteConfig } from "../types";
 
 interface Props {
@@ -14,9 +14,7 @@ interface Props {
 }
 
 type ConsoleState = "closed" | "opening" | "ready" | "running" | "finished";
-type ConsoleKind = "action" | "service";
-
-const RUN_COOLDOWN_MS = 10_000;
+type ConsoleKind = "action" | "service" | "vm";
 
 const consoleStateText: Record<ConsoleState, string> = {
   closed: "Closed",
@@ -36,11 +34,16 @@ const lightConsoleTheme = {
   foreground: "#18202a",
 };
 
+const TERMINAL_DIVIDER = "=".repeat(72);
+
 type ConsoleSession = {
   contextKey: string;
+  title: string;
   window: Window;
+  host: HTMLElement;
   terminal: Terminal;
   fitAddon: FitAddon;
+  socket: WebSocket | null;
   cleanup: () => void;
   closeTimer: number | null;
   state: ConsoleState;
@@ -54,7 +57,10 @@ function safeWindowKey(value: string | undefined) {
   return (value || "default").replace(/[^A-Za-z0-9_-]+/g, "_");
 }
 
-function getConsoleContextKey(kind: ConsoleKind, site: string, vm: string, service: string, action?: string) {
+function getConsoleContextKey(kind: ConsoleKind, site: string, vm: string, service?: string, action?: string) {
+  if (kind === "vm") {
+    return `vm:${safeWindowKey(site)}:${safeWindowKey(vm)}`;
+  }
   if (kind === "action") {
     return `action:${safeWindowKey(site)}:${safeWindowKey(vm)}:${safeWindowKey(service)}:${safeWindowKey(action)}`;
   }
@@ -65,67 +71,72 @@ function getConsoleWindowName(contextKey: string) {
   return `maintain-tool-console-${contextKey.replace(/[^A-Za-z0-9_-]+/g, "_")}`;
 }
 
+function getUniqueConsoleContextKey(baseContextKey: string) {
+  return `${baseContextKey}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function getConsolePopupFeatures() {
+  const availableWidth = window.screen.availWidth || 1200;
+  const availableHeight = window.screen.availHeight || 800;
+  const width = Math.max(1180, Math.floor(availableWidth * 0.88));
+  const height = Math.max(760, Math.floor(availableHeight * 0.82));
+  const left = Math.max(0, Math.floor((availableWidth - width) / 2));
+  const top = Math.max(0, Math.floor((availableHeight - height) / 2));
+  return `popup,width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=no`;
+}
+
+function normalizeTerminalLineEndings(value: string) {
+  return value.replace(/\r?\n/g, "\r\n");
+}
+
+function terminalSection(title: string) {
+  return `\r\n${TERMINAL_DIVIDER}\r\n${title}\r\n${TERMINAL_DIVIDER}\r\n`;
+}
+
+function formatActionCommandBlock(location: unknown, script: unknown) {
+  const workingDirectory = typeof location === "string" && location.trim() ? location : ".";
+  const commandText = typeof script === "string" && script.trim() ? script : "(empty action script)";
+  return `${terminalSection("ACTION COMMAND DEFINED IN CONFIG")}Working directory: ${workingDirectory}\r\n\r\n${normalizeTerminalLineEndings(commandText)}\r\n${terminalSection("SCRIPT OUTPUT STARTS BELOW")}`;
+}
+
+function formatExitBlock(code: unknown) {
+  const exitCode = typeof code === "number" || typeof code === "string" ? code : "unknown";
+  return `${terminalSection(`SCRIPT FINISHED: EXIT ${exitCode}`)}`;
+}
+
 export function ActionRunner({ config, selection, onSaveConfig }: Props) {
-  const [running, setRunning] = useState(false);
   const [savingBeforeRun, setSavingBeforeRun] = useState(false);
   const [consoleState, setConsoleState] = useState<ConsoleState>("closed");
   const [consoleMessage, setConsoleMessage] = useState("");
-  const [cooldownUntil, setCooldownUntil] = useState(0);
-  const [now, setNow] = useState(Date.now());
   const [sessionRevision, setSessionRevision] = useState(0);
-  const socketRef = useRef<WebSocket | null>(null);
   const activeContextKeyRef = useRef<string | null>(null);
+  const consoleWindowRef = useRef<Window | null>(null);
   const sessionsRef = useRef<Map<string, ConsoleSession>>(new Map());
 
   const selectedService = selection.vm && selection.service ? config?.vms[selection.vm]?.services[selection.service] : undefined;
   const selectedAction = selectedService && selection.action ? selectedService.actions[selection.action] : undefined;
   const canRun = Boolean(config && selection.vm && selection.service && selection.action && selectedAction !== undefined);
+  const canOpenVmShell = Boolean(config && selection.vm && config.vms[selection.vm]);
   const canOpenServiceShell = Boolean(config && selection.vm && selection.service && selectedService);
-  const cooldownRemaining = Math.max(0, Math.ceil((cooldownUntil - now) / 1000));
-  const coolingDown = cooldownRemaining > 0;
-  const runButtonText = running
-    ? cooldownRemaining > 0
-      ? `Running (${cooldownRemaining}s)`
-      : "Running"
-    : savingBeforeRun
-      ? "Saving..."
-      : cooldownRemaining > 0
-        ? `Run in ${cooldownRemaining}s`
-        : "Run in Console";
-
-  useEffect(() => {
-    if (!cooldownUntil) return;
-
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(timer);
-  }, [cooldownUntil]);
-
-  useEffect(() => {
-    if (cooldownUntil > 0 && cooldownUntil <= now) {
-      setCooldownUntil(0);
-    }
-  }, [cooldownUntil, now]);
 
   useEffect(() => {
     return () => {
-      socketRef.current?.close();
       disposeAllSessions(true);
     };
   }, []);
 
   const selectedContextKey =
-    config && selection.vm && selection.service
-      ? selection.action
-        ? getConsoleContextKey("action", config.site, selection.vm, selection.service, selection.action)
-        : getConsoleContextKey("service", config.site, selection.vm, selection.service)
+    config && selection.vm
+      ? selection.service
+        ? selection.action
+          ? getConsoleContextKey("action", config.site, selection.vm, selection.service, selection.action)
+          : getConsoleContextKey("service", config.site, selection.vm, selection.service)
+        : getConsoleContextKey("vm", config.site, selection.vm)
       : null;
 
   useEffect(() => {
     if (!selectedContextKey) {
-      if (!running) {
-        setConsoleState("closed");
-      }
+      setConsoleState("closed");
       return;
     }
 
@@ -136,10 +147,14 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
       return;
     }
 
-    if (!running) {
-      setConsoleState("closed");
-    }
-  }, [selectedContextKey, running]);
+    setConsoleState("closed");
+  }, [selectedContextKey, sessionRevision]);
+
+  const selectedSession = selectedContextKey ? sessionsRef.current.get(selectedContextKey) : undefined;
+  const selectedActionRunning = Boolean(selectedContextKey && selectedSession?.state === "running");
+  const activeSession = getActiveSession();
+  const activeRunning = activeSession?.state === "running";
+  const runButtonText = savingBeforeRun ? "Saving..." : selectedActionRunning ? "Running" : "Run in Console";
 
   function getActiveSession() {
     const contextKey = activeContextKeyRef.current;
@@ -167,6 +182,10 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
     const session = sessionsRef.current.get(contextKey);
     if (!session) return;
 
+    if (session.socket?.readyState === WebSocket.OPEN || session.socket?.readyState === WebSocket.CONNECTING) {
+      session.socket.close();
+    }
+
     stopSessionCloseTimer(session);
     try {
       session.cleanup();
@@ -180,6 +199,10 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
       // Disposing after a manual window close can throw in some browsers.
     }
 
+    if (!session.window.closed) {
+      session.host.remove();
+    }
+
     if (closeWindow && !session.window.closed) {
       session.window.close();
     }
@@ -187,8 +210,16 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
     sessionsRef.current.delete(contextKey);
     bumpSessionRevision();
     if (activeContextKeyRef.current === contextKey) {
-      activeContextKeyRef.current = null;
-      syncConsoleStateFromActiveSession();
+      const nextSession = [...sessionsRef.current.values()].find((item) => !item.window.closed);
+      if (nextSession) {
+        activateSession(nextSession);
+      } else {
+        activeContextKeyRef.current = null;
+        syncConsoleStateFromActiveSession();
+        renderConsoleWindowTabs();
+      }
+    } else {
+      renderConsoleWindowTabs();
     }
   }
 
@@ -196,15 +227,19 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
     for (const contextKey of [...sessionsRef.current.keys()]) {
       disposeSession(contextKey, closeWindows);
     }
+    if (closeWindows && consoleWindowRef.current && !consoleWindowRef.current.closed) {
+      consoleWindowRef.current.close();
+    }
   }
 
   function removeClosedSession(contextKey: string) {
     const session = sessionsRef.current.get(contextKey);
     if (!session || !session.window.closed) return;
+    if (session.socket?.readyState === WebSocket.OPEN || session.socket?.readyState === WebSocket.CONNECTING) {
+      session.socket.close();
+    }
     disposeSession(contextKey, false);
-    if (socketRef.current && activeContextKeyRef.current === contextKey) {
-      socketRef.current.close();
-      setRunning(false);
+    if (activeContextKeyRef.current === contextKey) {
       setConsoleMessage("Console window closed.");
     }
   }
@@ -215,11 +250,10 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
       if (!session.window.closed) return;
 
       const contextKey = session.contextKey;
-      if (socketRef.current && activeContextKeyRef.current === contextKey) {
-        if (socketRef.current.readyState === WebSocket.OPEN || socketRef.current.readyState === WebSocket.CONNECTING) {
-          socketRef.current.close();
-        }
-        setRunning(false);
+      if (session.socket?.readyState === WebSocket.OPEN || session.socket?.readyState === WebSocket.CONNECTING) {
+        session.socket.close();
+      }
+      if (activeContextKeyRef.current === contextKey) {
         setConsoleMessage("Console window closed.");
       }
 
@@ -231,6 +265,55 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
   function activateSession(session: ConsoleSession) {
     activeContextKeyRef.current = session.contextKey;
     setConsoleState(session.state);
+    renderConsoleWindowTabs();
+    session.fitAddon.fit();
+    sendTerminalResize(session);
+  }
+
+  function sendTerminalResize(session: ConsoleSession) {
+    if (session.socket?.readyState !== WebSocket.OPEN) return;
+    session.socket.send(JSON.stringify({ type: "resize", cols: session.terminal.cols, rows: session.terminal.rows }));
+  }
+
+  function renderConsoleWindowTabs() {
+    const consoleWindow = consoleWindowRef.current;
+    if (!consoleWindow || consoleWindow.closed) return;
+
+    const tabsHost = consoleWindow.document.getElementById("console-tabs");
+    const stackHost = consoleWindow.document.getElementById("terminal-stack");
+    if (!tabsHost || !stackHost) return;
+
+    tabsHost.innerHTML = "";
+    const activeContextKey = activeContextKeyRef.current;
+    for (const session of sessionsRef.current.values()) {
+      if (session.window.closed) continue;
+
+      session.host.classList.toggle("active", session.contextKey === activeContextKey);
+
+      const tab = consoleWindow.document.createElement("div");
+      tab.className = session.contextKey === activeContextKey ? "console-popup-tab active" : "console-popup-tab";
+
+      const button = consoleWindow.document.createElement("button");
+      button.type = "button";
+      button.className = "console-popup-tab-main";
+      button.title = session.title;
+      button.innerHTML = `<span></span><small></small>`;
+      const titleNode = button.querySelector("span");
+      const stateNode = button.querySelector("small");
+      if (titleNode) titleNode.textContent = session.title;
+      if (stateNode) stateNode.textContent = consoleStateText[session.state];
+      button.addEventListener("click", () => focusSession(session.contextKey));
+
+      const closeButton = consoleWindow.document.createElement("button");
+      closeButton.type = "button";
+      closeButton.className = "console-popup-tab-close";
+      closeButton.title = "Close console";
+      closeButton.textContent = "x";
+      closeButton.addEventListener("click", () => closeSession(session.contextKey));
+
+      tab.append(button, closeButton);
+      tabsHost.appendChild(tab);
+    }
   }
 
   function createConsoleSession(contextKey: string, title: string) {
@@ -238,8 +321,8 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
     disposeSession(contextKey, false);
 
     setConsoleState("opening");
-    const windowName = getConsoleWindowName(contextKey);
-    const consoleWindow = window.open("", windowName, "popup,width=1000,height=640");
+    const windowName = "maintain-tool-console-tabs";
+    const consoleWindow = window.open("", windowName, getConsolePopupFeatures());
     if (!consoleWindow) {
       setConsoleState("closed");
       setConsoleMessage("Console popup was blocked. Allow popups for this site and try again.");
@@ -252,7 +335,9 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
       return null;
     }
 
-    const needsDocument = !consoleWindow.document.getElementById("terminal-root");
+    consoleWindowRef.current = consoleWindow;
+
+    const needsDocument = !consoleWindow.document.getElementById("terminal-stack");
     if (needsDocument) {
       consoleWindow.document.open();
       consoleWindow.document.write(`<!doctype html>
@@ -264,17 +349,18 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
   <body>
     <header class="console-header">
       <strong>Remote Console</strong>
-      <span id="console-subtitle"></span>
+      <span id="console-subtitle">Switch between console tabs below.</span>
     </header>
+    <nav id="console-tabs" class="console-tabs"></nav>
     <main class="console-shell">
-      <div id="terminal-root" class="terminal-root"></div>
+      <div id="terminal-stack" class="terminal-stack"></div>
     </main>
   </body>
 </html>`);
       consoleWindow.document.close();
     }
 
-    consoleWindow.document.title = `Console - ${title}`;
+    consoleWindow.document.title = "Remote Console";
 
     if (!consoleWindow.document.getElementById("xterm-shell-style")) {
       const style = consoleWindow.document.createElement("style");
@@ -314,8 +400,8 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
         border-bottom: 1px solid var(--console-border);
         display: flex;
         gap: 12px;
-        height: 44px;
-        padding: 0 14px;
+        height: 34px;
+        padding: 0 10px;
       }
       #console-subtitle {
         color: var(--console-muted);
@@ -326,13 +412,76 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
         white-space: nowrap;
       }
       .console-shell {
-        height: calc(100% - 44px);
-        padding: 12px;
+        height: calc(100% - 74px);
+        padding: 6px;
       }
-      .terminal-root {
+      .console-tabs {
+        align-items: center;
+        background: var(--console-header-bg);
+        border-bottom: 1px solid var(--console-border);
+        display: flex;
+        gap: 8px;
+        height: 40px;
+        overflow-x: auto;
+        padding: 4px 8px;
+      }
+      .console-popup-tab {
+        align-items: stretch;
+        border: 1px solid var(--console-border);
+        border-radius: 8px;
+        display: inline-flex;
+        flex: 0 0 auto;
+        max-width: 360px;
+        overflow: hidden;
+      }
+      .console-popup-tab.active {
+        border-color: #3b82f6;
+        box-shadow: inset 0 -2px 0 #3b82f6;
+      }
+      .console-popup-tab-main,
+      .console-popup-tab-close {
+        background: transparent;
+        border: 0;
+        color: var(--console-text);
+        cursor: pointer;
+        font: inherit;
+      }
+      .console-popup-tab-main {
+        display: grid;
+        gap: 2px;
+        min-width: 150px;
+        padding: 3px 10px;
+        text-align: left;
+      }
+      .console-popup-tab-main span,
+      .console-popup-tab-main small {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .console-popup-tab-main small {
+        color: var(--console-muted);
+        font-size: 11px;
+      }
+      .console-popup-tab-close {
+        border-left: 1px solid var(--console-border);
+        color: var(--console-muted);
+        min-width: 30px;
+        padding: 0 8px;
+      }
+      .terminal-stack {
         height: 100%;
         overflow: hidden;
         width: 100%;
+      }
+      .terminal-root {
+        display: none;
+        height: 100%;
+        overflow: hidden;
+        width: 100%;
+      }
+      .terminal-root.active {
+        display: block;
       }
       .terminal-root .xterm {
         height: 100%;
@@ -341,18 +490,18 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
       consoleWindow.document.head.appendChild(shellStyle);
     }
 
-    const subtitle = consoleWindow.document.getElementById("console-subtitle");
-    if (subtitle) subtitle.textContent = title;
-
-    const terminalHost = consoleWindow.document.getElementById("terminal-root");
-    if (!terminalHost) {
+    const terminalStack = consoleWindow.document.getElementById("terminal-stack");
+    if (!terminalStack) {
       consoleWindow.close();
       setConsoleState("closed");
       setConsoleMessage("Console window failed to initialize.");
       return null;
     }
 
-    terminalHost.innerHTML = "";
+    const terminalHost = consoleWindow.document.createElement("div");
+    terminalHost.className = "terminal-root";
+    terminalHost.dataset.contextKey = contextKey;
+    terminalStack.appendChild(terminalHost);
 
     const prefersDarkConsole = consoleWindow.matchMedia("(prefers-color-scheme: dark)");
     const terminal = new Terminal({
@@ -370,19 +519,22 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
     window.setTimeout(() => fitAddon.fit(), 0);
     terminal.write("Interactive SSH console ready.\r\n");
 
-    const fitTerminal = () => fitAddon.fit();
+    const fitTerminal = () => {
+      fitAddon.fit();
+      sendTerminalResize(session);
+    };
     const applyConsoleTheme = () => {
       terminal.options.theme = getConsoleTerminalTheme(prefersDarkConsole.matches);
     };
+    let session: ConsoleSession;
     const dataDisposable = terminal.onData((data) => {
-      if (activeContextKeyRef.current === contextKey && socketRef.current?.readyState === WebSocket.OPEN) {
-        socketRef.current.send(JSON.stringify({ type: "input", data }));
+      if (session.socket?.readyState === WebSocket.OPEN) {
+        session.socket.send(JSON.stringify({ type: "input", data }));
       }
     });
     const closeSocket = () => {
-      if (activeContextKeyRef.current !== contextKey) return;
-      if (socketRef.current?.readyState === WebSocket.OPEN || socketRef.current?.readyState === WebSocket.CONNECTING) {
-        socketRef.current.close();
+      if (session.socket?.readyState === WebSocket.OPEN || session.socket?.readyState === WebSocket.CONNECTING) {
+        session.socket.close();
       }
     };
 
@@ -390,11 +542,14 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
     consoleWindow.addEventListener("beforeunload", closeSocket);
     prefersDarkConsole.addEventListener("change", applyConsoleTheme);
 
-    const session: ConsoleSession = {
+    session = {
       contextKey,
+      title,
       window: consoleWindow,
+      host: terminalHost,
       terminal,
       fitAddon,
+      socket: null,
       cleanup: () => {
         dataDisposable.dispose();
         consoleWindow.removeEventListener("resize", fitTerminal);
@@ -420,6 +575,7 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
 
     const existingSession = sessionsRef.current.get(contextKey);
     if (existingSession && !existingSession.window.closed) {
+      existingSession.title = title;
       existingSession.window.document.title = `Console - ${title}`;
       const subtitle = existingSession.window.document.getElementById("console-subtitle");
       if (subtitle) subtitle.textContent = title;
@@ -446,6 +602,21 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
     }
   }
 
+  function focusSession(contextKey: string) {
+    const session = sessionsRef.current.get(contextKey);
+    if (!session || session.window.closed) {
+      removeClosedSession(contextKey);
+      return;
+    }
+    activateSession(session);
+    session.window.focus();
+    session.terminal.focus();
+  }
+
+  function closeSession(contextKey: string) {
+    disposeSession(contextKey, false);
+  }
+
   function setSessionState(contextKey: string, state: ConsoleState) {
     const session = sessionsRef.current.get(contextKey);
     if (session) {
@@ -454,48 +625,55 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
     if (activeContextKeyRef.current === contextKey) {
       setConsoleState(state);
     }
+    renderConsoleWindowTabs();
   }
 
   function attachSocket(socket: WebSocket, contextKey: string, closedMessage: string) {
-    socketRef.current = socket;
+    const session = sessionsRef.current.get(contextKey);
+    if (!session) {
+      socket.close();
+      return;
+    }
+    session.socket = socket;
     activeContextKeyRef.current = contextKey;
 
     socket.onopen = () => {
-      writeTerminal("\r\n[meta] websocket connected\r\n");
-      getActiveSession()?.terminal.focus();
+      session.fitAddon.fit();
+      sendTerminalResize(session);
+      writeTerminal("\r\n[meta] websocket connected\r\n", session);
+      session.terminal.focus();
     };
     socket.onmessage = (event) => {
-      if (activeContextKeyRef.current !== contextKey) return;
       const message = JSON.parse(event.data);
       if (message.type === "stdout" || message.type === "stderr") {
-        writeTerminal(message.data);
+        writeTerminal(message.data, session);
+      } else if (message.type === "command") {
+        writeTerminal(formatActionCommandBlock(message.location, message.script), session);
       } else if (message.type === "meta") {
-        writeTerminal(`\r\n[meta] ${message.message}\r\n`);
+        writeTerminal(`\r\n[meta] ${message.message}\r\n`, session);
       } else if (message.type === "error") {
-        writeTerminal(`\r\n[error] ${message.message}\r\n`);
+        writeTerminal(`\r\n[error] ${message.message}\r\n`, session);
       } else if (message.type === "exit") {
-        writeTerminal(`\r\n[exit] ${message.code}\r\n`);
+        writeTerminal(formatExitBlock(message.code), session);
       }
     };
     socket.onerror = () => {
-      if (activeContextKeyRef.current === contextKey) {
-        writeTerminal("\r\n[error] WebSocket failed\r\n");
-      }
+      writeTerminal("\r\n[error] WebSocket failed\r\n", session);
     };
     socket.onclose = () => {
-      if (socketRef.current !== socket) return;
-      socketRef.current = null;
-      setRunning(false);
+      if (session.socket !== socket) return;
+      session.socket = null;
       setSessionState(contextKey, "finished");
       if (activeContextKeyRef.current === contextKey) {
         setConsoleMessage(closedMessage);
-        writeTerminal("\r\n[meta] websocket closed\r\n");
       }
+      writeTerminal("\r\n[meta] websocket closed\r\n", session);
+      bumpSessionRevision();
     };
   }
 
   async function run() {
-    if (!config || !selection.vm || !selection.service || !selection.action || selectedAction === undefined || running || savingBeforeRun || coolingDown) return;
+    if (!config || !selection.vm || !selection.service || !selection.action || selectedAction === undefined || selectedActionRunning || savingBeforeRun) return;
 
     setSavingBeforeRun(true);
     setConsoleMessage("Saving config before running action...");
@@ -519,6 +697,12 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
     const variables = getActionVariables(savedAction);
     const actionTitle = `${savedConfig.site} / ${selection.vm} / ${selection.service} / ${selection.action}`;
     const contextKey = getConsoleContextKey("action", savedConfig.site, selection.vm, selection.service, selection.action);
+    const existingSession = sessionsRef.current.get(contextKey);
+    if (existingSession?.state === "running") {
+      setConsoleMessage("This action is already running.");
+      focusConsole();
+      return;
+    }
 
     const session = ensureConsoleWindow(actionTitle, contextKey);
     if (!session) return;
@@ -528,15 +712,6 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
     session.fitAddon.fit();
     writeTerminal(`Starting ${actionTitle}\r\n`, session);
 
-    if (socketRef.current && activeContextKeyRef.current === contextKey) {
-      socketRef.current.onclose = null;
-      socketRef.current.close();
-    }
-
-    const nextCooldownUntil = Date.now() + RUN_COOLDOWN_MS;
-    setNow(Date.now());
-    setCooldownUntil(nextCooldownUntil);
-    setRunning(true);
     setSessionState(contextKey, "running");
     setConsoleMessage("Config saved. Action is running in the console window.");
     const socket = executionSocket(savedConfig.site, selection.vm, selection.service, selection.action, variables);
@@ -544,9 +719,9 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
   }
 
   function openServiceSsh() {
-    if (!config || !selection.vm || !selection.service || !canOpenServiceShell || running) return;
+    if (!config || !selection.vm || !selection.service || !canOpenServiceShell) return;
     const shellTitle = `${config.site} / ${selection.vm} / ${selection.service} / SSH`;
-    const contextKey = getConsoleContextKey("service", config.site, selection.vm, selection.service);
+    const contextKey = getUniqueConsoleContextKey(getConsoleContextKey("service", config.site, selection.vm, selection.service));
 
     const session = ensureConsoleWindow(shellTitle, contextKey);
     if (!session) return;
@@ -556,30 +731,44 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
     session.fitAddon.fit();
     writeTerminal(`Opening service SSH: ${shellTitle}\r\n`, session);
 
-    if (socketRef.current && activeContextKeyRef.current === contextKey) {
-      socketRef.current.onclose = null;
-      socketRef.current.close();
-    }
-
-    setRunning(true);
     setSessionState(contextKey, "running");
     setConsoleMessage("Service SSH is open in the console window.");
     const socket = serviceShellSocket(config.site, selection.vm, selection.service);
     attachSocket(socket, contextKey, "Service SSH connection closed.");
   }
 
+  function openVmSsh() {
+    if (!config || !selection.vm || !canOpenVmShell) return;
+    const shellTitle = `${config.site} / ${selection.vm} / SSH`;
+    const contextKey = getUniqueConsoleContextKey(getConsoleContextKey("vm", config.site, selection.vm));
+
+    const session = ensureConsoleWindow(shellTitle, contextKey);
+    if (!session) return;
+
+    session.terminal.reset();
+    session.terminal.clear();
+    session.fitAddon.fit();
+    writeTerminal(`Opening VM SSH: ${shellTitle}\r\n`, session);
+
+    setSessionState(contextKey, "running");
+    setConsoleMessage("VM SSH is open in the console window.");
+    const socket = vmShellSocket(config.site, selection.vm);
+    attachSocket(socket, contextKey, "VM SSH connection closed.");
+  }
+
   function interrupt() {
-    if (socketRef.current?.readyState === WebSocket.OPEN) {
-      socketRef.current.send(JSON.stringify({ type: "interrupt" }));
+    const session = getActiveSession();
+    if (session?.socket?.readyState === WebSocket.OPEN) {
+      session.socket.send(JSON.stringify({ type: "interrupt" }));
       writeTerminal("\r\n[meta] sent Ctrl+C\r\n");
     }
   }
 
-  const selectedSession = selectedContextKey ? sessionsRef.current.get(selectedContextKey) : undefined;
-  const canFocusConsole = Boolean(sessionRevision >= 0 && selectedSession && !selectedSession.window.closed);
+  const canFocusConsole = Boolean(sessionRevision >= 0 && ((selectedSession && !selectedSession.window.closed) || (activeSession && !activeSession.window.closed)));
 
   function forceStop() {
-    const socket = socketRef.current;
+    const session = getActiveSession();
+    const socket = session?.socket;
     if (!socket) return;
     if (socket.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({ type: "force_stop" }));
@@ -599,20 +788,25 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
           ? `${config?.site} / ${selection.vm} / ${selection.service} / ${selection.action}`
           : canOpenServiceShell
             ? `${config?.site} / ${selection.vm} / ${selection.service}`
-            : "Select a service or action to open SSH."}
+            : canOpenVmShell
+              ? `${config?.site} / ${selection.vm}`
+              : "Select a VM, service, or action to open SSH."}
       </p>
       <p className="muted">Console: {consoleStateText[consoleState]}</p>
       <div className="button-row">
-        <button className="primary" disabled={!canRun || running || savingBeforeRun || coolingDown} onClick={run}>
+        <button className="primary" disabled={!canRun || selectedActionRunning || savingBeforeRun} onClick={run}>
           {runButtonText}
         </button>
-        <button disabled={!canOpenServiceShell || running || savingBeforeRun} onClick={openServiceSsh}>
+        <button disabled={!canOpenServiceShell || savingBeforeRun} onClick={openServiceSsh}>
           Open Service SSH
         </button>
-        <button disabled={!running} onClick={interrupt}>
+        <button disabled={!canOpenVmShell || canOpenServiceShell || savingBeforeRun} onClick={openVmSsh}>
+          Open VM SSH
+        </button>
+        <button disabled={!activeRunning} onClick={interrupt}>
           Send Ctrl+C
         </button>
-        <button className="small-button danger" disabled={!running} onClick={forceStop}>
+        <button className="small-button danger" disabled={!activeRunning} onClick={forceStop}>
           Force Stop
         </button>
         <button disabled={!canFocusConsole} onClick={focusConsole}>
