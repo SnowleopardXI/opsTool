@@ -489,6 +489,8 @@ def sftp_rename(
                         "content": "user nginx;\nworker_processes auto;\n",
                         "size": 1291,
                         "modified_at": 1717996800,
+                        "is_utf8": True,
+                        "requires_confirmation": False,
                     },
                 }
             },
@@ -513,11 +515,12 @@ async def remote_file_read(
     ]
 ) -> RemoteFileContent:
     try:
-        path, content, size, modified_at = await asyncio.to_thread(
+        path, content, size, modified_at, is_utf8, requires_confirmation, preview_bytes_hex, preview_text = await asyncio.to_thread(
             read_remote_text_file,
             request.site,
             request.vm,
             request.remote_path,
+            request.force_text,
         )
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -525,7 +528,16 @@ async def remote_file_read(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return RemoteFileContent(path=path, content=content, size=size, modified_at=modified_at)
+    return RemoteFileContent(
+        path=path,
+        content=content,
+        size=size,
+        modified_at=modified_at,
+        is_utf8=is_utf8,
+        requires_confirmation=requires_confirmation,
+        preview_bytes_hex=preview_bytes_hex,
+        preview_text=preview_text,
+    )
 
 
 @app.post(

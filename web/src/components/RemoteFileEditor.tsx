@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
 import {
@@ -40,6 +40,16 @@ interface DiffRow {
 }
 
 const MAX_BROWSER_OPEN_BYTES = 1 * 1024 * 1024;
+const MIN_FILE_NAME_COLUMN_WIDTH = 140;
+const MAX_FILE_NAME_COLUMN_WIDTH = 520;
+
+type FileSortKey = "name" | "size";
+type SortDirection = "asc" | "desc";
+
+interface FileSort {
+  key: FileSortKey;
+  direction: SortDirection;
+}
 
 function joinRemotePath(base: string, name: string) {
   if (!base || base === ".") return name;
@@ -58,6 +68,35 @@ function parentRemotePath(path: string) {
 function formatTimestamp(seconds?: number) {
   if (!seconds) return "";
   return new Date(seconds * 1000).toLocaleString();
+}
+
+function formatFileSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function nextSort(current: FileSort, key: FileSortKey): FileSort {
+  if (current.key !== key) return { key, direction: "asc" };
+  return { key, direction: current.direction === "asc" ? "desc" : "asc" };
+}
+
+function sortEntries(entries: SftpEntry[], sort: FileSort) {
+  return [...entries].sort((left, right) => {
+    if (left.is_dir !== right.is_dir) return left.is_dir ? -1 : 1;
+
+    let result = 0;
+    if (sort.key === "name") {
+      result = left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: "base" });
+    } else {
+      result = left.size - right.size;
+    }
+
+    if (result === 0) {
+      result = left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: "base" });
+    }
+    return sort.direction === "asc" ? result : -result;
+  });
 }
 
 function safeWindowKey(value: string | undefined) {
@@ -306,7 +345,12 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
       }
       .file-pane, .edit-pane { align-content: start; display: grid; gap: 10px; min-width: 0; }
       .file-browser-address { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr) auto auto; }
-      .file-list-shell { border: 1px solid var(--panel-border); border-radius: 6px; overflow: hidden; }
+      .file-list-shell {
+        --file-name-column: 140px;
+        border: 1px solid var(--panel-border);
+        border-radius: 6px;
+        overflow: hidden;
+      }
       .file-list-header {
         align-items: center;
         background: var(--button-bg);
@@ -316,9 +360,39 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         font-size: 12px;
         font-weight: 700;
         gap: 8px;
-        grid-template-columns: minmax(0, 1fr) 72px 124px;
+        grid-template-columns: minmax(120px, var(--file-name-column)) 78px 124px;
         padding: 6px 8px;
       }
+      .file-header-cell {
+        align-items: center;
+        display: flex;
+        min-width: 0;
+        position: relative;
+      }
+      .file-sort-button {
+        background: transparent;
+        border: 0;
+        color: inherit;
+        font-size: 12px;
+        font-weight: 700;
+        overflow: hidden;
+        padding: 0;
+        text-align: left;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .file-sort-button:hover:not(:disabled) { color: var(--text); }
+      .file-resize-handle {
+        align-self: stretch;
+        background: transparent;
+        border: 0;
+        border-radius: 0;
+        cursor: col-resize;
+        margin: -6px -6px -6px auto;
+        padding: 0;
+        width: 10px;
+      }
+      .file-resize-handle:hover { background: color-mix(in srgb, var(--primary) 28%, transparent); }
       .file-list { display: block; height: min(420px, 54vh); overflow: auto; }
       .file-row {
         align-items: center;
@@ -327,7 +401,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         border-bottom: 1px solid var(--soft-border);
         display: grid;
         gap: 8px;
-        grid-template-columns: minmax(0, 1fr) 72px 124px;
+        grid-template-columns: minmax(120px, var(--file-name-column)) 78px 124px;
         min-height: 32px;
         padding: 0 8px;
       }
@@ -417,7 +491,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
       @media (max-width: 900px) {
         .editor-grid, .diff-input-grid { grid-template-columns: 1fr; }
         .file-browser-address { grid-template-columns: 1fr; }
-        .file-list-header, .file-row { grid-template-columns: minmax(0, 1fr) 64px 108px; }
+        .file-list-header, .file-row { grid-template-columns: minmax(120px, var(--file-name-column)) 64px 108px; }
         .file-list { height: 260px; }
       }
     `;
@@ -658,6 +732,34 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
     setDiff(null);
     try {
       const result = await openRemoteFile(config.site, vm, targetPath);
+      if (result.requires_confirmation && result.is_utf8 === false) {
+        const promptWindow = editorWindowRef.current && !editorWindowRef.current.closed ? editorWindowRef.current : window;
+        const preview = [
+          `${result.path} is not valid UTF-8.`,
+          "First 128 bytes:",
+          result.preview_bytes_hex || "(empty)",
+          result.preview_text ? `Text preview:\n${result.preview_text}` : "",
+          "Continue opening it as text? Invalid bytes will be replaced.",
+        ]
+          .filter(Boolean)
+          .join("\n\n");
+        if (!promptWindow.confirm(preview)) {
+          setMessage(`Cancelled opening ${result.path}; file is not valid UTF-8.`);
+          return;
+        }
+
+        const forcedResult = await openRemoteFile(config.site, vm, targetPath, true);
+        setFilePath(forcedResult.path);
+        setOpenedPath(forcedResult.path);
+        setContent(forcedResult.content);
+        setModifiedAt(formatTimestamp(forcedResult.modified_at));
+        setBackupPath("");
+        setLeftPath("");
+        setRightPath(forcedResult.path);
+        setDirty(false);
+        setMessage(`Opened ${forcedResult.path} as text with replacement characters (${forcedResult.size} bytes)`);
+        return;
+      }
       setFilePath(result.path);
       setOpenedPath(result.path);
       setContent(result.content);
@@ -963,11 +1065,40 @@ function RemoteEditorWindow({
   const busy = loading || Boolean(transfer);
   const canCancelDownload = Boolean(downloadingPath);
   const [draftContent, setDraftContent] = useState(content);
+  const [sort, setSort] = useState<FileSort>({ key: "name", direction: "asc" });
+  const [nameColumnWidth, setNameColumnWidth] = useState(140);
   const parentPath = parentRemotePath(directoryPath);
+  const sortedEntries = useMemo(() => sortEntries(entries, sort), [entries, sort]);
+  const fileListStyle = { "--file-name-column": `${nameColumnWidth}px` } as CSSProperties;
 
   useEffect(() => {
     setDraftContent(content);
   }, [content, openedPath]);
+
+  function sortLabel(key: FileSortKey, label: string) {
+    if (sort.key !== key) return label;
+    return `${label} ${sort.direction}`;
+  }
+
+  function startNameColumnResize(event: ReactPointerEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = nameColumnWidth;
+    const ownerWindow = event.currentTarget.ownerDocument.defaultView ?? window;
+
+    function onPointerMove(moveEvent: PointerEvent) {
+      const nextWidth = Math.min(MAX_FILE_NAME_COLUMN_WIDTH, Math.max(MIN_FILE_NAME_COLUMN_WIDTH, startWidth + moveEvent.clientX - startX));
+      setNameColumnWidth(nextWidth);
+    }
+
+    function onPointerUp() {
+      ownerWindow.removeEventListener("pointermove", onPointerMove);
+      ownerWindow.removeEventListener("pointerup", onPointerUp);
+    }
+
+    ownerWindow.addEventListener("pointermove", onPointerMove);
+    ownerWindow.addEventListener("pointerup", onPointerUp, { once: true });
+  }
 
   return (
     <main className="remote-editor">
@@ -1037,10 +1168,25 @@ function RemoteEditorWindow({
               Service Path
             </button>
           </div>
-          <div className="file-list-shell">
+          <div className="file-list-shell" style={fileListStyle}>
             <div className="file-list-header">
-              <span>Name</span>
-              <span>Size</span>
+              <span className="file-header-cell">
+                <button className="file-sort-button" type="button" onClick={() => setSort((current) => nextSort(current, "name"))}>
+                  {sortLabel("name", "Name")}
+                </button>
+                <button
+                  aria-label="Resize name column"
+                  className="file-resize-handle"
+                  type="button"
+                  onPointerDown={startNameColumnResize}
+                  title="Resize name column"
+                />
+              </span>
+              <span className="file-header-cell">
+                <button className="file-sort-button" type="button" onClick={() => setSort((current) => nextSort(current, "size"))}>
+                  {sortLabel("size", "Size")}
+                </button>
+              </span>
               <span></span>
             </div>
             <div className="file-list">
@@ -1055,7 +1201,7 @@ function RemoteEditorWindow({
                 </div>
               ) : null}
               {entries.length === 0 ? <div className="empty-state">{loading ? "Loading..." : "No files loaded."}</div> : null}
-              {entries.map((entry) => {
+              {sortedEntries.map((entry) => {
                 const selected = !entry.is_dir && (openedPath === entry.path || filePath === entry.path);
                 return (
                   <div className={selected ? "file-row selected" : "file-row"} key={entry.path}>
@@ -1068,7 +1214,7 @@ function RemoteEditorWindow({
                       <span className={entry.is_dir ? "file-icon folder" : "file-icon file"} aria-hidden="true"></span>
                       <span className="file-name-text">{entry.name}</span>
                     </button>
-                    <span className="file-size">{entry.is_dir ? "" : `${entry.size} bytes`}</span>
+                    <span className="file-size">{entry.is_dir ? "" : formatFileSize(entry.size)}</span>
                     <div className="file-actions">
                       <button disabled={busy || entry.is_dir || downloadingPath === entry.path} onClick={() => onDownload(entry)}>
                         {downloadingPath === entry.path ? "..." : "Download"}

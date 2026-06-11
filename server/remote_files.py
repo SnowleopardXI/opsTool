@@ -14,6 +14,7 @@ from .sftp_pool import lease_sftp_connection, lease_ssh_client
 
 
 MAX_TEXT_FILE_BYTES = 1 * 1024 * 1024
+PREVIEW_BYTES = 128
 TEXT_ENCODING = "utf-8"
 
 
@@ -35,6 +36,11 @@ def _decode_text(data: bytes, remote_path: str) -> str:
         raise ValueError(f"{remote_path} is not a UTF-8 text file") from exc
 
 
+def _preview_bytes(data: bytes) -> tuple[str, str]:
+    preview = data[:PREVIEW_BYTES]
+    return " ".join(f"{byte:02x}" for byte in preview), preview.decode(TEXT_ENCODING, errors="replace")
+
+
 def _read_file_bytes(sftp, remote_path: str) -> tuple[bytes, int, Optional[int]]:
     attrs = sftp.stat(remote_path)
     if attrs.st_mode is not None and stat.S_ISDIR(attrs.st_mode):
@@ -46,11 +52,23 @@ def _read_file_bytes(sftp, remote_path: str) -> tuple[bytes, int, Optional[int]]
         return remote_file.read(), size, attrs.st_mtime
 
 
-def read_remote_text_file(site: str, vm_name: str, remote_path: str) -> tuple[str, str, int, Optional[int]]:
+def read_remote_text_file(
+    site: str,
+    vm_name: str,
+    remote_path: str,
+    force_text: bool = False,
+) -> tuple[str, str, int, Optional[int], bool, bool, Optional[str], Optional[str]]:
     path = _ensure_plain_remote_path(remote_path)
     with lease_sftp_connection(site, vm_name) as (_, sftp):
         data, size, modified_at = _read_file_bytes(sftp, path)
-        return path, _decode_text(data, path), size, modified_at
+        try:
+            content = data.decode(TEXT_ENCODING)
+        except UnicodeDecodeError:
+            preview_hex, preview_text = _preview_bytes(data)
+            if not force_text:
+                return path, "", size, modified_at, False, True, preview_hex, preview_text
+            return path, data.decode(TEXT_ENCODING, errors="replace"), size, modified_at, False, False, preview_hex, preview_text
+        return path, content, size, modified_at, True, False, None, None
 
 
 def _backup_path(sftp, remote_path: str) -> str:

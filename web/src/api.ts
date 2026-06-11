@@ -11,6 +11,10 @@ export interface RemoteFileContent {
   content: string;
   size: number;
   modified_at?: number;
+  is_utf8?: boolean;
+  requires_confirmation?: boolean;
+  preview_bytes_hex?: string;
+  preview_text?: string;
 }
 
 export interface RemoteFileSaveResult {
@@ -215,10 +219,10 @@ export function renameSftp(site: string, vm: string, remotePath: string, newName
   });
 }
 
-export function openRemoteFile(site: string, vm: string, remotePath: string): Promise<RemoteFileContent> {
+export function openRemoteFile(site: string, vm: string, remotePath: string, forceText = false): Promise<RemoteFileContent> {
   return request<RemoteFileContent>("/api/remote-file/read", {
     method: "POST",
-    body: JSON.stringify({ site, vm, remote_path: remotePath }),
+    body: JSON.stringify({ site, vm, remote_path: remotePath, force_text: forceText }),
   });
 }
 

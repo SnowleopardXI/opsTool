@@ -72,6 +72,7 @@ class RemoteFileReadRequest(BaseModel):
     site: str
     vm: str
     remote_path: str
+    force_text: bool = False
 
 
 class RemoteFileSaveRequest(BaseModel):
@@ -102,6 +103,10 @@ class RemoteFileContent(BaseModel):
     content: str
     size: int
     modified_at: Optional[int] = None
+    is_utf8: bool = True
+    requires_confirmation: bool = False
+    preview_bytes_hex: Optional[str] = None
+    preview_text: Optional[str] = None
 
 
 class RemoteFileSaveResult(BaseModel):
