@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 
-import { createConfig, deleteConfig, getConfig, listConfigs, saveConfig } from "./api";
+import { createConfig, deleteConfig, getConfig, getVersion, listConfigs, saveConfig } from "./api";
 import { ActionRunner } from "./components/ActionRunner";
 import { HomeOverview } from "./components/HomeOverview";
 import { RemoteFileEditor } from "./components/RemoteFileEditor";
 import { ServiceDetail } from "./components/ServiceDetail";
 import { SiteDetail } from "./components/SiteDetail";
 import { VmDetail } from "./components/VmDetail";
-import type { ConfigSummary, Selection, SiteConfig } from "./types";
+import type { ConfigSummary, Selection, SiteConfig, VersionInfo } from "./types";
 
 type AppTabKind = "site" | "vm" | "service";
 type ThemeMode = "light" | "dark";
@@ -15,6 +15,8 @@ type ThemeMode = "light" | "dark";
 const TABS_STORAGE_KEY = "maintainTool.tabs";
 const ACTIVE_TAB_STORAGE_KEY = "maintainTool.activeTabKey";
 const THEME_STORAGE_KEY = "maintainTool.theme";
+const FRONTEND_HASH = import.meta.env.VITE_FRONTEND_HASH || "";
+const FRONTEND_BUILD_TIME = import.meta.env.VITE_BUILD_TIME || "";
 
 interface AppTab {
   key: string;
@@ -79,9 +81,15 @@ export function App() {
   const [theme, setTheme] = useState<ThemeMode>(loadStoredTheme);
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState("");
+  const [versionInfo, setVersionInfo] = useState<VersionInfo>();
+  const [versionOpen, setVersionOpen] = useState(false);
+  const [versionLoading, setVersionLoading] = useState(false);
+  const [versionError, setVersionError] = useState("");
 
   const activeTab = tabs.find((tab) => tab.key === activeTabKey);
   const activeSelection: Selection = activeTab?.selection ?? selection;
+  const displayedFrontendHash = FRONTEND_HASH || versionInfo?.frontend_hash || "dev";
+  const displayedBuildTime = FRONTEND_BUILD_TIME || versionInfo?.build_time || "unknown";
 
   useEffect(() => {
     try {
@@ -164,6 +172,21 @@ export function App() {
       return;
     }
     await loadSite(config.site);
+  }
+
+  async function openVersionDialog() {
+    setVersionOpen(true);
+    if (versionInfo || versionLoading) return;
+    setVersionLoading(true);
+    setVersionError("");
+    try {
+      const next = await getVersion();
+      setVersionInfo(next);
+    } catch (err) {
+      setVersionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setVersionLoading(false);
+    }
   }
 
   async function createSite() {
@@ -534,6 +557,9 @@ export function App() {
           >
             {theme === "dark" ? "Light" : "Dark"}
           </button>
+          <button type="button" onClick={() => void openVersionDialog()}>
+            Version
+          </button>
           <button onClick={reloadCurrentConfig} disabled={!config}>
             Reload JSON
           </button>
@@ -568,6 +594,39 @@ export function App() {
           </div>
         </div>
       </div>
+
+      {versionOpen ? (
+        <div className="modal-backdrop" onClick={() => setVersionOpen(false)} role="presentation">
+          <section className="version-modal" onClick={(event) => event.stopPropagation()} role="dialog" aria-modal="true">
+            <div className="modal-title">
+              <h2>Version</h2>
+              <button type="button" onClick={() => setVersionOpen(false)} aria-label="Close version dialog">
+                x
+              </button>
+            </div>
+            {versionLoading ? <p className="muted">Loading version info...</p> : null}
+            {versionError ? <div className="error-banner compact">{versionError}</div> : null}
+            <dl className="version-list">
+              <div>
+                <dt>Version</dt>
+                <dd>{versionInfo?.version ?? displayedFrontendHash}</dd>
+              </div>
+              <div>
+                <dt>Frontend hash</dt>
+                <dd>{displayedFrontendHash}</dd>
+              </div>
+              <div>
+                <dt>Backend hash</dt>
+                <dd>{versionInfo?.backend_hash ?? "unknown"}</dd>
+              </div>
+              <div>
+                <dt>Build time</dt>
+                <dd>{displayedBuildTime}</dd>
+              </div>
+            </dl>
+          </section>
+        </div>
+      ) : null}
     </main>
   );
 }

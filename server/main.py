@@ -34,6 +34,7 @@ from .models import (
 from .remote_files import diff_remote_text_files, diff_remote_text_with_content, read_remote_text_file, save_remote_text_file
 from .sftp import list_remote_path, open_remote_file_download, rename_remote_path, upload_remote_file
 from .sftp_pool import close_sftp_pool
+from .version import get_version_info
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -128,6 +129,29 @@ def shutdown() -> None:
 )
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get(
+    "/api/version",
+    summary="Get frontend and backend version hashes",
+    responses={
+        200: {
+            "description": "Version metadata",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "version": "20260611_103000-abc1234",
+                        "frontend_hash": "abc1234",
+                        "backend_hash": "abc1234",
+                        "build_time": "2026-06-11T10:30:00+08:00",
+                    },
+                }
+            },
+        }
+    },
+)
+def version() -> dict[str, str]:
+    return get_version_info(ROOT_DIR)
 
 
 @app.get("/swagger", include_in_schema=False)

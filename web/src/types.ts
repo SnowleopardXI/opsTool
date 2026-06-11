@@ -32,6 +32,13 @@ export interface ConfigSummary {
   action_count: number;
 }
 
+export interface VersionInfo {
+  version: string;
+  frontend_hash: string;
+  backend_hash: string;
+  build_time: string;
+}
+
 export interface Selection {
   site?: string;
   vm?: string;

@@ -10,6 +10,7 @@ on:
       - "package.json"
       - "package-lock.json"
       - "requirements.txt"
+      - "version.json"
       - "README.md"
       - "vite.config.ts"
       - "tsconfig.json"
@@ -24,6 +25,7 @@ on:
       - "package.json"
       - "package-lock.json"
       - "requirements.txt"
+      - "version.json"
       - "README.md"
       - "vite.config.ts"
       - "tsconfig.json"
@@ -56,9 +58,27 @@ jobs:
           export https_proxy=http://172.18.0.1:19132
           npm ci
 
+      - name: Generate version metadata
+        run: |
+          cd project
+          COMMIT_SHA=$(git -C . rev-parse --short HEAD)
+          BUILD_TIME=$(date '+%Y-%m-%dT%H:%M:%S%z')
+          VERSION="$(date '+%Y%m%d_%H%M%S')-${COMMIT_SHA}"
+          cat > version.json <<EOF
+          {
+            "version": "${VERSION}",
+            "frontend_hash": "${COMMIT_SHA}",
+            "backend_hash": "${COMMIT_SHA}",
+            "build_time": "${BUILD_TIME}"
+          }
+          EOF
+
       - name: Build frontend
         run: |
           cd project
+          export VITE_APP_VERSION="$(jq -r .version version.json)"
+          export VITE_FRONTEND_HASH="$(jq -r .frontend_hash version.json)"
+          export VITE_BUILD_TIME="$(jq -r .build_time version.json)"
           npm run build:web
 
       - name: Compile Python source
@@ -78,6 +98,7 @@ jobs:
           cp -r dist "$PACKAGE_DIR/"
           cp README.md "$PACKAGE_DIR/"
           cp requirements.txt "$PACKAGE_DIR/"
+          cp version.json "$PACKAGE_DIR/"
           cp run.py "$PACKAGE_DIR/"
           cp -r server "$PACKAGE_DIR/"
 

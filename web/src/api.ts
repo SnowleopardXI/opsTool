@@ -1,4 +1,4 @@
-import type { ConfigSummary, SftpEntry, SiteConfig } from "./types";
+import type { ConfigSummary, SftpEntry, SiteConfig, VersionInfo } from "./types";
 
 export interface SftpTransferProgress {
   loaded: number;
@@ -76,6 +76,10 @@ function progressFromBytes(loaded: number, total?: number): SftpTransferProgress
 
 export function listConfigs(): Promise<ConfigSummary[]> {
   return request<ConfigSummary[]>("/api/configs");
+}
+
+export function getVersion(): Promise<VersionInfo> {
+  return request<VersionInfo>("/api/version");
 }
 
 export function getConfig(site: string): Promise<SiteConfig> {
