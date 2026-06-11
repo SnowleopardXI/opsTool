@@ -20,7 +20,15 @@ from .models import VMConfig
 ROOT_DIR = Path(__file__).resolve().parent.parent
 SSH_CONNECT_TIMEOUT = 10
 SSH_KEYGEN_TIMEOUT = 10
+SSH_KEEPALIVE_SECONDS = 30
 ProgressCallback = Callable[[str], None]
+
+
+def _configure_client(client: paramiko.SSHClient) -> paramiko.SSHClient:
+    transport = client.get_transport()
+    if transport is not None:
+        transport.set_keepalive(SSH_KEEPALIVE_SECONDS)
+    return client
 
 
 def _normalize_secret(value: Optional[str]) -> Optional[str]:
@@ -186,7 +194,7 @@ def _connect_with_key(vm: VMConfig, progress: Optional[ProgressCallback] = None)
         auth_timeout=SSH_CONNECT_TIMEOUT,
     )
     progress("SSH key authentication succeeded")
-    return client
+    return _configure_client(client)
 
 
 def _connect_with_password(vm: VMConfig, progress: Optional[ProgressCallback] = None) -> paramiko.SSHClient:
@@ -210,7 +218,7 @@ def _connect_with_password(vm: VMConfig, progress: Optional[ProgressCallback] = 
         auth_timeout=SSH_CONNECT_TIMEOUT,
     )
     progress("SSH password authentication succeeded")
-    return client
+    return _configure_client(client)
 
 
 def open_ssh_client(vm: VMConfig, progress: Optional[ProgressCallback] = None) -> paramiko.SSHClient:

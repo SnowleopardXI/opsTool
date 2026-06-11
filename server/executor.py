@@ -21,6 +21,9 @@ SUDO_PROMPT_RE = re.compile(r"(?i)(\[sudo\]\s*)?password(?:\s+for\s+\S+)?\s*:")
 VARIABLE_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 DEFAULT_PTY_WIDTH = 160
 DEFAULT_PTY_HEIGHT = 48
+SSH_CHANNEL_OPEN_TIMEOUT = 10
+SSH_CHANNEL_REQUEST_TIMEOUT = 15
+SSH_CHANNEL_IO_TIMEOUT = 30
 
 
 def _action_script(action: Any) -> str:
@@ -145,12 +148,14 @@ async def stream_action(
 
             update_connection(debug_connection_id, state="opening", message="opening SSH channel")
             publish({"type": "meta", "message": "opening SSH channel"})
-            channel = transport.open_session()
+            channel = transport.open_session(timeout=SSH_CHANNEL_OPEN_TIMEOUT)
             channel_ref["channel"] = channel
+            channel.settimeout(SSH_CHANNEL_REQUEST_TIMEOUT)
             channel.get_pty(width=DEFAULT_PTY_WIDTH, height=DEFAULT_PTY_HEIGHT)
             publish({"type": "meta", "message": "executing action command"})
             update_connection(debug_connection_id, state="opening", message="sending SSH exec request")
             channel.exec_command(command)
+            channel.settimeout(SSH_CHANNEL_IO_TIMEOUT)
             update_connection(debug_connection_id, state="running", message="command running")
 
             recent_output = ""
@@ -334,11 +339,13 @@ async def _stream_shell(
 
             update_connection(debug_connection_id, state="opening", message="opening SSH channel")
             publish({"type": "meta", "message": "opening SSH channel"})
-            channel = transport.open_session()
+            channel = transport.open_session(timeout=SSH_CHANNEL_OPEN_TIMEOUT)
             channel_ref["channel"] = channel
+            channel.settimeout(SSH_CHANNEL_REQUEST_TIMEOUT)
             channel.get_pty(width=DEFAULT_PTY_WIDTH, height=DEFAULT_PTY_HEIGHT)
             publish({"type": "meta", "message": "invoking interactive shell"})
             channel.invoke_shell()
+            channel.settimeout(SSH_CHANNEL_IO_TIMEOUT)
             update_connection(debug_connection_id, state="running", message="shell running")
             if shell_location:
                 channel.send(f"cd {shlex.quote(shell_location)}\n")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import socket
 from contextlib import contextmanager
 from dataclasses import dataclass
 from threading import RLock
@@ -12,6 +13,10 @@ import paramiko
 from .config_store import load_config
 from .models import VMConfig
 from .ssh_client import open_ssh_client
+
+
+SFTP_CHANNEL_TIMEOUT = 30
+SFTP_CHANNEL_OPEN_TIMEOUT = 10
 
 
 def _vm_signature(vm: VMConfig) -> tuple[str, str, int, Optional[str], Optional[str]]:
@@ -56,11 +61,27 @@ class PooledSftpConnection:
     def open_sftp(self, vm: VMConfig) -> tuple[paramiko.SSHClient, paramiko.SFTPClient]:
         client = self.ensure_open(vm)
         try:
-            return client, client.open_sftp()
-        except (EOFError, OSError, paramiko.SSHException):
+            sftp = _open_timed_sftp(client)
+            return client, sftp
+        except (EOFError, OSError, socket.timeout, paramiko.SSHException):
             self.close()
             client = self.ensure_open(vm)
-            return client, client.open_sftp()
+            sftp = _open_timed_sftp(client)
+            return client, sftp
+
+
+def _open_timed_sftp(client: paramiko.SSHClient) -> paramiko.SFTPClient:
+    transport = client.get_transport()
+    if transport is None or not transport.is_active():
+        raise paramiko.SSHException("SSH transport is not active")
+    channel = transport.open_session(timeout=SFTP_CHANNEL_OPEN_TIMEOUT)
+    channel.settimeout(SFTP_CHANNEL_TIMEOUT)
+    try:
+        channel.invoke_subsystem("sftp")
+        return paramiko.SFTPClient(channel)
+    except Exception:
+        channel.close()
+        raise
 
 
 _pool_lock = RLock()
@@ -90,7 +111,7 @@ def lease_sftp_connection(site: str, vm_name: str) -> Iterator[tuple[paramiko.SS
         try:
             client, sftp = connection.open_sftp(vm)
             yield client, sftp
-        except (EOFError, OSError, paramiko.SSHException):
+        except (EOFError, OSError, socket.timeout, paramiko.SSHException):
             connection.close()
             raise
         finally:
@@ -122,7 +143,7 @@ def lease_ssh_client(site: str, vm_name: str) -> Iterator[paramiko.SSHClient]:
     with connection_lock:
         try:
             yield connection.ensure_open(vm)
-        except (EOFError, OSError, paramiko.SSHException):
+        except (EOFError, OSError, socket.timeout, paramiko.SSHException):
             connection.close()
             raise
         finally:
