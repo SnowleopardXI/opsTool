@@ -12,7 +12,7 @@ class ActionConfig(BaseModel):
 
 class ServiceConfig(BaseModel):
     location: str = Field(default=".", description="Remote working directory for actions")
-    use_sudo: bool = Field(default=False, description="Run service actions and file saves through sudo")
+    use_sudo: bool = Field(default=False, description="Save remote files through sudo")
     actions: Dict[str, Union[str, ActionConfig]] = Field(default_factory=dict)
 
 

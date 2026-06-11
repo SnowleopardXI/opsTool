@@ -75,16 +75,6 @@ function getUniqueConsoleContextKey(baseContextKey: string) {
   return `${baseContextKey}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function getConsolePopupFeatures() {
-  const availableWidth = window.screen.availWidth || 1200;
-  const availableHeight = window.screen.availHeight || 800;
-  const width = Math.max(1180, Math.floor(availableWidth * 0.88));
-  const height = Math.max(760, Math.floor(availableHeight * 0.82));
-  const left = Math.max(0, Math.floor((availableWidth - width) / 2));
-  const top = Math.max(0, Math.floor((availableHeight - height) / 2));
-  return `popup,width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=no`;
-}
-
 function normalizeTerminalLineEndings(value: string) {
   return value.replace(/\r?\n/g, "\r\n");
 }
@@ -190,7 +180,7 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
     try {
       session.cleanup();
     } catch {
-      // The popout document may already be gone.
+      // The external tab document may already be gone.
     }
 
     try {
@@ -322,10 +312,10 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
 
     setConsoleState("opening");
     const windowName = "maintain-tool-console-tabs";
-    const consoleWindow = window.open("", windowName, getConsolePopupFeatures());
+    const consoleWindow = window.open("", windowName);
     if (!consoleWindow) {
       setConsoleState("closed");
-      setConsoleMessage("Console popup was blocked. Allow popups for this site and try again.");
+      setConsoleMessage("Console tab was blocked. Allow new tabs for this site and try again.");
       return null;
     }
 

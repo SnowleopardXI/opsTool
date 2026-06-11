@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import config_store
+from .connection_debug import close_all_connections, close_connection, list_connections
 from .executor import stream_action, stream_service_shell, stream_vm_shell
 from .models import (
     CombinedConfigsResponse,
@@ -33,7 +34,7 @@ from .models import (
 )
 from .remote_files import diff_remote_text_files, diff_remote_text_with_content, read_remote_text_file, save_remote_text_file
 from .sftp import list_remote_path, open_remote_file_download, rename_remote_path, upload_remote_file
-from .sftp_pool import close_sftp_pool
+from .sftp_pool import close_sftp_pool, close_sftp_pool_connection, list_sftp_pool_connections
 from .version import get_version_info
 
 
@@ -152,6 +153,31 @@ def health() -> dict[str, str]:
 )
 def version() -> dict[str, str]:
     return get_version_info(ROOT_DIR)
+
+
+@app.get("/api/debug/connections", summary="List active SSH and pooled SFTP connections")
+def debug_connections() -> dict[str, list[dict[str, object]]]:
+    return {
+        "ssh": list_connections(),
+        "sftp": list_sftp_pool_connections(),
+    }
+
+
+@app.post("/api/debug/connections/ssh/{connection_id}/close", summary="Close one active SSH/action connection")
+def debug_close_ssh_connection(connection_id: str) -> dict[str, object]:
+    return {"closed": close_connection(connection_id)}
+
+
+@app.post("/api/debug/connections/sftp/{connection_id}/close", summary="Close one pooled SFTP connection")
+def debug_close_sftp_connection(connection_id: str) -> dict[str, object]:
+    return {"closed": close_sftp_pool_connection(connection_id)}
+
+
+@app.post("/api/debug/connections/close-all", summary="Close all debug-managed SSH and SFTP connections")
+def debug_close_all_connections() -> dict[str, object]:
+    closed_ssh = close_all_connections()
+    close_sftp_pool()
+    return {"closed_ssh": closed_ssh, "closed_sftp_pool": True}
 
 
 @app.get("/swagger", include_in_schema=False)

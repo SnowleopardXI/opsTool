@@ -194,7 +194,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
     try {
       editorRootRef.current?.unmount();
     } catch {
-      // The popout document may already be gone.
+      // The external tab document may already be gone.
     }
     editorRootRef.current = null;
 
@@ -217,7 +217,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
     try {
       diffRootRef.current?.unmount();
     } catch {
-      // The popout document may already be gone.
+      // The external tab document may already be gone.
     }
     diffRootRef.current = null;
 
@@ -237,9 +237,9 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
 
     disposeEditorWindow(false);
     const windowName = `maintain-tool-remote-editor-${safeWindowKey(config?.site)}-${safeWindowKey(vm)}-${safeWindowKey(service)}`;
-    const editorWindow = window.open("", windowName, "popup,width=1120,height=720");
+    const editorWindow = window.open("", windowName);
     if (!editorWindow) {
-      setMessage("Remote editor popup was blocked. Allow popups for this site and try again.");
+      setMessage("Remote editor tab was blocked. Allow new tabs for this site and try again.");
       return false;
     }
 
@@ -595,9 +595,9 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
 
     disposeDiffWindow(false);
     const windowName = `maintain-tool-diff-viewer-${safeWindowKey(config?.site)}-${safeWindowKey(vm)}-${safeWindowKey(service)}`;
-    const diffWindow = window.open("", windowName, "popup,width=1180,height=720");
+    const diffWindow = window.open("", windowName);
     if (!diffWindow) {
-      setMessage("Diff popup was blocked. Allow popups for this site and try again.");
+      setMessage("Diff tab was blocked. Allow new tabs for this site and try again.");
       return false;
     }
 

@@ -11,6 +11,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from .connection_debug import register_connection, unregister_connection, update_connection
 from .config_store import load_config
 from .ssh_client import open_ssh_client
 
@@ -48,15 +49,25 @@ def _build_action_script(action: Any, variables: Dict[str, str]) -> str:
     return _render_script(_action_script(action), _action_variables(action), variables)
 
 
-def _build_command(location: str, script: str, use_sudo: bool = False) -> str:
-    command = f"cd {shlex.quote(location or '.')} && bash -lc {shlex.quote(script)}"
-    if use_sudo:
-        return f"sudo -S -p '' -- sh -lc {shlex.quote(command)}"
-    return command
+def _build_command(location: str, script: str) -> str:
+    return f"cd {shlex.quote(location or '.')} && bash -lc {shlex.quote(script)}"
 
 
 def _contains_sudo_prompt(buffer: str) -> bool:
     return bool(SUDO_PROMPT_RE.search(buffer[-500:]))
+
+
+def _maybe_send_sudo_password(channel: Any, vm: Any, recent_output: str, prompt_count: int, publish) -> int:
+    matches = SUDO_PROMPT_RE.findall(recent_output)
+    if len(matches) <= prompt_count:
+        return prompt_count
+    if not vm.password:
+        publish({"type": "meta", "message": "sudo password prompt detected, but VM password is not configured"})
+        return len(matches)
+    for _ in range(len(matches) - prompt_count):
+        channel.send(f"{vm.password}\n")
+    publish({"type": "meta", "message": "sent sudo password"})
+    return len(matches)
 
 
 async def stream_action(
@@ -73,8 +84,7 @@ async def stream_action(
     action = service.actions[action_name]
     location = service.location or "."
     script = _build_action_script(action, variables or {})
-    use_sudo = bool(service.use_sudo)
-    command = _build_command(location, script, use_sudo)
+    command = _build_command(location, script)
 
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[Message] = asyncio.Queue()
@@ -82,28 +92,69 @@ async def stream_action(
     resize_queue: thread_queue.Queue[tuple[int, int]] = thread_queue.Queue()
     interrupt_event = threading.Event()
     force_stop_event = threading.Event()
+    channel_ref: dict[str, Any] = {"channel": None, "client": None}
+
+    def close_debug_connection() -> None:
+        force_stop_event.set()
+        channel = channel_ref.get("channel")
+        client = channel_ref.get("client")
+        if channel is not None:
+            with contextlib.suppress(Exception):
+                channel.close()
+        if client is not None:
+            with contextlib.suppress(Exception):
+                client.close()
+
+    debug_connection_id = register_connection(
+        kind="action",
+        site=site,
+        vm_name=vm_name,
+        service=service_name,
+        action=action_name,
+        user=vm.user,
+        host=vm.ip,
+        port=vm.port,
+        state="connecting",
+        message="opening SSH connection",
+        close_callback=close_debug_connection,
+    )
 
     def publish(message: Message) -> None:
         loop.call_soon_threadsafe(queue.put_nowait, message)
+
+    def publish_connect_progress(message: str) -> None:
+        update_connection(debug_connection_id, message=message)
+        publish({"type": "meta", "message": message})
 
     def run_remote_command() -> None:
         client = None
         channel = None
         try:
-            publish({"type": "command", "location": location, "script": script, "use_sudo": use_sudo})
+            publish({"type": "command", "location": location, "script": script, "use_sudo": False})
             publish({"type": "meta", "message": f"connecting to {vm.user}@{vm.ip}:{vm.port}"})
-            client = open_ssh_client(vm)
+            client = open_ssh_client(vm, publish_connect_progress)
+            channel_ref["client"] = client
+
+            if force_stop_event.is_set():
+                publish({"type": "meta", "message": "connection closed before command started"})
+                return
 
             transport = client.get_transport()
             if transport is None:
                 raise RuntimeError("SSH transport is not available")
 
+            update_connection(debug_connection_id, state="opening", message="opening SSH channel")
+            publish({"type": "meta", "message": "opening SSH channel"})
             channel = transport.open_session()
+            channel_ref["channel"] = channel
             channel.get_pty(width=DEFAULT_PTY_WIDTH, height=DEFAULT_PTY_HEIGHT)
+            publish({"type": "meta", "message": "executing action command"})
+            update_connection(debug_connection_id, state="opening", message="sending SSH exec request")
             channel.exec_command(command)
+            update_connection(debug_connection_id, state="running", message="command running")
 
             recent_output = ""
-            sudo_password_sent = False
+            sudo_prompt_count = 0
 
             while True:
                 emitted = False
@@ -131,17 +182,13 @@ async def stream_action(
                     data = channel.recv(4096).decode(errors="replace")
                     publish({"type": "stdout", "data": data})
                     recent_output = (recent_output + data)[-500:]
-                    if vm.password and not sudo_password_sent and _contains_sudo_prompt(recent_output):
-                        channel.send(f"{vm.password}\n")
-                        sudo_password_sent = True
+                    sudo_prompt_count = _maybe_send_sudo_password(channel, vm, recent_output, sudo_prompt_count, publish)
                     emitted = True
                 if channel.recv_stderr_ready():
                     data = channel.recv_stderr(4096).decode(errors="replace")
                     publish({"type": "stderr", "data": data})
                     recent_output = (recent_output + data)[-500:]
-                    if vm.password and not sudo_password_sent and _contains_sudo_prompt(recent_output):
-                        channel.send(f"{vm.password}\n")
-                        sudo_password_sent = True
+                    sudo_prompt_count = _maybe_send_sudo_password(channel, vm, recent_output, sudo_prompt_count, publish)
                     emitted = True
                 if channel.exit_status_ready():
                     while channel.recv_ready():
@@ -153,12 +200,14 @@ async def stream_action(
                 if not emitted:
                     time.sleep(0.1)
         except Exception as exc:
+            update_connection(debug_connection_id, state="error", message=str(exc))
             publish({"type": "error", "message": str(exc)})
         finally:
             if channel is not None and not channel.closed:
                 channel.close()
             if client is not None:
                 client.close()
+            unregister_connection(debug_connection_id)
             publish({"type": "done"})
 
     worker = asyncio.to_thread(run_remote_command)
@@ -208,17 +257,24 @@ async def stream_service_shell(websocket: WebSocket, site: str, vm_name: str, se
     service = vm.services[service_name]
     location = service.location or "."
 
-    await _stream_shell(websocket, vm, location)
+    await _stream_shell(websocket, vm, location, site, vm_name, service_name)
 
 
 async def stream_vm_shell(websocket: WebSocket, site: str, vm_name: str) -> None:
     config = load_config(site)
     vm = config.vms[vm_name]
 
-    await _stream_shell(websocket, vm, None)
+    await _stream_shell(websocket, vm, None, site, vm_name, None)
 
 
-async def _stream_shell(websocket: WebSocket, vm: Any, location: Optional[str]) -> None:
+async def _stream_shell(
+    websocket: WebSocket,
+    vm: Any,
+    location: Optional[str],
+    site: str,
+    vm_name: str,
+    service_name: Optional[str],
+) -> None:
     shell_location = location or ""
 
     loop = asyncio.get_running_loop()
@@ -227,24 +283,63 @@ async def _stream_shell(websocket: WebSocket, vm: Any, location: Optional[str]) 
     resize_queue: thread_queue.Queue[tuple[int, int]] = thread_queue.Queue()
     interrupt_event = threading.Event()
     force_stop_event = threading.Event()
+    channel_ref: dict[str, Any] = {"channel": None, "client": None}
+
+    def close_debug_connection() -> None:
+        force_stop_event.set()
+        channel = channel_ref.get("channel")
+        client = channel_ref.get("client")
+        if channel is not None:
+            with contextlib.suppress(Exception):
+                channel.close()
+        if client is not None:
+            with contextlib.suppress(Exception):
+                client.close()
+
+    debug_connection_id = register_connection(
+        kind="service-shell" if shell_location else "vm-shell",
+        site=site,
+        vm_name=vm_name,
+        service=service_name,
+        user=vm.user,
+        host=vm.ip,
+        port=vm.port,
+        state="connecting",
+        message="opening SSH connection",
+        close_callback=close_debug_connection,
+    )
 
     def publish(message: Message) -> None:
         loop.call_soon_threadsafe(queue.put_nowait, message)
+
+    def publish_connect_progress(message: str) -> None:
+        update_connection(debug_connection_id, message=message)
+        publish({"type": "meta", "message": message})
 
     def run_remote_shell() -> None:
         client = None
         channel = None
         try:
             publish({"type": "meta", "message": f"connecting to {vm.user}@{vm.ip}:{vm.port}"})
-            client = open_ssh_client(vm)
+            client = open_ssh_client(vm, publish_connect_progress)
+            channel_ref["client"] = client
+
+            if force_stop_event.is_set():
+                publish({"type": "meta", "message": "connection closed before shell started"})
+                return
 
             transport = client.get_transport()
             if transport is None:
                 raise RuntimeError("SSH transport is not available")
 
+            update_connection(debug_connection_id, state="opening", message="opening SSH channel")
+            publish({"type": "meta", "message": "opening SSH channel"})
             channel = transport.open_session()
+            channel_ref["channel"] = channel
             channel.get_pty(width=DEFAULT_PTY_WIDTH, height=DEFAULT_PTY_HEIGHT)
+            publish({"type": "meta", "message": "invoking interactive shell"})
             channel.invoke_shell()
+            update_connection(debug_connection_id, state="running", message="shell running")
             if shell_location:
                 channel.send(f"cd {shlex.quote(shell_location)}\n")
                 publish({"type": "meta", "message": f"connected shell in {shell_location}"})
@@ -288,12 +383,14 @@ async def _stream_shell(websocket: WebSocket, vm: Any, location: Optional[str]) 
                 if not emitted:
                     time.sleep(0.1)
         except Exception as exc:
+            update_connection(debug_connection_id, state="error", message=str(exc))
             publish({"type": "error", "message": str(exc)})
         finally:
             if channel is not None and not channel.closed:
                 channel.close()
             if client is not None:
                 client.close()
+            unregister_connection(debug_connection_id)
             publish({"type": "done"})
 
     worker = asyncio.to_thread(run_remote_shell)

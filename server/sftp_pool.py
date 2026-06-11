@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from contextlib import contextmanager
 from dataclasses import dataclass
 from threading import RLock
@@ -15,6 +16,15 @@ from .ssh_client import open_ssh_client
 
 def _vm_signature(vm: VMConfig) -> tuple[str, str, int, Optional[str], Optional[str]]:
     return (vm.ip, vm.user, vm.port, vm.password, vm.key)
+
+
+def _pool_id(key: str) -> str:
+    return base64.urlsafe_b64encode(key.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _key_from_pool_id(pool_id: str) -> str:
+    padded = pool_id + ("=" * (-len(pool_id) % 4))
+    return base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
 
 
 @dataclass
@@ -127,3 +137,51 @@ def close_sftp_pool() -> None:
 
     for connection in connections:
         connection.close()
+
+
+def list_sftp_pool_connections() -> list[dict[str, object]]:
+    now = monotonic()
+    with _pool_lock:
+        items = list(_connections.items())
+
+    result = []
+    for key, connection in items:
+        site, _, vm_name = key.partition("\0")
+        transport = connection.client.get_transport() if connection.client is not None else None
+        connected = bool(transport and transport.is_active())
+        host, user, port, _, _ = connection.signature
+        result.append(
+            {
+                "id": _pool_id(key),
+                "kind": "sftp-pool",
+                "site": site,
+                "vm": vm_name,
+                "service": None,
+                "action": None,
+                "user": user,
+                "host": host,
+                "port": port,
+                "state": "connected" if connected else "idle",
+                "message": f"last used {max(0, int(now - connection.last_used))}s ago" if connection.last_used else "not used yet",
+                "started_at": None,
+                "updated_at": None,
+            }
+        )
+    return result
+
+
+def close_sftp_pool_connection(pool_id: str) -> bool:
+    try:
+        key = _key_from_pool_id(pool_id)
+    except Exception:
+        return False
+
+    with _pool_lock:
+        connection = _connections.pop(key, None)
+        _connection_locks.pop(key, None)
+
+    if connection is None:
+        return False
+
+    connection.close()
+    return True

@@ -254,7 +254,7 @@ export function ConfigEditor({
                 checked={Boolean(selectedService.use_sudo)}
                 onChange={(event) => updateServiceUseSudo(event.target.checked)}
               />
-              Use sudo for actions and file saves
+              Use sudo for remote file saves
             </label>
           </>
         ) : null}

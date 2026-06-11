@@ -29,6 +29,27 @@ export interface RemoteFileDiffResult {
   diff: string;
 }
 
+export interface DebugConnection {
+  id: string;
+  kind: string;
+  site: string;
+  vm: string;
+  service?: string | null;
+  action?: string | null;
+  user: string;
+  host: string;
+  port: number;
+  state: string;
+  message: string;
+  started_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface DebugConnectionsResponse {
+  ssh: DebugConnection[];
+  sftp: DebugConnection[];
+}
+
 const isViteDevServer = window.location.port === "5173";
 const API_BASE = isViteDevServer ? "http://127.0.0.1:8000" : window.location.origin;
 const WS_BASE = isViteDevServer
@@ -80,6 +101,22 @@ export function listConfigs(): Promise<ConfigSummary[]> {
 
 export function getVersion(): Promise<VersionInfo> {
   return request<VersionInfo>("/api/version");
+}
+
+export function getDebugConnections(): Promise<DebugConnectionsResponse> {
+  return request<DebugConnectionsResponse>("/api/debug/connections");
+}
+
+export function closeDebugConnection(source: "ssh" | "sftp", id: string): Promise<{ closed: boolean }> {
+  return request<{ closed: boolean }>(`/api/debug/connections/${source}/${encodeURIComponent(id)}/close`, {
+    method: "POST",
+  });
+}
+
+export function closeAllDebugConnections(): Promise<{ closed_ssh: number; closed_sftp_pool: boolean }> {
+  return request<{ closed_ssh: number; closed_sftp_pool: boolean }>("/api/debug/connections/close-all", {
+    method: "POST",
+  });
 }
 
 export function getConfig(site: string): Promise<SiteConfig> {

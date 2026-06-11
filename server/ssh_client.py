@@ -10,7 +10,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from typing import Optional
+from typing import Callable, Optional
 
 import paramiko
 
@@ -18,6 +18,9 @@ from .models import VMConfig
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
+SSH_CONNECT_TIMEOUT = 10
+SSH_KEYGEN_TIMEOUT = 10
+ProgressCallback = Callable[[str], None]
 
 
 def _normalize_secret(value: Optional[str]) -> Optional[str]:
@@ -117,6 +120,7 @@ def _rewrite_private_key(decoded: str, passphrase: Optional[str]) -> Optional[st
             capture_output=True,
             text=True,
             input="\n\n",
+            timeout=SSH_KEYGEN_TIMEOUT,
             check=False,
         )
         if result.returncode != 0:
@@ -154,13 +158,17 @@ def _load_key_from_json(key: Optional[str], passphrase: Optional[str]) -> Option
     raise ValueError(f"Unable to parse embedded SSH private key: {'; '.join(errors)}")
 
 
-def _connect_with_key(vm: VMConfig) -> Optional[paramiko.SSHClient]:
+def _connect_with_key(vm: VMConfig, progress: Optional[ProgressCallback] = None) -> Optional[paramiko.SSHClient]:
     password = _normalize_secret(vm.password)
+    progress = progress or (lambda _message: None)
+    progress("checking SSH key configuration")
     pkey = _load_key_from_json(vm.key, password)
     key_filename = None if pkey else _resolve_key_path(vm.key)
     if not pkey and not key_filename:
+        progress("no SSH key configured")
         return None
 
+    progress("trying SSH key authentication")
     client = paramiko.SSHClient()
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     client.connect(
@@ -173,18 +181,21 @@ def _connect_with_key(vm: VMConfig) -> Optional[paramiko.SSHClient]:
         key_filename=key_filename,
         look_for_keys=False,
         allow_agent=False,
-        timeout=15,
-        banner_timeout=15,
-        auth_timeout=15,
+        timeout=SSH_CONNECT_TIMEOUT,
+        banner_timeout=SSH_CONNECT_TIMEOUT,
+        auth_timeout=SSH_CONNECT_TIMEOUT,
     )
+    progress("SSH key authentication succeeded")
     return client
 
 
-def _connect_with_password(vm: VMConfig) -> paramiko.SSHClient:
+def _connect_with_password(vm: VMConfig, progress: Optional[ProgressCallback] = None) -> paramiko.SSHClient:
     password = _normalize_secret(vm.password)
+    progress = progress or (lambda _message: None)
     if password is None:
         raise ValueError("SSH password is not configured and key authentication failed")
 
+    progress("trying SSH password authentication")
     client = paramiko.SSHClient()
     client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     client.connect(
@@ -194,25 +205,29 @@ def _connect_with_password(vm: VMConfig) -> paramiko.SSHClient:
         password=password,
         look_for_keys=False,
         allow_agent=False,
-        timeout=15,
-        banner_timeout=15,
-        auth_timeout=15,
+        timeout=SSH_CONNECT_TIMEOUT,
+        banner_timeout=SSH_CONNECT_TIMEOUT,
+        auth_timeout=SSH_CONNECT_TIMEOUT,
     )
+    progress("SSH password authentication succeeded")
     return client
 
 
-def open_ssh_client(vm: VMConfig) -> paramiko.SSHClient:
+def open_ssh_client(vm: VMConfig, progress: Optional[ProgressCallback] = None) -> paramiko.SSHClient:
+    progress = progress or (lambda _message: None)
     key_error: Optional[Exception] = None
     try:
-        key_client = _connect_with_key(vm)
+        key_client = _connect_with_key(vm, progress)
         if key_client is not None:
             return key_client
     except Exception as exc:
+        progress(f"SSH key authentication failed: {exc}")
         key_error = exc
 
     try:
-        return _connect_with_password(vm)
-    except Exception:
+        return _connect_with_password(vm, progress)
+    except Exception as exc:
+        progress(f"SSH password authentication failed: {exc}")
         if key_error is not None:
             raise key_error
         raise

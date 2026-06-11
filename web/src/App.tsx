@@ -1,12 +1,23 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { createConfig, deleteConfig, getConfig, getVersion, listConfigs, saveConfig } from "./api";
+import {
+  closeAllDebugConnections,
+  closeDebugConnection,
+  createConfig,
+  deleteConfig,
+  getConfig,
+  getDebugConnections,
+  getVersion,
+  listConfigs,
+  saveConfig,
+} from "./api";
 import { ActionRunner } from "./components/ActionRunner";
 import { HomeOverview } from "./components/HomeOverview";
 import { RemoteFileEditor } from "./components/RemoteFileEditor";
 import { ServiceDetail } from "./components/ServiceDetail";
 import { SiteDetail } from "./components/SiteDetail";
 import { VmDetail } from "./components/VmDetail";
+import type { DebugConnection, DebugConnectionsResponse } from "./api";
 import type { ConfigSummary, Selection, SiteConfig, VersionInfo } from "./types";
 
 type AppTabKind = "site" | "vm" | "service";
@@ -71,6 +82,41 @@ function loadStoredTheme(): ThemeMode {
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
+function escapeHtml(value: unknown) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+function connectionTitle(connection: DebugConnection) {
+  const service = connection.service ? ` / ${connection.service}` : "";
+  const action = connection.action ? ` / ${connection.action}` : "";
+  return `${connection.site || "-"} / ${connection.vm || "-"}${service}${action}`;
+}
+
+function renderConnectionRows(source: "ssh" | "sftp", connections: DebugConnection[]) {
+  if (connections.length === 0) {
+    return `<tr><td colspan="7" class="empty">No ${source.toUpperCase()} connections</td></tr>`;
+  }
+  return connections
+    .map(
+      (connection) => `
+        <tr>
+          <td><span class="state ${escapeHtml(connection.state)}">${escapeHtml(connection.state)}</span></td>
+          <td>${escapeHtml(connection.kind)}</td>
+          <td>${escapeHtml(connectionTitle(connection))}</td>
+          <td>${escapeHtml(connection.user)}@${escapeHtml(connection.host)}:${escapeHtml(connection.port)}</td>
+          <td>${escapeHtml(connection.message)}</td>
+          <td>${escapeHtml(connection.updated_at || connection.started_at || "-")}</td>
+          <td><button type="button" data-source="${source}" data-id="${escapeHtml(connection.id)}">Close</button></td>
+        </tr>`,
+    )
+    .join("");
+}
+
 export function App() {
   const [summaries, setSummaries] = useState<ConfigSummary[]>([]);
   const [config, setConfig] = useState<SiteConfig>();
@@ -85,6 +131,8 @@ export function App() {
   const [versionOpen, setVersionOpen] = useState(false);
   const [versionLoading, setVersionLoading] = useState(false);
   const [versionError, setVersionError] = useState("");
+  const connectionDebugWindowRef = useRef<Window | null>(null);
+  const connectionDebugTimerRef = useRef<number | null>(null);
 
   const activeTab = tabs.find((tab) => tab.key === activeTabKey);
   const activeSelection: Selection = activeTab?.selection ?? selection;
@@ -116,6 +164,14 @@ export function App() {
       // Ignore storage failures in private browsing or locked-down environments.
     }
   }, [theme]);
+
+  useEffect(() => {
+    return () => {
+      if (connectionDebugTimerRef.current !== null) {
+        window.clearInterval(connectionDebugTimerRef.current);
+      }
+    };
+  }, []);
 
   async function refreshSummaries() {
     const result = await listConfigs();
@@ -187,6 +243,111 @@ export function App() {
     } finally {
       setVersionLoading(false);
     }
+  }
+
+  function renderConnectionDebugWindow(data?: DebugConnectionsResponse, message = "") {
+    const debugWindow = connectionDebugWindowRef.current;
+    if (!debugWindow || debugWindow.closed) return;
+
+    debugWindow.document.title = "Connection Debug";
+    debugWindow.document.body.innerHTML = `
+      <style>
+        :root { color-scheme: light dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+        body { margin: 0; background: #f8f9fa; color: #212529; }
+        @media (prefers-color-scheme: dark) { body { background: #212529; color: #f8f9fa; } table, th, td { border-color: #495057; } button { background: #2b3035; border-color: #495057; color: #f8f9fa; } }
+        header { align-items: center; border-bottom: 1px solid #dee2e6; display: flex; gap: 8px; justify-content: space-between; padding: 12px 14px; }
+        h1 { font-size: 18px; margin: 0; }
+        main { display: grid; gap: 16px; padding: 14px; }
+        section { display: grid; gap: 8px; }
+        .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+        button { border: 1px solid #dee2e6; border-radius: 6px; cursor: pointer; padding: 5px 10px; }
+        table { border-collapse: collapse; font-size: 13px; width: 100%; }
+        th, td { border: 1px solid #dee2e6; padding: 6px 8px; text-align: left; vertical-align: top; }
+        th { font-weight: 700; }
+        .state { border-radius: 999px; display: inline-block; font-weight: 700; padding: 2px 7px; }
+        .connecting, .opening, .closing { background: #fff3cd; color: #664d03; }
+        .running, .connected { background: #d1e7dd; color: #0f5132; }
+        .error { background: #f8d7da; color: #842029; }
+        .empty, .message { color: #6c757d; }
+      </style>
+      <header>
+        <div>
+          <h1>Connection Debug</h1>
+          <div class="message">Auto refresh every 2s. Close can stop active shell/action sessions and clear pooled SFTP clients.</div>
+        </div>
+        <div class="actions">
+          <button type="button" id="refresh-connections">Refresh</button>
+          <button type="button" id="close-all-connections">Close All</button>
+        </div>
+      </header>
+      <main>
+        ${message ? `<div class="message">${escapeHtml(message)}</div>` : ""}
+        <section>
+          <h2>SSH / Action</h2>
+          <table>
+            <thead><tr><th>State</th><th>Kind</th><th>Target</th><th>Host</th><th>Message</th><th>Updated</th><th></th></tr></thead>
+            <tbody>${renderConnectionRows("ssh", data?.ssh ?? [])}</tbody>
+          </table>
+        </section>
+        <section>
+          <h2>SFTP Pool</h2>
+          <table>
+            <thead><tr><th>State</th><th>Kind</th><th>Target</th><th>Host</th><th>Message</th><th>Updated</th><th></th></tr></thead>
+            <tbody>${renderConnectionRows("sftp", data?.sftp ?? [])}</tbody>
+          </table>
+        </section>
+      </main>
+    `;
+
+    debugWindow.document.getElementById("refresh-connections")?.addEventListener("click", () => void refreshConnectionDebugWindow());
+    debugWindow.document.getElementById("close-all-connections")?.addEventListener("click", async () => {
+      await closeAllDebugConnections();
+      await refreshConnectionDebugWindow("Close all requested.");
+    });
+    debugWindow.document.querySelectorAll<HTMLButtonElement>("button[data-source][data-id]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const source = button.dataset.source === "sftp" ? "sftp" : "ssh";
+        const id = button.dataset.id;
+        if (!id) return;
+        await closeDebugConnection(source, id);
+        await refreshConnectionDebugWindow(`Close requested for ${source} connection.`);
+      });
+    });
+  }
+
+  async function refreshConnectionDebugWindow(message = "") {
+    try {
+      const data = await getDebugConnections();
+      renderConnectionDebugWindow(data, message);
+    } catch (err) {
+      renderConnectionDebugWindow(undefined, err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  function openConnectionDebugWindow() {
+    const debugWindow = window.open("", "maintain-tool-connection-debug");
+    if (!debugWindow) {
+      alert("Connection debug tab was blocked. Allow new tabs for this site and try again.");
+      return;
+    }
+    connectionDebugWindowRef.current = debugWindow;
+    renderConnectionDebugWindow(undefined, "Loading connections...");
+    void refreshConnectionDebugWindow();
+    debugWindow.focus();
+    if (connectionDebugTimerRef.current !== null) {
+      window.clearInterval(connectionDebugTimerRef.current);
+    }
+    connectionDebugTimerRef.current = window.setInterval(() => {
+      const currentWindow = connectionDebugWindowRef.current;
+      if (!currentWindow || currentWindow.closed) {
+        if (connectionDebugTimerRef.current !== null) {
+          window.clearInterval(connectionDebugTimerRef.current);
+          connectionDebugTimerRef.current = null;
+        }
+        return;
+      }
+      void refreshConnectionDebugWindow();
+    }, 2000);
   }
 
   async function createSite() {
@@ -559,6 +720,9 @@ export function App() {
           </button>
           <button type="button" onClick={() => void openVersionDialog()}>
             Version
+          </button>
+          <button type="button" onClick={openConnectionDebugWindow}>
+            Debug
           </button>
           <button onClick={reloadCurrentConfig} disabled={!config}>
             Reload JSON
