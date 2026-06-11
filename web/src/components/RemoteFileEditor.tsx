@@ -468,6 +468,22 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
       .file-size { color: var(--muted); font-size: 12px; white-space: nowrap; }
       .file-actions { display: flex; gap: 4px; justify-content: flex-end; }
       .file-actions button { font-size: 12px; padding: 3px 6px; }
+      .file-actions .icon-button {
+        align-items: center;
+        display: inline-flex;
+        height: 24px;
+        justify-content: center;
+        padding: 0;
+        width: 24px;
+      }
+      .icon-button svg {
+        height: 14px;
+        stroke: currentColor;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        stroke-width: 2;
+        width: 14px;
+      }
       .empty-state { border: 1px dashed var(--panel-border); border-radius: 6px; color: var(--muted); padding: 18px; }
       .remote-file-textarea { min-height: 260px; max-height: 52vh; resize: vertical; white-space: pre; }
       .remote-diff-box { border-top: 1px solid var(--soft-border); display: grid; gap: 10px; padding-top: 12px; }
@@ -1216,11 +1232,25 @@ function RemoteEditorWindow({
                     </button>
                     <span className="file-size">{entry.is_dir ? "" : formatFileSize(entry.size)}</span>
                     <div className="file-actions">
-                      <button disabled={busy || entry.is_dir || downloadingPath === entry.path} onClick={() => onDownload(entry)}>
-                        {downloadingPath === entry.path ? "..." : "Download"}
+                      <button
+                        aria-label={downloadingPath === entry.path ? `Downloading ${entry.name}` : `Download ${entry.name}`}
+                        className="icon-button"
+                        disabled={busy || entry.is_dir || downloadingPath === entry.path}
+                        onClick={() => onDownload(entry)}
+                        title={downloadingPath === entry.path ? "Downloading" : "Download"}
+                        type="button"
+                      >
+                        {downloadingPath === entry.path ? <SpinnerIcon /> : <DownloadIcon />}
                       </button>
-                      <button disabled={busy} onClick={() => onRename(entry)}>
-                        Rename
+                      <button
+                        aria-label={`Rename ${entry.name}`}
+                        className="icon-button"
+                        disabled={busy}
+                        onClick={() => onRename(entry)}
+                        title="Rename"
+                        type="button"
+                      >
+                        <RenameIcon />
                       </button>
                     </div>
                   </div>
@@ -1406,6 +1436,33 @@ function parseUnifiedDiff(diffText: string): DiffRow[] {
 
   flushChanges();
   return rows;
+}
+
+function DownloadIcon() {
+  return (
+    <svg aria-hidden="true" fill="none" viewBox="0 0 24 24">
+      <path d="M12 3v12" />
+      <path d="m7 10 5 5 5-5" />
+      <path d="M5 21h14" />
+    </svg>
+  );
+}
+
+function RenameIcon() {
+  return (
+    <svg aria-hidden="true" fill="none" viewBox="0 0 24 24">
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </svg>
+  );
+}
+
+function SpinnerIcon() {
+  return (
+    <svg aria-hidden="true" fill="none" viewBox="0 0 24 24">
+      <path d="M21 12a9 9 0 1 1-9-9" />
+    </svg>
+  );
 }
 
 function TransferProgress({ transfer }: { transfer: TransferState }) {
