@@ -40,8 +40,9 @@ interface DiffRow {
 }
 
 const MAX_BROWSER_OPEN_BYTES = 1 * 1024 * 1024;
-const MIN_FILE_NAME_COLUMN_WIDTH = 140;
-const MAX_FILE_NAME_COLUMN_WIDTH = 520;
+const MIN_FILE_NAME_COLUMN_WIDTH = 180;
+const MAX_FILE_NAME_COLUMN_WIDTH = 560;
+const FILE_PANE_FIXED_WIDTH = 250;
 
 type FileSortKey = "name" | "size";
 type SortDirection = "asc" | "desc";
@@ -337,16 +338,17 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
       .progress-bar { background: var(--soft-border); border-radius: 999px; height: 10px; overflow: hidden; }
       .progress-fill { background: var(--primary); height: 100%; transition: width 120ms ease; }
       .editor-grid {
+        --file-pane-column: 470px;
         align-items: start;
         display: grid;
         gap: 14px;
-        grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+        grid-template-columns: minmax(360px, min(var(--file-pane-column), 58vw)) minmax(360px, 1fr);
         min-height: 0;
       }
       .file-pane, .edit-pane { align-content: start; display: grid; gap: 10px; min-width: 0; }
       .file-browser-address { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr) auto auto; }
       .file-list-shell {
-        --file-name-column: 140px;
+        --file-name-column: 220px;
         border: 1px solid var(--panel-border);
         border-radius: 6px;
         overflow: hidden;
@@ -360,7 +362,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         font-size: 12px;
         font-weight: 700;
         gap: 8px;
-        grid-template-columns: minmax(120px, var(--file-name-column)) 78px 124px;
+        grid-template-columns: minmax(160px, var(--file-name-column)) 78px 124px;
         padding: 6px 8px;
       }
       .file-header-cell {
@@ -401,7 +403,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         border-bottom: 1px solid var(--soft-border);
         display: grid;
         gap: 8px;
-        grid-template-columns: minmax(120px, var(--file-name-column)) 78px 124px;
+        grid-template-columns: minmax(160px, var(--file-name-column)) 78px 124px;
         min-height: 32px;
         padding: 0 8px;
       }
@@ -507,7 +509,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
       @media (max-width: 900px) {
         .editor-grid, .diff-input-grid { grid-template-columns: 1fr; }
         .file-browser-address { grid-template-columns: 1fr; }
-        .file-list-header, .file-row { grid-template-columns: minmax(120px, var(--file-name-column)) 64px 108px; }
+        .file-list-header, .file-row { grid-template-columns: minmax(160px, var(--file-name-column)) 64px 108px; }
         .file-list { height: 260px; }
       }
     `;
@@ -1082,10 +1084,11 @@ function RemoteEditorWindow({
   const canCancelDownload = Boolean(downloadingPath);
   const [draftContent, setDraftContent] = useState(content);
   const [sort, setSort] = useState<FileSort>({ key: "name", direction: "asc" });
-  const [nameColumnWidth, setNameColumnWidth] = useState(140);
+  const [nameColumnWidth, setNameColumnWidth] = useState(220);
   const parentPath = parentRemotePath(directoryPath);
   const sortedEntries = useMemo(() => sortEntries(entries, sort), [entries, sort]);
   const fileListStyle = { "--file-name-column": `${nameColumnWidth}px` } as CSSProperties;
+  const editorGridStyle = { "--file-pane-column": `${nameColumnWidth + FILE_PANE_FIXED_WIDTH}px` } as CSSProperties;
 
   useEffect(() => {
     setDraftContent(content);
@@ -1166,7 +1169,7 @@ function RemoteEditorWindow({
           </button>
         </div>
       ) : null}
-      <div className="editor-grid">
+      <div className="editor-grid" style={editorGridStyle}>
         <section className="file-pane">
           <div className="file-browser-address">
             <input

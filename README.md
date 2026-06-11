@@ -11,7 +11,7 @@
 - SSH 执行日志通过 WebSocket 实时输出到独立可交互 Console 窗口，支持 Ctrl+C 和强制停止。
 - 执行 action 前会自动保存当前 JSON 配置，并按保存后的配置内容执行。
 - 每个 service 都可以打开一个只连接对应 VM 的交互式 SSH Console，并自动进入该 service 的 `location`。
-- 支持在独立 Remote File Editor 窗口中列举远程主机文件，点击 UTF-8 文本配置文件后打开并修改；保存时会先在远程主机按时间戳备份旧版本，遇到普通写入权限不足时会尝试使用 VM 配置的密码走 sudo 保存。
+- 支持在独立 Remote File Editor 窗口中列举远程主机文件，点击 UTF-8 文本配置文件后打开并修改；保存时会先在远程主机按时间戳备份旧版本，勾选 `Use sudo` 或配置 `use_sudo: true` 时会使用 VM 配置的密码走 sudo 保存。
 - 远程文件 diff 会在独立对比窗口中左右展示，删除内容标红、增加内容标绿，并支持拿远程文件和浏览器当前编辑草稿比较。
 - Remote File Editor 支持上传、下载、重命名远程文件，并显示传输进度。
 
@@ -101,6 +101,7 @@ http://127.0.0.1:5173
       "services": {
         "service1": {
           "location": "/data/service1",
+          "use_sudo": false,
           "actions": {
             "deploy": {
               "script": "deploy --version {{version}}",
@@ -118,6 +119,8 @@ http://127.0.0.1:5173
 ```
 
 `key` 字段用于保存 SSH 私钥内容的 base64。页面中选中某个 VM 后，可以点击上传私钥文件，前端会自动转成 base64 并写入当前 JSON；点击 `Save JSON` 后才会保存到 `configs/*.json`。
+
+每个 service 可以配置 `use_sudo`。设置为 `true` 时，该 service 的 action 执行和 Remote File Editor 保存文件会使用 sudo；缺省或省略时按 `false` 处理。
 
 后端连接 SSH 时会优先把 `key` 当作 base64 私钥解析并用于登录；如果解析失败，会兼容旧行为，把 `key` 当作本地 key 文件路径使用。key 登录不可用时，后端才会尝试使用 `password` 做 SSH 密码登录。
 

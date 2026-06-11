@@ -9,3 +9,5 @@ downloads/
 keys/
 configs/*.local.json
 .env
+
+.DS_Store

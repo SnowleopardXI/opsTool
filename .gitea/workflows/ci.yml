@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "web/**/*"
+      - "server/**/*.py"
+      - "run.py"
+      - "package.json"
+      - "package-lock.json"
+      - "requirements.txt"
+      - "README.md"
+      - "vite.config.ts"
+      - "tsconfig.json"
+      - "index.html"
+  pull_request:
+    branches: [ main ]
+    types: [ opened, synchronize, reopened ]
+    paths:
+      - "web/**/*"
+      - "server/**/*.py"
+      - "run.py"
+      - "package.json"
+      - "package-lock.json"
+      - "requirements.txt"
+      - "README.md"
+      - "vite.config.ts"
+      - "tsconfig.json"
+      - "index.html"
+
+jobs:
+  ci:
+    runs-on: [rpi, docker]
+
+    steps:
+      - name: Setup Alpine environment
+        run: |
+          sed -i 's#https\?://dl-cdn.alpinelinux.org/alpine#https://mirrors.tuna.tsinghua.edu.cn/alpine#g' /etc/apk/repositories
+          apk update
+          apk add --no-cache git curl wget busybox nodejs npm python3 py3-pip jq zip
+
+      - name: Clone repository
+        run: |
+          git clone http://172.18.0.1:59011/GlitchGuru/maintainTool project
+          cd project
+
+      - name: Configure npm registry
+        run: |
+          cd project
+          npm config set registry https://registry.npmmirror.com
+
+      - name: Install frontend dependencies
+        run: |
+          cd project
+          export https_proxy=http://172.18.0.1:19132
+          npm ci
+
+      - name: Build frontend
+        run: |
+          cd project
+          npm run build:web
+
+      - name: Compile Python source
+        run: |
+          cd project
+          find . -path "./node_modules" -prune -o -path "./dist" -prune -o -name "*.py" -print0 | xargs -0 python3 -m py_compile
+
+      - name: Package release files
+        run: |
+          cd project
+          COMMIT_SHA=$(git -C . rev-parse --short HEAD)
+          PACKAGE_DIR="maintainTool"
+          ZIP_NAME="$(date '+%Y%m%d_%H%M%S')-${COMMIT_SHA}.zip"
+
+          rm -rf "$PACKAGE_DIR"
+          mkdir -p "$PACKAGE_DIR"
+          cp -r dist "$PACKAGE_DIR/"
+          cp README.md "$PACKAGE_DIR/"
+          cp requirements.txt "$PACKAGE_DIR/"
+          cp run.py "$PACKAGE_DIR/"
+          cp -r server "$PACKAGE_DIR/"
+
+          find "$PACKAGE_DIR" -type d -name "__pycache__" -prune -exec rm -rf {} +
+          find "$PACKAGE_DIR" -type f \( -name "*.pyc" -o -name "*.pyo" \) -delete
+
+          mkdir -p /output/maintainTool/
+          zip -r "$ZIP_NAME" "$PACKAGE_DIR"
+          mv "$ZIP_NAME" /output/maintainTool/
+
+      - name: Cleanup
+        if: always()
+        run: |
+          rm -rf project
+          rm -rf /root/.npm
+          rm -rf /root/.local
+          npm cache clean --force || true
+          rm -rf /tmp/*
+          rm -rf /usr/local/share/.cache
