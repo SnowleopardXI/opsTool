@@ -114,6 +114,17 @@ function safeWindowKey(value: string | undefined) {
   return (value || "default").replace(/[^A-Za-z0-9_-]+/g, "_");
 }
 
+function buildPopupUrl(view: "remote-editor" | "remote-diff", site?: string, vm?: string, service?: string) {
+  const url = new URL(window.location.href);
+  const fragment = new URLSearchParams();
+  fragment.set("popup", view);
+  if (site) fragment.set("site", site);
+  if (vm) fragment.set("vm", vm);
+  if (service) fragment.set("service", service);
+  url.hash = fragment.toString();
+  return url.toString();
+}
+
 export function RemoteFileEditor({ config, selection, onChange, theme = "light" }: Props) {
   const vm = selection.vm ?? Object.keys(config?.vms ?? {})[0];
   const service = selection.service;
@@ -247,7 +258,8 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
 
     disposeEditorWindow(false);
     const windowName = `maintain-tool-remote-editor-${safeWindowKey(config?.site)}-${safeWindowKey(vm)}-${safeWindowKey(service)}`;
-    const editorWindow = window.open("", windowName);
+    const popupUrl = buildPopupUrl("remote-editor", config?.site, vm, service);
+    const editorWindow = window.open(popupUrl, windowName);
     if (!editorWindow) {
       setMessage("Remote editor tab was blocked. Allow new tabs for this site and try again.");
       return false;
@@ -353,6 +365,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
       .status { color: var(--success); font-size: 12px; font-weight: 700; }
       .status.dirty { color: var(--warning); }
       .path-row, .button-row, .toolbar-row { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; }
+      .field-prefix { color: var(--muted); font-size: 12px; font-weight: 700; white-space: nowrap; }
       .path-row input { min-width: 260px; width: auto; flex: 1; }
       .checkbox-label { align-items: center; color: var(--text); display: inline-flex; gap: 8px; white-space: nowrap; }
       .checkbox-label input { width: auto; }
@@ -369,7 +382,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         align-items: start;
         display: grid;
         gap: 14px;
-        grid-template-columns: 260px minmax(0, 1fr);
+        grid-template-columns: 240px minmax(0, 1fr);
         min-height: 0;
         overflow: visible;
       }
@@ -390,12 +403,10 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         font-size: 12px;
         font-weight: 700;
         gap: 8px;
-        grid-template-columns: minmax(0, var(--file-name-column)) 68px 56px;
+        grid-template-columns: minmax(0, 1fr);
         padding: 6px 8px;
       }
-      .file-list-header.compact {
-        grid-template-columns: minmax(0, 1fr);
-      }
+      .file-list-header.compact { grid-template-columns: minmax(0, 1fr); }
       .file-header-cell {
         align-items: center;
         display: flex;
@@ -434,19 +445,28 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         border-bottom: 1px solid var(--soft-border);
         display: grid;
         gap: 8px;
-        grid-template-columns: minmax(0, var(--file-name-column)) 68px 56px;
+        grid-template-columns: minmax(0, 1fr);
         min-height: 32px;
         padding: 0 8px;
       }
       .tree-file-row {
-        grid-template-columns: 24px minmax(0, 1fr) auto auto;
+        grid-template-columns: 24px minmax(0, 1fr);
         padding-left: calc(6px + var(--tree-level, 0) * 16px);
+      }
+      .tree-file-row:hover,
+      .tree-file-row:focus-within,
+      .tree-file-row.selected {
+        grid-template-columns: 24px minmax(0, 1fr) auto auto;
       }
       .file-row:last-child { border-bottom: 0; }
       .file-row:hover { background: color-mix(in srgb, var(--primary) 8%, var(--row-bg)); }
       .file-row.selected { background: color-mix(in srgb, var(--primary) 18%, var(--row-bg)); }
-      .file-row.parent-row { grid-template-columns: minmax(0, 1fr) 68px 56px; }
       .tree-file-row.parent-row { grid-template-columns: minmax(0, 1fr) auto; }
+      .tree-file-row.parent-row:hover,
+      .tree-file-row.parent-row:focus-within,
+      .tree-file-row.parent-row.selected {
+        grid-template-columns: minmax(0, 1fr) auto;
+      }
       .file-main {
         align-items: center;
         background: transparent;
@@ -475,83 +495,36 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         visibility: hidden;
       }
       .file-main:hover:not(:disabled) { background: transparent; border-color: transparent; }
-      .file-icon {
-        border-radius: 2px;
-        flex: 0 0 18px;
-        height: 14px;
-        position: relative;
-        width: 18px;
-      }
-      .file-icon.folder { background: #ffc107; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.08); }
-      .file-icon.folder::before {
-        background: #ffd761;
-        border-radius: 2px 2px 0 0;
-        content: "";
-        height: 5px;
-        left: 2px;
-        position: absolute;
-        top: -3px;
-        width: 9px;
-      }
-      .file-icon.file {
-        background: #d7ecff;
-        border: 1px solid #7ab8f5;
-        height: 18px;
-        width: 14px;
-      }
-      .file-icon.file::after {
-        background: #7ab8f5;
-        box-shadow: 0 4px 0 #7ab8f5, 0 8px 0 #7ab8f5;
-        content: "";
-        height: 1px;
-        left: 3px;
-        position: absolute;
-        top: 5px;
-        width: 7px;
-      }
-      .file-icon.up { background: #9bd58e; }
-      .file-icon.up::before {
-        border-bottom: 7px solid #2f7d32;
-        border-left: 5px solid transparent;
-        border-right: 5px solid transparent;
-        content: "";
-        left: 4px;
-        position: absolute;
-        top: 3px;
-      }
       .file-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .file-size { color: var(--muted); font-size: 12px; white-space: nowrap; }
-      .file-hover-meta {
-        color: var(--muted);
-        font-size: 12px;
-        opacity: 0;
-        transition: opacity 120ms ease;
-        white-space: nowrap;
-      }
+      .file-hover-meta,
       .file-actions {
-        display: flex;
-        gap: 4px;
-        justify-content: flex-end;
-        opacity: 0;
-        pointer-events: none;
-        transition: opacity 120ms ease;
+        display: none;
       }
       .file-row:hover .file-hover-meta,
       .file-row:focus-within .file-hover-meta,
-      .file-row.selected .file-hover-meta,
+      .file-row.selected .file-hover-meta {
+        display: inline-flex;
+        color: var(--muted);
+        font-size: 12px;
+        justify-self: end;
+        white-space: nowrap;
+      }
       .file-row:hover .file-actions,
       .file-row:focus-within .file-actions,
       .file-row.selected .file-actions {
-        opacity: 1;
+        align-items: center;
+        display: inline-flex;
+        gap: 4px;
+        justify-self: end;
         pointer-events: auto;
       }
-      .file-actions button { font-size: 12px; padding: 3px 6px; }
+      .tree-file-row.parent-row .file-actions { display: none !important; }
+      .file-actions button { font-size: 12px; padding: 0; }
       .file-actions .icon-button {
         align-items: center;
         display: inline-flex;
         height: 24px;
         justify-content: center;
-        padding: 0;
         width: 24px;
       }
       .icon-button svg {
@@ -719,7 +692,8 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
 
     disposeDiffWindow(false);
     const windowName = `maintain-tool-diff-viewer-${safeWindowKey(config?.site)}-${safeWindowKey(vm)}-${safeWindowKey(service)}`;
-    const diffWindow = window.open("", windowName);
+    const popupUrl = buildPopupUrl("remote-diff", config?.site, vm, service);
+    const diffWindow = window.open(popupUrl, windowName);
     if (!diffWindow) {
       setMessage("Diff tab was blocked. Allow new tabs for this site and try again.");
       return false;
@@ -1339,6 +1313,7 @@ function RemoteEditorWindow({
         <span className={dirty ? "status dirty" : "status"}>{dirty ? "Modified" : openedPath ? "Opened" : "Ready"}</span>
       </header>
       <div className="button-row">
+        <span className="field-prefix">Defaults:</span>
         <button disabled={!directoryPath || busy} onClick={() => onUseCommonName("appsettings.json")}>
           appsettings.json
         </button>
@@ -1350,6 +1325,7 @@ function RemoteEditorWindow({
         </button>
       </div>
       <div className="toolbar-row">
+        <span className="field-prefix">Upload file:</span>
         <input
           className="file-input"
           disabled={!canUse || busy}
@@ -1369,6 +1345,7 @@ function RemoteEditorWindow({
           />
           Use sudo
         </label>
+        <span className="field-prefix">Path:</span>
         <input
           className="remote-directory-input"
           value={directoryPath}
@@ -1442,6 +1419,7 @@ function RemoteEditorWindow({
         </section>
         <section className="edit-pane">
           <div className="path-row">
+            <span className="field-prefix">File:</span>
             <input value={filePath} onChange={(event) => onSetFilePath(event.target.value)} placeholder="/remote/path/config.json" />
             <button disabled={!canUse || busy || !filePath.trim()} onClick={() => onOpenFile(filePath)}>
               Open File
