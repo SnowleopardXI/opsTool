@@ -242,15 +242,18 @@ textarea {
 }
 
 .tree-panel {
-  max-height: 42vh;
+  max-height: calc(100vh - 140px);
   overflow: auto;
+  position: sticky;
+  top: 16px;
 }
 
 .collapsed-tree-panel {
-  align-items: center;
+  align-items: flex-start;
   display: flex;
   justify-content: center;
-  padding: 12px;
+  min-width: 56px;
+  padding: 10px 8px;
 }
 
 .collapse-button {
@@ -648,6 +651,7 @@ textarea {
   border-radius: 6px;
   display: flex;
   gap: 6px;
+  min-width: 0;
   padding: 5px;
 }
 
@@ -664,12 +668,26 @@ textarea {
   gap: 8px;
   justify-content: space-between;
   min-width: 0;
+  overflow: hidden;
   padding: 5px 6px;
   text-align: left;
 }
 
+.tree-label > :first-child,
+.tree-label > span,
+.tree-label > strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .tree-label small {
   color: var(--muted);
+  flex: 0 0 auto;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

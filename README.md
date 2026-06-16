@@ -1,92 +1,135 @@
 # Ops Tool
 
-一个本地运行的 Web 远程运维工具，用于维护远程操作 JSON、通过 SSH 执行动作、实时显示命令输出，并管理远程文件。
+一个本地运行的 Web 远程运维工具：
+- 用 JSON 管理 `site -> vm -> service -> action`。
+- 通过 Python 后端建立 SSH/SFTP 连接并执行动作。
+- 在浏览器里实时查看执行输出、编辑远程文本文件、上传/下载文件。
 
-## 功能
+---
 
-- 可视化展示 `site -> vm -> service -> action` 配置树。
-- 在浏览器中新增、编辑、保存 JSON 配置，配置文件保存在 `configs/`。
-- 通过本地 Python FastAPI 后端调用 SSH，不在浏览器中保存或执行 SSH 逻辑。
-- VM 支持上传 SSH 私钥，前端会转成 base64 保存到 JSON 的 `key` 字段。
-- SSH 执行日志通过 WebSocket 实时输出到独立可交互 Console 窗口，支持 Ctrl+C 和强制停止。
-- 执行 action 前会自动保存当前 JSON 配置，并按保存后的配置内容执行。
-- 每个 service 都可以打开一个只连接对应 VM 的交互式 SSH Console，并自动进入该 service 的 `location`。
-- 支持在独立 Remote File Editor 窗口中列举远程主机文件，点击 UTF-8 文本配置文件后打开并修改；保存时会先在远程主机按时间戳备份旧版本，勾选 `Use sudo` 或配置 `use_sudo: true` 时会使用 VM 配置的密码走 sudo 保存。
-- 远程文件 diff 会在独立对比窗口中左右展示，删除内容标红、增加内容标绿，并支持拿远程文件和浏览器当前编辑草稿比较。
-- Remote File Editor 支持上传、下载、重命名远程文件，并显示传输进度。
+## 1. 适用场景
 
-## 部署方式
+- 统一维护多台主机、多服务的常用运维动作（部署、重启、巡检等）
+- 将可重复操作沉淀为结构化 JSON 配置
+- 通过图形界面完成远程文件编辑与差异比对
 
-当前部署方式已经调整为：**Node/npm 只用于构建前端页面，运行时只启动 Python 服务**。
+---
 
-部署后由一个 Python 进程同时提供：
+## 2. 核心功能
 
-- Web 页面静态资源。
-- 配置管理 API。
-- SSH action 执行和 service 交互 shell WebSocket。
-- 远程文本配置文件读取、备份保存和 diff 接口。
-- 远程文件列举、上传、下载和重命名接口。
+- **配置管理**：可视化维护站点配置，保存为 `configs/*.json`
+- **动作执行**：按 `site/vm/service/action` 执行远程脚本
+- **实时日志**：WebSocket 实时输出命令执行日志
+- **交互终端**：支持 Service 级与 VM 级 shell
+- **远程文件编辑**：读取 UTF-8 文本、保存前自动备份、支持 sudo 写入
+- **文件差异对比**：远程文件 vs 远程文件、远程文件 vs 浏览器草稿
+- **SFTP 文件管理**：目录浏览、上传、下载、重命名
+- **连接调试**：查看并手动关闭 SSH/SFTP 连接（Debug 面板）
+- **版本信息**：显示前后端 hash 与构建时间
 
-### 1. 安装 Python 依赖
+---
+
+## 3. 技术架构
+
+### 后端
+- Python + FastAPI
+- Paramiko（SSH/SFTP）
+- Uvicorn（服务运行）
+
+### 前端
+- React + TypeScript + Vite
+
+### 运行方式
+- **构建阶段**：使用 Node/npm 构建前端静态资源到 `dist/`
+- **运行阶段**：只启动 Python 服务（不需要 Vite）
+
+---
+
+## 4. 目录结构
+
+```text
+maintainTool/
+├─ server/                  # FastAPI 后端
+│  ├─ main.py               # API、WebSocket、静态资源入口
+│  ├─ models.py             # Pydantic 数据模型
+│  ├─ config_store.py       # 配置读写（configs/*.json）
+│  ├─ executor.py           # action/shell 执行流
+│  ├─ ssh_client.py         # SSH 连接
+│  ├─ sftp.py               # SFTP 读写/下载/上传/重命名
+│  ├─ remote_files.py       # 远程文本读写与 diff
+│  ├─ sftp_pool.py          # SFTP 连接池
+│  └─ version.py            # 版本信息读取
+├─ web/src/                 # React 前端源码
+├─ configs/                 # 运行时站点配置（自动创建）
+├─ dist/                    # 前端构建产物
+├─ template.json            # 配置模板示例
+├─ requirements.txt         # Python 依赖
+├─ package.json             # 前端构建脚本
+└─ run.py                   # Python 启动入口
+```
+
+---
+
+## 5. 快速开始
+
+## 5.1 安装 Python 依赖
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
+python -m venv .venv
+# Windows
+.venv\Scripts\activate
+# macOS / Linux
+# source .venv/bin/activate
+
 pip install -r requirements.txt
 ```
 
-### 2. 构建前端页面
-
-构建阶段需要 Node/npm，构建完成后会生成 `dist/`，运行时不需要再启动 Vite。
+## 5.2 构建前端
 
 ```bash
 npm install
 npm run build:web
 ```
 
-### 3. 启动服务
-
-只启动 Python：
+## 5.3 启动服务
 
 ```bash
-python3 run.py
+python run.py
 ```
 
-然后打开：
+访问：
 
 ```text
 http://127.0.0.1:8000
 ```
 
-也可以使用脚本启动：
+> 如果未构建前端，首页会提示先执行 `npm install` 与 `npm run build:web`。
+
+---
+
+## 6. 开发模式
+
+前后端分离开发：
 
 ```bash
-./run_backend.sh
-```
+# 终端1：后端
+python run.py
 
-如果未执行前端构建，访问首页时会提示先运行 `npm install` 和 `npm run build:web`。
-
-## 开发模式
-
-开发前端时可以单独启动 Vite，同时保持 Python 后端运行在 `8000` 端口：
-
-```bash
-python3 run.py
-```
-
-```bash
+# 终端2：前端开发服务器
 npm run dev:web
 ```
 
-然后打开：
+访问：
 
 ```text
 http://127.0.0.1:5173
 ```
 
-## 配置格式
+---
 
-`template.json` 说明了基础结构，实际运行配置保存在 `configs/*.json`：
+## 7. 配置文件说明
+
+配置文件保存在 `configs/<site>.json`，整体结构如下：
 
 ```json
 {
@@ -118,19 +161,23 @@ http://127.0.0.1:5173
 }
 ```
 
-`key` 字段用于保存 SSH 私钥内容的 base64。页面中选中某个 VM 后，可以点击上传私钥文件，前端会自动转成 base64 并写入当前 JSON；点击 `Save JSON` 后才会保存到 `configs/*.json`。
+### 字段说明
 
-每个 service 可以配置 `use_sudo`。设置为 `true` 时，该 service 的 action 执行和 Remote File Editor 保存文件会使用 sudo；缺省或省略时按 `false` 处理。
+- `site`：站点名，同时用于配置文件名
+- `vms.<vm>.ip/user/port`：远程主机连接信息
+- `password`：SSH 登录密码（可选）
+- `key`：SSH 私钥（优先，建议为 base64）
+- `services.<service>.location`：执行动作时先进入的目录
+- `services.<service>.use_sudo`：是否默认使用 sudo 保存远程文件
+- `actions`：
+  - 字符串：直接作为命令执行
+  - 对象：`{ script, variables }`，支持 `{{name}}` 占位符
 
-后端连接 SSH 时会优先把 `key` 当作 base64 私钥解析并用于登录；如果解析失败，会兼容旧行为，把 `key` 当作本地 key 文件路径使用。key 登录不可用时，后端才会尝试使用 `password` 做 SSH 密码登录。
+### 变量注入
 
-如果远程命令执行过程中出现 `sudo` 密码提示，后端会默认使用同一个 VM 的 `password` 自动输入 sudo 密码。
+动作中可使用 `{{varName}}` 占位，执行前由后端替换变量值。
 
-`actions` 可以继续使用字符串，也可以使用对象来配置变量。对象格式包含 `script` 和 `variables`。执行时会直接使用 `variables` 中配置的默认值，并把变量值注入到脚本中的 `{{variableName}}` 占位符。
-
-变量值会在后端按 shell 参数进行转义后注入，适合放在命令参数位置，例如 `deploy --version {{version}}`。
-
-如果要把平台变量赋值给 sh/bash 脚本里的变量，可以这样写：
+示例：
 
 ```bash
 VERSION={{version}}
@@ -138,13 +185,97 @@ ENV={{env}}
 ./deploy.sh "$VERSION" "$ENV"
 ```
 
-后端实际执行前会把 `{{version}}`、`{{env}}` 替换为 JSON 中对应变量的值。
+---
 
-`actions` 会作为 bash 命令或脚本内容执行，执行前会先进入对应 service 的 `location` 目录。
+## 8. API 与 WebSocket 概览
 
-## 安全说明
+### HTTP API（部分）
 
-- 后端默认绑定 `127.0.0.1`，仅供本机访问。
-- 不要把真实密码、私钥和下载数据提交到 git。
-- 优先使用 SSH key，尽量避免在 JSON 中长期保存明文密码。
-- `actions` 可以执行任意 bash 命令，只运行可信配置。
+- 健康检查：`GET /api/health`
+- 版本信息：`GET /api/version`
+- 配置管理：
+  - `GET /api/configs`
+  - `GET /api/configs/{site}`
+  - `PUT /api/configs/{site}`
+  - `POST /api/configs`
+  - `DELETE /api/configs/{site}`
+- SFTP：
+  - `POST /api/sftp/list`
+  - `POST /api/sftp/download`
+  - `POST /api/sftp/upload`
+  - `POST /api/sftp/rename`
+- 远程文本文件：
+  - `POST /api/remote-file/read`
+  - `POST /api/remote-file/save`
+  - `POST /api/remote-file/diff`
+  - `POST /api/remote-file/diff-content`
+- 调试连接：
+  - `GET /api/debug/connections`
+  - `POST /api/debug/connections/ssh/{connection_id}/close`
+  - `POST /api/debug/connections/sftp/{connection_id}/close`
+  - `POST /api/debug/connections/close-all`
+
+### WebSocket
+
+- 执行动作：`/ws/execute/{site}/{vm}/{service}/{action}`
+- Service shell：`/ws/shell/{site}/{vm}/{service}`
+- VM shell：`/ws/shell/{site}/{vm}`
+
+API 文档：
+- Swagger UI：`/docs`
+- 兼容入口：`/swagger`（会重定向到 `/docs`）
+
+---
+
+## 9. 安全建议
+
+- 默认仅监听 `127.0.0.1`，不要直接暴露到公网
+- 不要把真实密码、私钥和业务敏感配置提交到 Git
+- 优先使用 SSH key，尽量减少明文密码保存
+- `actions` 支持任意命令执行，仅使用可信配置
+- 使用 `use_sudo` 时，确保最小权限原则
+
+---
+
+## 10. 常见问题
+
+### Q1：打开首页提示缺少前端资源
+先执行：
+```bash
+npm install
+npm run build:web
+```
+再启动 `python run.py`。
+
+### Q2：连接失败或执行异常
+建议按顺序检查：
+1. VM 的 `ip/port/user/password/key` 是否正确
+2. 目标机器 SSH 服务是否可达
+3. `service.location` 是否存在且有权限
+4. action 脚本在目标环境是否可执行
+
+### Q3：远程文件保存失败
+检查：
+- 文件路径与权限是否正确
+- 是否需要勾选 `Use sudo`
+- VM `password` 是否可用于 sudo
+
+---
+
+## 11. 版本信息机制
+
+`/api/version` 会综合以下来源：
+
+1. 环境变量：
+   - `MAINTAIN_TOOL_VERSION`
+   - `MAINTAIN_TOOL_FRONTEND_HASH`
+   - `MAINTAIN_TOOL_BACKEND_HASH`
+   - `MAINTAIN_TOOL_BUILD_TIME`
+2. 项目根目录 `version.json`
+3. 当前 Git 短 hash（兜底）
+
+---
+
+如果你希望，我可以继续补一份：
+- **面向使用者的操作手册**（按“新建站点 → 配置 VM → 配置服务 → 执行动作 → 文件编辑”的流程图式说明）
+- **面向开发者的接口文档**（请求/响应字段级说明）

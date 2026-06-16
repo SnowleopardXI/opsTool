@@ -127,6 +127,8 @@ class SftpEntry(BaseModel):
     is_dir: bool
     size: int
     modified_at: Optional[int] = None
+    is_symlink: bool = False
+    symlink_target: Optional[str] = None
 
 
 class DownloadResult(BaseModel):

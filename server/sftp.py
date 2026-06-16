@@ -29,15 +29,28 @@ def list_remote_path(site: str, vm_name: str, remote_path: str) -> list[SftpEntr
     with lease_sftp_connection(site, vm_name) as (_, sftp):
         entries = []
         for attr in sftp.listdir_attr(remote_path):
-            is_dir = str(attr.longname).startswith("d")
             name = attr.filename
+            path = _remote_join(remote_path, name)
+            mode = attr.st_mode or 0
+            is_symlink = stat.S_ISLNK(mode)
+            symlink_target = None
+            is_dir = stat.S_ISDIR(mode)
+            if is_symlink:
+                try:
+                    symlink_target = sftp.readlink(path)
+                    target_attr = sftp.stat(path)
+                    is_dir = target_attr.st_mode is not None and stat.S_ISDIR(target_attr.st_mode)
+                except Exception:
+                    is_dir = False
             entries.append(
                 SftpEntry(
                     name=name,
-                    path=_remote_join(remote_path, name),
+                    path=path,
                     is_dir=is_dir,
                     size=attr.st_size or 0,
                     modified_at=attr.st_mtime,
+                    is_symlink=is_symlink,
+                    symlink_target=symlink_target,
                 )
             )
         return sorted(entries, key=lambda item: (not item.is_dir, item.name.lower()))

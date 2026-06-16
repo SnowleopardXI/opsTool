@@ -52,4 +52,6 @@ export interface SftpEntry {
   is_dir: boolean;
   size: number;
   modified_at?: number;
+  is_symlink?: boolean;
+  symlink_target?: string;
 }
