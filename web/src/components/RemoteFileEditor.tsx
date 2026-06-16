@@ -279,6 +279,11 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
   </body>
 </html>`);
     editorWindow.document.close();
+    try {
+      editorWindow.history.replaceState(null, "", popupUrl);
+    } catch {
+      // Ignore URL update failures in restricted browser contexts.
+    }
     editorWindow.document.documentElement.dataset.theme = theme;
 
     const style = editorWindow.document.createElement("style");
@@ -713,6 +718,11 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
   </body>
 </html>`);
     diffWindow.document.close();
+    try {
+      diffWindow.history.replaceState(null, "", popupUrl);
+    } catch {
+      // Ignore URL update failures in restricted browser contexts.
+    }
     diffWindow.document.documentElement.dataset.theme = theme;
 
     const style = diffWindow.document.createElement("style");

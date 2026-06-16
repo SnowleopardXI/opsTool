@@ -75,6 +75,15 @@ function getUniqueConsoleContextKey(baseContextKey: string) {
   return `${baseContextKey}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function buildConsolePopupUrl(contextKey?: string) {
+  const url = new URL(window.location.href);
+  const fragment = new URLSearchParams();
+  fragment.set("popup", "console");
+  if (contextKey) fragment.set("context", contextKey);
+  url.hash = fragment.toString();
+  return url.toString();
+}
+
 function normalizeTerminalLineEndings(value: string) {
   return value.replace(/\r?\n/g, "\r\n");
 }
@@ -312,7 +321,8 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
 
     setConsoleState("opening");
     const windowName = "maintain-tool-console-tabs";
-    const consoleWindow = window.open("", windowName);
+    const popupUrl = buildConsolePopupUrl(contextKey);
+    const consoleWindow = window.open(popupUrl, windowName);
     if (!consoleWindow) {
       setConsoleState("closed");
       setConsoleMessage("Console tab was blocked. Allow new tabs for this site and try again.");
@@ -348,6 +358,11 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
   </body>
 </html>`);
       consoleWindow.document.close();
+      try {
+        consoleWindow.history.replaceState(null, "", popupUrl);
+      } catch {
+        // Ignore URL update failures in restricted browser contexts.
+      }
     }
 
     consoleWindow.document.title = "Remote Console";
