@@ -224,12 +224,17 @@ def get_mode() -> dict[str, object]:
 def set_mode(
     dev: Annotated[
         bool,
-        Body(
-            embed=True,
+        Query(
             description="true enables dev mode; false switches back to standard mode.",
-            openapi_examples={
-                "dev": {"summary": "Enable dev mode", "value": {"dev": True}},
-                "standard": {"summary": "Enable standard mode", "value": {"dev": False}},
+            examples={
+                "dev": {
+                    "summary": "Enable dev mode",
+                    "value": True,
+                },
+                "standard": {
+                    "summary": "Enable standard mode",
+                    "value": False,
+                },
             },
         ),
     ]

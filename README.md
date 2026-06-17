@@ -155,7 +155,7 @@ Swagger 提供模式查看和运行时切换：
 
 - 打开 `http://127.0.0.1:8000/swagger`
 - `GET /api/mode` 查看当前模式
-- `PUT /api/mode` 设置 `{ "dev": true }` 或 `{ "dev": false }`
+- `PUT /api/mode?dev=true` 或 `PUT /api/mode?dev=false` 切换模式。Swagger 会把 `dev` 显示为 true/false 布尔参数，不需要手写 JSON。
 
 Swagger 在标准模式下仍展示全部接口；dev-only 接口会保留在文档里，但直接调用时会返回 403，直到切换到 dev 模式。
 
