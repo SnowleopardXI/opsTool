@@ -135,6 +135,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
   const canToggleServiceUseSudo = Boolean(config && vm && service && selectedVm && selectedService);
   const defaultPath = servicePath || ".";
   const [directoryPath, setDirectoryPath] = useState(defaultPath);
+  const [directoryInputPath, setDirectoryInputPath] = useState(defaultPath);
   const [entries, setEntries] = useState<SftpEntry[]>([]);
   const [filePath, setFilePath] = useState("");
   const [content, setContent] = useState("");
@@ -172,6 +173,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
       previousContextKeyRef.current = contextKey;
     }
     setDirectoryPath(defaultPath);
+    setDirectoryInputPath(defaultPath);
     setEntries([]);
     setFilePath("");
     setContent("");
@@ -649,6 +651,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         content={content}
         diff={diff}
         directoryPath={directoryPath}
+        directoryInputPath={directoryInputPath}
         dirty={dirty}
         entries={entries}
         filePath={filePath}
@@ -674,14 +677,13 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         onOpenDiff={() => renderDiffWindow(diff, true)}
         onRename={rename}
         onSave={saveFile}
-        onSetDirectoryPath={setDirectoryPath}
         onSetFilePath={setFilePath}
         onSetLeftPath={setLeftPath}
         onSetMessage={setMessage}
         onSetRightPath={setRightPath}
         onSetServiceUseSudo={updateServiceUseSudo}
-        onUseCommonName={(name) => setFilePath(joinRemotePath(directoryPath || defaultPath, name))}
-        onUseServicePath={() => setDirectoryPath(defaultPath)}
+        onUseCommonName={(name, basePath) => setFilePath(joinRemotePath(basePath || directoryInputPath || directoryPath || defaultPath, name))}
+        onUseServicePath={() => setDirectoryInputPath(defaultPath)}
         onUpload={upload}
         onCancelDownload={cancelDownload}
       />,
@@ -827,7 +829,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
     return promptWindow.confirm("Current file has unsaved changes. Discard them?");
   }
 
-  async function browse(nextPath = directoryPath) {
+  async function browse(nextPath = directoryInputPath) {
     if (!config || !vm) return;
     if (!ensureEditorWindow()) return;
     setLoading(true);
@@ -837,6 +839,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
       const result = await listSftp(config.site, vm, normalizedPath);
       setEntries(result);
       setDirectoryPath(normalizedPath);
+      setDirectoryInputPath(normalizedPath);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
@@ -1086,7 +1089,14 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
       </div>
       <p className="muted">{canUse ? `VM: ${vm}${servicePath ? ` / base: ${servicePath}` : ""}` : "Select or create a VM first."}</p>
       <div className="path-row remote-file-path-row">
-        <input value={directoryPath} onChange={(event) => setDirectoryPath(event.target.value)} placeholder="/remote/directory" />
+        <input
+          value={directoryInputPath}
+          onChange={(event) => setDirectoryInputPath(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") browse(event.currentTarget.value);
+          }}
+          placeholder="/remote/directory"
+        />
         <button disabled={!canUse || loading} onClick={() => browse()}>
           {loading ? "Working" : "Browse Files"}
         </button>
@@ -1111,6 +1121,7 @@ interface RemoteEditorWindowProps {
   content: string;
   diff: RemoteFileDiffResult | null;
   directoryPath: string;
+  directoryInputPath: string;
   dirty: boolean;
   entries: SftpEntry[];
   filePath: string;
@@ -1136,13 +1147,12 @@ interface RemoteEditorWindowProps {
   onOpenDiff: () => void;
   onRename: (entry: SftpEntry) => void;
   onSave: (content: string) => void;
-  onSetDirectoryPath: (path: string) => void;
   onSetFilePath: (path: string) => void;
   onSetLeftPath: (path: string) => void;
   onSetMessage: (message: string) => void;
   onSetRightPath: (path: string) => void;
   onSetServiceUseSudo: (value: boolean) => void;
-  onUseCommonName: (name: string) => void;
+  onUseCommonName: (name: string, basePath?: string) => void;
   onUseServicePath: () => void;
   onUpload: (file: File) => void;
   onCancelDownload: () => void;
@@ -1163,6 +1173,7 @@ function RemoteEditorWindow({
   content,
   diff,
   directoryPath,
+  directoryInputPath,
   dirty,
   entries,
   filePath,
@@ -1188,7 +1199,6 @@ function RemoteEditorWindow({
   onOpenDiff,
   onRename,
   onSave,
-  onSetDirectoryPath,
   onSetFilePath,
   onSetLeftPath,
   onSetMessage,
@@ -1205,6 +1215,7 @@ function RemoteEditorWindow({
   const [sort, setSort] = useState<FileSort>({ key: "name", direction: "asc" });
   const [nameColumnWidth, setNameColumnWidth] = useState(220);
   const [textareaWidth, setTextareaWidth] = useState(0);
+  const [draftDirectoryPath, setDraftDirectoryPath] = useState(directoryInputPath || directoryPath || ".");
   const [treeRootPath, setTreeRootPath] = useState(directoryPath || ".");
   const [treeEntriesByPath, setTreeEntriesByPath] = useState<Record<string, SftpEntry[]>>({});
   const [expandedTreePaths, setExpandedTreePaths] = useState<Record<string, boolean>>({});
@@ -1222,6 +1233,10 @@ function RemoteEditorWindow({
   useEffect(() => {
     setDraftContent(content);
   }, [content, openedPath]);
+
+  useEffect(() => {
+    setDraftDirectoryPath(directoryInputPath || directoryPath || ".");
+  }, [directoryInputPath, directoryPath]);
 
   useEffect(() => {
     const rootPath = directoryPath || ".";
@@ -1324,13 +1339,13 @@ function RemoteEditorWindow({
       </header>
       <div className="button-row">
         <span className="field-prefix">Defaults:</span>
-        <button disabled={!directoryPath || busy} onClick={() => onUseCommonName("appsettings.json")}>
+        <button disabled={!draftDirectoryPath || busy} onClick={() => onUseCommonName("appsettings.json", draftDirectoryPath)}>
           appsettings.json
         </button>
-        <button disabled={!directoryPath || busy} onClick={() => onUseCommonName("restart.sh")}>
+        <button disabled={!draftDirectoryPath || busy} onClick={() => onUseCommonName("restart.sh", draftDirectoryPath)}>
           restart.sh
         </button>
-        <button disabled={!directoryPath || busy} onClick={() => onUseCommonName("docker-compose.yml")}>
+        <button disabled={!draftDirectoryPath || busy} onClick={() => onUseCommonName("docker-compose.yml", draftDirectoryPath)}>
           docker-compose.yml
         </button>
       </div>
@@ -1358,14 +1373,14 @@ function RemoteEditorWindow({
         <span className="field-prefix">Path:</span>
         <input
           className="remote-directory-input"
-          value={directoryPath}
-          onChange={(event) => onSetDirectoryPath(event.target.value)}
+          value={draftDirectoryPath}
+          onChange={(event) => setDraftDirectoryPath(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") onBrowse(directoryPath);
+            if (event.key === "Enter") onBrowse(event.currentTarget.value);
           }}
           placeholder="/remote/directory"
         />
-        <button className="primary" disabled={!canUse || busy} onClick={() => onBrowse(directoryPath)}>
+        <button className="primary" disabled={!canUse || busy} onClick={() => onBrowse(draftDirectoryPath)}>
           {loading ? "Working" : "Browse"}
         </button>
         <button disabled={!servicePath || busy} onClick={onUseServicePath}>
