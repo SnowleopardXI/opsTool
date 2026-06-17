@@ -39,6 +39,11 @@ export interface VersionInfo {
   build_time: string;
 }
 
+export interface ModeInfo {
+  dev: boolean;
+  mode: "dev" | "standard";
+}
+
 export interface Selection {
   site?: string;
   vm?: string;

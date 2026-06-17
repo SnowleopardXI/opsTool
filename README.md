@@ -93,9 +93,19 @@ npm run build:web
 
 ## 5.3 启动服务
 
+默认启动为标准模式：前端只展示 `site / vm / service / action` 名称和 action 变量；配置编辑、普通 SSH shell、文件管理和连接调试不可用。
+
 ```bash
 python run.py
 ```
+
+需要完整配置编辑、普通 SSH shell、文件管理和调试功能时使用 dev 模式：
+
+```bash
+python run.py --dev
+```
+
+启动时命令行会打印当前初始模式，并提示可在 Swagger 中查看或切换运行模式。
 
 访问：
 
@@ -113,7 +123,7 @@ http://127.0.0.1:8000
 
 ```bash
 # 终端1：后端
-python run.py
+python run.py --dev
 
 # 终端2：前端开发服务器
 npm run dev:web
@@ -124,6 +134,32 @@ npm run dev:web
 ```text
 http://127.0.0.1:5173
 ```
+
+---
+
+## 6.1 运行模式
+
+工具有两种运行模式：
+
+- **标准模式（默认）**：只展示 `site`、`vm`、`service`、`action` 名称；action 变量可在运行前填写；普通 SSH shell、远程文件管理、配置编辑和连接调试禁用。
+- **dev 模式（`--dev`）**：恢复完整功能，包括 JSON 配置编辑、普通 SSH shell、远程文件管理、连接调试和完整配置展示。
+
+后端启动参数决定初始模式：
+
+```bash
+python run.py        # 标准模式
+python run.py --dev  # dev 模式
+```
+
+Swagger 提供模式查看和运行时切换：
+
+- 打开 `http://127.0.0.1:8000/swagger`
+- `GET /api/mode` 查看当前模式
+- `PUT /api/mode` 设置 `{ "dev": true }` 或 `{ "dev": false }`
+
+Swagger 在标准模式下仍展示全部接口；dev-only 接口会保留在文档里，但直接调用时会返回 403，直到切换到 dev 模式。
+
+> Swagger 切换的是当前进程的运行模式；重启后仍以命令行参数作为初始模式。
 
 ---
 
@@ -192,6 +228,9 @@ ENV={{env}}
 ### HTTP API（部分）
 
 - 健康检查：`GET /api/health`
+- 运行模式：
+  - `GET /api/mode`
+  - `PUT /api/mode`
 - 版本信息：`GET /api/version`
 - 配置管理：
   - `GET /api/configs`

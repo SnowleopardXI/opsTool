@@ -5,6 +5,7 @@ interface Props {
   config?: SiteConfig;
   selection: Selection;
   expanded: Record<string, boolean>;
+  devMode: boolean;
   onCreateSite: () => void;
   onExpandSite: (site: string) => void;
   onToggleExpanded: (key: string, defaultOpen: boolean) => void;
@@ -18,6 +19,7 @@ export function HomeOverview({
   config,
   selection,
   expanded,
+  devMode,
   onCreateSite,
   onExpandSite,
   onToggleExpanded,
@@ -34,9 +36,11 @@ export function HomeOverview({
       <section className="panel home-overview">
         <div className="panel-title">
           Sites
-          <button type="button" className="small-button" onClick={onCreateSite}>
-            + Site
-          </button>
+          {devMode ? (
+            <button type="button" className="small-button" onClick={onCreateSite}>
+              + Site
+            </button>
+          ) : null}
         </div>
         <p className="muted">No site config has been created yet.</p>
       </section>
@@ -47,9 +51,11 @@ export function HomeOverview({
     <section className="panel home-overview">
       <div className="panel-title">
         Sites / VMs / Services
-        <button type="button" className="small-button" onClick={onCreateSite}>
-          + Site
-        </button>
+        {devMode ? (
+          <button type="button" className="small-button" onClick={onCreateSite}>
+            + Site
+          </button>
+        ) : null}
       </div>
       <div className="overview-tree">
         {summaries.map((summary) => {
@@ -105,7 +111,7 @@ export function HomeOverview({
                           </button>
                           <button type="button" className="overview-row-main" onClick={() => onOpenVm({ site: config.site, vm: vmName })}>
                             <span className="overview-main-label">VM: {vmName}</span>
-                            <span className="overview-meta">{vm.ip}</span>
+                            {devMode ? <span className="overview-meta">{vm.ip}</span> : null}
                           </button>
                         </div>
                         {vmOpen ? (
@@ -127,7 +133,7 @@ export function HomeOverview({
                                     onClick={() => onOpenService({ site: config.site, vm: vmName, service: serviceName })}
                                   >
                                     <span className="overview-main-label">Service: {serviceName}</span>
-                                    <span className="overview-meta">{service.location}</span>
+                                    {devMode ? <span className="overview-meta">{service.location}</span> : null}
                                   </button>
                                 </div>
                               ))

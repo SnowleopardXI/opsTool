@@ -2,6 +2,7 @@ import type { Selection, SiteConfig } from "../types";
 
 interface Props {
   config?: SiteConfig;
+  devMode: boolean;
   onChange: (config: SiteConfig) => void;
   onOpenVm: (selection: Required<Pick<Selection, "site" | "vm">>) => void;
   onRenameSite: (newSite: string) => void;
@@ -10,7 +11,7 @@ interface Props {
   onDeleteVm: (vmName: string) => void;
 }
 
-export function SiteDetail({ config, onChange, onOpenVm, onRenameSite, onDeleteSite, onRenameVm, onDeleteVm }: Props) {
+export function SiteDetail({ config, devMode, onChange, onOpenVm, onRenameSite, onDeleteSite, onRenameVm, onDeleteVm }: Props) {
   if (!config) {
     return (
       <section className="panel detail-panel">
@@ -66,17 +67,19 @@ export function SiteDetail({ config, onChange, onOpenVm, onRenameSite, onDeleteS
     <section className="panel detail-panel">
       <div className="panel-title">
         Site: {currentConfig.site}
-        <div className="title-actions">
-          <button type="button" className="small-button" onClick={renameSite}>
-            Rename
-          </button>
-          <button type="button" className="small-button danger" onClick={onDeleteSite}>
-            Delete
-          </button>
-          <button type="button" className="small-button" onClick={addVm}>
-            + VM
-          </button>
-        </div>
+        {devMode ? (
+          <div className="title-actions">
+            <button type="button" className="small-button" onClick={renameSite}>
+              Rename
+            </button>
+            <button type="button" className="small-button danger" onClick={onDeleteSite}>
+              Delete
+            </button>
+            <button type="button" className="small-button" onClick={addVm}>
+              + VM
+            </button>
+          </div>
+        ) : null}
       </div>
       <div className="summary-list">
         {Object.entries(currentConfig.vms).length > 0 ? (
@@ -84,14 +87,18 @@ export function SiteDetail({ config, onChange, onOpenVm, onRenameSite, onDeleteS
             <div className="summary-row" key={vmName}>
               <button className="summary-main" onClick={() => onOpenVm({ site: currentConfig.site, vm: vmName })}>
                 <span>VM: {vmName}</span>
-                <small>{vm.ip}</small>
+                {devMode ? <small>{vm.ip}</small> : null}
               </button>
-              <button type="button" className="small-button" onClick={() => renameVm(vmName)}>
-                Rename
-              </button>
-              <button type="button" className="small-button danger" onClick={() => deleteVm(vmName)}>
-                Delete
-              </button>
+              {devMode ? (
+                <>
+                  <button type="button" className="small-button" onClick={() => renameVm(vmName)}>
+                    Rename
+                  </button>
+                  <button type="button" className="small-button danger" onClick={() => deleteVm(vmName)}>
+                    Delete
+                  </button>
+                </>
+              ) : null}
             </div>
           ))
         ) : (

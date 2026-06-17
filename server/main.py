@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import tempfile
 from pathlib import Path
 from typing import Annotated, Dict, Union
@@ -17,6 +18,7 @@ from . import config_store
 from .connection_debug import close_all_connections, close_connection, list_connections
 from .executor import stream_action, stream_service_shell, stream_vm_shell
 from .models import (
+    ActionConfig,
     CombinedConfigsResponse,
     ConfigSummary,
     RemoteFileContent,
@@ -30,7 +32,9 @@ from .models import (
     SftpEntry,
     SftpListRequest,
     SftpRenameRequest,
+    ServiceConfig,
     SiteConfig,
+    VMConfig,
 )
 from .remote_files import diff_remote_text_files, diff_remote_text_with_content, read_remote_text_file, save_remote_text_file
 from .sftp import list_remote_path, open_remote_file_download, rename_remote_path, upload_remote_file
@@ -40,6 +44,7 @@ from .version import get_version_info
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DIST_DIR = ROOT_DIR / "dist"
+DEV_MODE_ENV = "MAINTAIN_TOOL_DEV_MODE"
 
 app = FastAPI(title="Ops Tool")
 
@@ -99,6 +104,58 @@ COMBINED_CONFIGS_EXAMPLE = {
 }
 
 
+def is_dev_mode() -> bool:
+    return os.getenv(DEV_MODE_ENV) == "1"
+
+
+def current_mode() -> dict[str, object]:
+    return {"dev": is_dev_mode(), "mode": "dev" if is_dev_mode() else "standard"}
+
+
+def require_dev_mode() -> None:
+    if not is_dev_mode():
+        raise HTTPException(status_code=403, detail="This feature is only available in dev mode.")
+
+
+def _action_variables(action: object) -> dict[str, str]:
+    if isinstance(action, str):
+        return {}
+    return dict(getattr(action, "variables", {}) or {})
+
+
+def public_config(config: SiteConfig) -> SiteConfig:
+    return SiteConfig(
+        site=config.site,
+        vms={
+            vm_name: VMConfig(
+                ip="",
+                user="",
+                port=0,
+                password=None,
+                key=None,
+                services={
+                    service_name: ServiceConfig(
+                        location="",
+                        use_sudo=False,
+                        actions={
+                            action_name: ActionConfig(script="", variables=_action_variables(action))
+                            for action_name, action in service.actions.items()
+                        },
+                    )
+                    for service_name, service in vm.services.items()
+                },
+            )
+            for vm_name, vm in config.vms.items()
+        },
+    )
+
+
+def visible_config(config: SiteConfig) -> SiteConfig:
+    if is_dev_mode():
+        return config
+    return public_config(config)
+
+
 async def _send_ws_error(websocket: WebSocket, message: str) -> None:
     with contextlib.suppress(RuntimeError, WebSocketDisconnect):
         await websocket.send_json({"type": "error", "message": message})
@@ -133,6 +190,57 @@ def health() -> dict[str, str]:
 
 
 @app.get(
+    "/api/mode",
+    summary="Get runtime feature mode",
+    responses={
+        200: {
+            "description": "Current runtime mode",
+            "content": {
+                "application/json": {
+                    "example": {"dev": False, "mode": "standard"},
+                }
+            },
+        }
+    },
+)
+def get_mode() -> dict[str, object]:
+    return current_mode()
+
+
+@app.put(
+    "/api/mode",
+    summary="Switch runtime feature mode",
+    responses={
+        200: {
+            "description": "Current runtime mode after switching",
+            "content": {
+                "application/json": {
+                    "example": {"dev": True, "mode": "dev"},
+                }
+            },
+        }
+    },
+)
+def set_mode(
+    dev: Annotated[
+        bool,
+        Body(
+            embed=True,
+            description="true enables dev mode; false switches back to standard mode.",
+            openapi_examples={
+                "dev": {"summary": "Enable dev mode", "value": {"dev": True}},
+                "standard": {"summary": "Enable standard mode", "value": {"dev": False}},
+            },
+        ),
+    ]
+) -> dict[str, object]:
+    os.environ[DEV_MODE_ENV] = "1" if dev else "0"
+    if not dev:
+        close_sftp_pool()
+    return current_mode()
+
+
+@app.get(
     "/api/version",
     summary="Get frontend and backend version hashes",
     responses={
@@ -157,6 +265,7 @@ def version() -> dict[str, str]:
 
 @app.get("/api/debug/connections", summary="List active SSH and pooled SFTP connections")
 def debug_connections() -> dict[str, list[dict[str, object]]]:
+    require_dev_mode()
     return {
         "ssh": list_connections(),
         "sftp": list_sftp_pool_connections(),
@@ -165,16 +274,19 @@ def debug_connections() -> dict[str, list[dict[str, object]]]:
 
 @app.post("/api/debug/connections/ssh/{connection_id}/close", summary="Close one active SSH/action connection")
 def debug_close_ssh_connection(connection_id: str) -> dict[str, object]:
+    require_dev_mode()
     return {"closed": close_connection(connection_id)}
 
 
 @app.post("/api/debug/connections/sftp/{connection_id}/close", summary="Close one pooled SFTP connection")
 def debug_close_sftp_connection(connection_id: str) -> dict[str, object]:
+    require_dev_mode()
     return {"closed": close_sftp_pool_connection(connection_id)}
 
 
 @app.post("/api/debug/connections/close-all", summary="Close all debug-managed SSH and SFTP connections")
 def debug_close_all_connections() -> dict[str, object]:
+    require_dev_mode()
     closed_ssh = close_all_connections()
     close_sftp_pool()
     return {"closed_ssh": closed_ssh, "closed_sftp_pool": True}
@@ -220,7 +332,10 @@ def list_configs() -> list[ConfigSummary]:
     },
 )
 def get_combined_configs() -> CombinedConfigsResponse:
-    return CombinedConfigsResponse(configs=config_store.load_all_configs())
+    configs = config_store.load_all_configs()
+    if not is_dev_mode():
+        configs = {site: public_config(config) for site, config in configs.items()}
+    return CombinedConfigsResponse(configs=configs)
 
 
 @app.get(
@@ -240,7 +355,7 @@ def get_combined_configs() -> CombinedConfigsResponse:
 )
 def get_config(site: Annotated[str, ApiPath(min_length=1, description="Site name", example="demo-site")]) -> SiteConfig:
     try:
-        return config_store.load_config(site)
+        return visible_config(config_store.load_config(site))
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -274,6 +389,7 @@ def put_config(
         ),
     ],
 ) -> SiteConfig:
+    require_dev_mode()
     if site != config.site:
         raise HTTPException(status_code=400, detail="path site must match config.site")
     try:
@@ -310,6 +426,7 @@ def create_config(
         ),
     ]
 ) -> SiteConfig:
+    require_dev_mode()
     try:
         return config_store.save_config(config)
     except config_store.ConfigStoreError as exc:
@@ -331,6 +448,7 @@ def create_config(
     },
 )
 def delete_config(site: Annotated[str, ApiPath(min_length=1, description="Site name", example="demo-site")]) -> dict[str, str]:
+    require_dev_mode()
     try:
         config_store.delete_config(site)
     except FileNotFoundError as exc:
@@ -381,6 +499,7 @@ async def sftp_list(
         ),
     ]
 ) -> list[SftpEntry]:
+    require_dev_mode()
     try:
         return await asyncio.to_thread(list_remote_path, request.site, request.vm, request.path)
     except (FileNotFoundError, KeyError) as exc:
@@ -421,6 +540,7 @@ def sftp_download(
         ),
     ]
 ) -> StreamingResponse:
+    require_dev_mode()
     try:
         filename, size, chunks = open_remote_file_download(
             request.site,
@@ -463,6 +583,7 @@ async def sftp_upload(
     remote_dir: Annotated[str, Query(min_length=1, description="Target remote directory", example="/etc/nginx")],
     filename: Annotated[str, Query(min_length=1, description="Target file name", example="nginx.conf")],
 ) -> Dict[str, Union[int, str]]:
+    require_dev_mode()
     source = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
     try:
         async for chunk in request.stream():
@@ -513,6 +634,7 @@ def sftp_rename(
         ),
     ]
 ) -> dict[str, str]:
+    require_dev_mode()
     try:
         new_path = rename_remote_path(request.site, request.vm, request.remote_path, request.new_name)
     except (FileNotFoundError, KeyError) as exc:
@@ -564,6 +686,7 @@ async def remote_file_read(
         ),
     ]
 ) -> RemoteFileContent:
+    require_dev_mode()
     try:
         path, content, size, modified_at, is_utf8, requires_confirmation, preview_bytes_hex, preview_text = await asyncio.to_thread(
             read_remote_text_file,
@@ -628,6 +751,7 @@ async def remote_file_save(
         ),
     ]
 ) -> RemoteFileSaveResult:
+    require_dev_mode()
     try:
         path, backup_path, size = await asyncio.to_thread(
             save_remote_text_file,
@@ -683,6 +807,7 @@ async def remote_file_diff(
         ),
     ]
 ) -> RemoteFileDiffResult:
+    require_dev_mode()
     try:
         left_path, right_path, diff = await asyncio.to_thread(
             diff_remote_text_files,
@@ -738,6 +863,7 @@ async def remote_file_diff_content(
         ),
     ]
 ) -> RemoteFileDiffResult:
+    require_dev_mode()
     try:
         left_path, right_path, diff = await asyncio.to_thread(
             diff_remote_text_with_content,
@@ -764,7 +890,15 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
         variables = json.loads(raw_variables)
         if not isinstance(variables, dict):
             variables = {}
-        await stream_action(websocket, site, vm, service, action, {str(k): str(v) for k, v in variables.items()})
+        await stream_action(
+            websocket,
+            site,
+            vm,
+            service,
+            action,
+            {str(k): str(v) for k, v in variables.items()},
+            reveal_command=is_dev_mode(),
+        )
     except WebSocketDisconnect:
         return
     except json.JSONDecodeError as exc:
@@ -783,6 +917,10 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
 @app.websocket("/ws/shell/{site}/{vm}/{service}")
 async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> None:
     await websocket.accept()
+    if not is_dev_mode():
+        await _send_ws_error(websocket, "SSH shell is only available in dev mode.")
+        await websocket.close()
+        return
     try:
         await stream_service_shell(websocket, site, vm, service)
     except WebSocketDisconnect:
@@ -801,6 +939,10 @@ async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> No
 @app.websocket("/ws/shell/{site}/{vm}")
 async def vm_shell_ws(websocket: WebSocket, site: str, vm: str) -> None:
     await websocket.accept()
+    if not is_dev_mode():
+        await _send_ws_error(websocket, "SSH shell is only available in dev mode.")
+        await websocket.close()
+        return
     try:
         await stream_vm_shell(websocket, site, vm)
     except WebSocketDisconnect:

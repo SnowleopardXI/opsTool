@@ -3,6 +3,7 @@ import type { Selection, SiteConfig, VMConfig } from "../types";
 interface Props {
 	config?: SiteConfig;
 	selection: Selection;
+	devMode: boolean;
 	onChange: (config: SiteConfig) => void;
 	onOpenService: (selection: Required<Pick<Selection, "site" | "vm" | "service">>) => void;
 	onRenameVm: (oldName: string, newName: string) => void;
@@ -14,6 +15,7 @@ interface Props {
 export function VmDetail({
 	config,
 	selection,
+	devMode,
 	onChange,
 	onOpenService,
 	onRenameVm,
@@ -101,63 +103,73 @@ export function VmDetail({
 		<section className="panel detail-panel">
 			<div className="panel-title">
 				VM: {currentVmName}
-				<div className="title-actions">
-					<span className="service-context">{currentConfig.site}</span>
-					<button type="button" className="small-button" onClick={renameVm}>
-						Rename
-					</button>
-					<button type="button" className="small-button danger" onClick={() => onDeleteVm(currentVmName)}>
-						Delete
-					</button>
-				</div>
-			</div>
-
-			<div className="form-grid">
-				<label>
-					Site
-					<input value={currentConfig.site} readOnly />
-				</label>
-				<label>
-					VM IP
-					<input value={currentVm.ip} onChange={(event) => updateVm("ip", event.target.value)} />
-				</label>
-				<label>
-					SSH Port
-					<input type="number" value={currentVm.port} onChange={(event) => updateVm("port", Number(event.target.value))} />
-				</label>
-				<label>
-					SSH User
-					<input value={currentVm.user} onChange={(event) => updateVm("user", event.target.value)} />
-				</label>
-				<label>
-					Password
-					<input type="password" value={currentVm.password ?? ""} onChange={(event) => updateVm("password", event.target.value)} />
-				</label>
-				<label className="full-width">
-					SSH Key
-					<div className="key-upload-row">
-						<span className={currentVm.key ? "key-status configured" : "key-status"}>
-							{currentVm.key ? "Configured" : "Not Configured"}
-						</span>
-						<input
-							type="file"
-							onChange={(event) => {
-								void uploadVmKey(event.target.files?.[0]);
-								event.target.value = "";
-							}}
-						/>
-						<button type="button" onClick={() => updateVm("key", "")} disabled={!currentVm.key}>
-							Clear Key
+				{devMode ? (
+					<div className="title-actions">
+						<span className="service-context">{currentConfig.site}</span>
+						<button type="button" className="small-button" onClick={renameVm}>
+							Rename
+						</button>
+						<button type="button" className="small-button danger" onClick={() => onDeleteVm(currentVmName)}>
+							Delete
 						</button>
 					</div>
-				</label>
+				) : (
+					<div className="title-actions">
+						<span className="service-context">{currentConfig.site}</span>
+					</div>
+				)}
 			</div>
+
+			{devMode ? (
+				<div className="form-grid">
+					<label>
+						Site
+						<input value={currentConfig.site} readOnly />
+					</label>
+					<label>
+						VM IP
+						<input value={currentVm.ip} onChange={(event) => updateVm("ip", event.target.value)} />
+					</label>
+					<label>
+						SSH Port
+						<input type="number" value={currentVm.port} onChange={(event) => updateVm("port", Number(event.target.value))} />
+					</label>
+					<label>
+						SSH User
+						<input value={currentVm.user} onChange={(event) => updateVm("user", event.target.value)} />
+					</label>
+					<label>
+						Password
+						<input type="password" value={currentVm.password ?? ""} onChange={(event) => updateVm("password", event.target.value)} />
+					</label>
+					<label className="full-width">
+						SSH Key
+						<div className="key-upload-row">
+							<span className={currentVm.key ? "key-status configured" : "key-status"}>
+								{currentVm.key ? "Configured" : "Not Configured"}
+							</span>
+							<input
+								type="file"
+								onChange={(event) => {
+									void uploadVmKey(event.target.files?.[0]);
+									event.target.value = "";
+								}}
+							/>
+							<button type="button" onClick={() => updateVm("key", "")} disabled={!currentVm.key}>
+								Clear Key
+							</button>
+						</div>
+					</label>
+				</div>
+			) : null}
 
 			<div className="subsection-title tab-section-title">
 				Services
-				<button type="button" className="small-button" onClick={addService}>
-					+ Service
-				</button>
+				{devMode ? (
+					<button type="button" className="small-button" onClick={addService}>
+						+ Service
+					</button>
+				) : null}
 			</div>
 			<div className="summary-list">
 				{Object.entries(currentVm.services).length > 0 ? (
@@ -165,14 +177,18 @@ export function VmDetail({
 						<div className="summary-row" key={serviceName}>
 							<button className="summary-main" onClick={() => onOpenService({ site: currentConfig.site, vm: currentVmName, service: serviceName })}>
 								<span>Service: {serviceName}</span>
-								<small>{service.location}</small>
+								{devMode ? <small>{service.location}</small> : null}
 							</button>
-							<button type="button" className="small-button" onClick={() => renameService(serviceName)}>
-								Rename
-							</button>
-							<button type="button" className="small-button danger" onClick={() => deleteService(serviceName)}>
-								Delete
-							</button>
+							{devMode ? (
+								<>
+									<button type="button" className="small-button" onClick={() => renameService(serviceName)}>
+										Rename
+									</button>
+									<button type="button" className="small-button danger" onClick={() => deleteService(serviceName)}>
+										Delete
+									</button>
+								</>
+							) : null}
 						</div>
 					))
 				) : (

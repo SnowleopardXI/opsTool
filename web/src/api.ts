@@ -1,4 +1,4 @@
-import type { ConfigSummary, SftpEntry, SiteConfig, VersionInfo } from "./types";
+import type { ConfigSummary, ModeInfo, SftpEntry, SiteConfig, VersionInfo } from "./types";
 
 export interface SftpTransferProgress {
   loaded: number;
@@ -101,6 +101,10 @@ export function listConfigs(): Promise<ConfigSummary[]> {
 
 export function getVersion(): Promise<VersionInfo> {
   return request<VersionInfo>("/api/version");
+}
+
+export function getMode(): Promise<ModeInfo> {
+  return request<ModeInfo>("/api/mode");
 }
 
 export function getDebugConnections(): Promise<DebugConnectionsResponse> {

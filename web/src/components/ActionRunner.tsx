@@ -10,6 +10,7 @@ import type { Selection, SiteConfig } from "../types";
 interface Props {
   config?: SiteConfig;
   selection: Selection;
+  devMode: boolean;
   onSaveConfig: () => Promise<SiteConfig | undefined>;
 }
 
@@ -103,11 +104,12 @@ function formatExitBlock(code: unknown) {
   return `${terminalSection(`SCRIPT FINISHED: EXIT ${exitCode}`)}`;
 }
 
-export function ActionRunner({ config, selection, onSaveConfig }: Props) {
+export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props) {
   const [savingBeforeRun, setSavingBeforeRun] = useState(false);
   const [consoleState, setConsoleState] = useState<ConsoleState>("closed");
   const [consoleMessage, setConsoleMessage] = useState("");
   const [sessionRevision, setSessionRevision] = useState(0);
+  const [runtimeVariables, setRuntimeVariables] = useState<Record<string, Record<string, string>>>({});
   const activeContextKeyRef = useRef<string | null>(null);
   const consoleWindowRef = useRef<Window | null>(null);
   const sessionsRef = useRef<Map<string, ConsoleSession>>(new Map());
@@ -115,8 +117,8 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
   const selectedService = selection.vm && selection.service ? config?.vms[selection.vm]?.services[selection.service] : undefined;
   const selectedAction = selectedService && selection.action ? selectedService.actions[selection.action] : undefined;
   const canRun = Boolean(config && selection.vm && selection.service && selection.action && selectedAction !== undefined);
-  const canOpenVmShell = Boolean(config && selection.vm && config.vms[selection.vm]);
-  const canOpenServiceShell = Boolean(config && selection.vm && selection.service && selectedService);
+  const canOpenVmShell = Boolean(devMode && config && selection.vm && config.vms[selection.vm]);
+  const canOpenServiceShell = Boolean(devMode && config && selection.vm && selection.service && selectedService);
 
   useEffect(() => {
     return () => {
@@ -132,6 +134,10 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
           : getConsoleContextKey("service", config.site, selection.vm, selection.service)
         : getConsoleContextKey("vm", config.site, selection.vm)
       : null;
+
+  const selectedActionDefaults = selectedAction ? getActionVariables(selectedAction) : {};
+  const selectedRuntimeVariables =
+    selectedContextKey && canRun ? (runtimeVariables[selectedContextKey] ?? selectedActionDefaults) : {};
 
   useEffect(() => {
     if (!selectedContextKey) {
@@ -149,11 +155,32 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
     setConsoleState("closed");
   }, [selectedContextKey, sessionRevision]);
 
+  useEffect(() => {
+    if (!selectedContextKey || !canRun) return;
+    const defaults = selectedActionDefaults;
+    setRuntimeVariables((current) => {
+      const existing = current[selectedContextKey] ?? {};
+      const next = Object.fromEntries(Object.entries(defaults).map(([name, value]) => [name, existing[name] ?? value]));
+      return { ...current, [selectedContextKey]: next };
+    });
+  }, [selectedContextKey, canRun, selectedAction]);
+
   const selectedSession = selectedContextKey ? sessionsRef.current.get(selectedContextKey) : undefined;
   const selectedActionRunning = Boolean(selectedContextKey && selectedSession?.state === "running");
   const activeSession = getActiveSession();
   const activeRunning = activeSession?.state === "running";
   const runButtonText = savingBeforeRun ? "Saving..." : selectedActionRunning ? "Running" : "Run in Console";
+
+  function updateRuntimeVariable(name: string, value: string) {
+    if (!selectedContextKey) return;
+    setRuntimeVariables((current) => ({
+      ...current,
+      [selectedContextKey]: {
+        ...(current[selectedContextKey] ?? selectedActionDefaults),
+        [name]: value,
+      },
+    }));
+  }
 
   function getActiveSession() {
     const contextKey = activeContextKeyRef.current;
@@ -680,13 +707,16 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
   async function run() {
     if (!config || !selection.vm || !selection.service || !selection.action || selectedAction === undefined || selectedActionRunning || savingBeforeRun) return;
 
-    setSavingBeforeRun(true);
-    setConsoleMessage("Saving config before running action...");
-    const savedConfig = await onSaveConfig().catch((error) => {
-      setConsoleMessage(error instanceof Error ? error.message : String(error));
-      return undefined;
-    });
-    setSavingBeforeRun(false);
+    let savedConfig: SiteConfig | undefined = config;
+    if (devMode) {
+      setSavingBeforeRun(true);
+      setConsoleMessage("Saving config before running action...");
+      savedConfig = await onSaveConfig().catch((error) => {
+        setConsoleMessage(error instanceof Error ? error.message : String(error));
+        return undefined;
+      });
+      setSavingBeforeRun(false);
+    }
 
     if (!savedConfig) {
       setConsoleMessage("Config save failed. Action was not started.");
@@ -699,7 +729,7 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
       return;
     }
 
-    const variables = getActionVariables(savedAction);
+    const variables = { ...getActionVariables(savedAction), ...selectedRuntimeVariables };
     const actionTitle = `${savedConfig.site} / ${selection.vm} / ${selection.service} / ${selection.action}`;
     const contextKey = getConsoleContextKey("action", savedConfig.site, selection.vm, selection.service, selection.action);
     const existingSession = sessionsRef.current.get(contextKey);
@@ -718,7 +748,7 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
     writeTerminal(`Starting ${actionTitle}\r\n`, session);
 
     setSessionState(contextKey, "running");
-    setConsoleMessage("Config saved. Action is running in the console window.");
+    setConsoleMessage(devMode ? "Config saved. Action is running in the console window." : "Action is running in the console window.");
     const socket = executionSocket(savedConfig.site, selection.vm, selection.service, selection.action, variables);
     attachSocket(socket, contextKey, "Action connection closed.");
   }
@@ -798,16 +828,33 @@ export function ActionRunner({ config, selection, onSaveConfig }: Props) {
               : "Select a VM, service, or action to open SSH."}
       </p>
       <p className="muted">Console: {consoleStateText[consoleState]}</p>
+      {canRun && Object.keys(selectedRuntimeVariables).length > 0 ? (
+        <div className="variable-editor action-variable-editor">
+          <div className="subsection-title">Action Variables</div>
+          <div className="variable-list">
+            {Object.entries(selectedRuntimeVariables).map(([name, value]) => (
+              <label className="variable-row" key={name}>
+                <span className="variable-name">{name}</span>
+                <input value={value} onChange={(event) => updateRuntimeVariable(name, event.target.value)} />
+              </label>
+            ))}
+          </div>
+        </div>
+      ) : null}
       <div className="button-row">
         <button className="primary" disabled={!canRun || selectedActionRunning || savingBeforeRun} onClick={run}>
           {runButtonText}
         </button>
-        <button disabled={!canOpenServiceShell || savingBeforeRun} onClick={openServiceSsh}>
-          Open Service SSH
-        </button>
-        <button disabled={!canOpenVmShell || canOpenServiceShell || savingBeforeRun} onClick={openVmSsh}>
-          Open VM SSH
-        </button>
+        {devMode ? (
+          <>
+            <button disabled={!canOpenServiceShell || savingBeforeRun} onClick={openServiceSsh}>
+              Open Service SSH
+            </button>
+            <button disabled={!canOpenVmShell || canOpenServiceShell || savingBeforeRun} onClick={openVmSsh}>
+              Open VM SSH
+            </button>
+          </>
+        ) : null}
         <button disabled={!activeRunning} onClick={interrupt}>
           Send Ctrl+C
         </button>

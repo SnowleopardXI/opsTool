@@ -7,6 +7,7 @@ import {
   deleteConfig,
   getConfig,
   getDebugConnections,
+  getMode,
   getVersion,
   listConfigs,
   saveConfig,
@@ -18,7 +19,7 @@ import { ServiceDetail } from "./components/ServiceDetail";
 import { SiteDetail } from "./components/SiteDetail";
 import { VmDetail } from "./components/VmDetail";
 import type { DebugConnection, DebugConnectionsResponse } from "./api";
-import type { ConfigSummary, Selection, SiteConfig, VersionInfo } from "./types";
+import type { ConfigSummary, ModeInfo, Selection, SiteConfig, VersionInfo } from "./types";
 
 type AppTabKind = "site" | "vm" | "service";
 type ThemeMode = "light" | "dark";
@@ -127,6 +128,7 @@ export function App() {
   const [theme, setTheme] = useState<ThemeMode>(loadStoredTheme);
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState("");
+  const [modeInfo, setModeInfo] = useState<ModeInfo>();
   const [versionInfo, setVersionInfo] = useState<VersionInfo>();
   const [versionOpen, setVersionOpen] = useState(false);
   const [versionLoading, setVersionLoading] = useState(false);
@@ -136,6 +138,7 @@ export function App() {
 
   const activeTab = tabs.find((tab) => tab.key === activeTabKey);
   const activeSelection: Selection = activeTab?.selection ?? selection;
+  const devMode = modeInfo?.dev ?? false;
   const displayedFrontendHash = FRONTEND_HASH || versionInfo?.frontend_hash || "dev";
   const displayedBuildTime = FRONTEND_BUILD_TIME || versionInfo?.build_time || "unknown";
 
@@ -209,6 +212,7 @@ export function App() {
 
   async function saveCurrentConfig(): Promise<SiteConfig | undefined> {
     if (!config) return undefined;
+    if (!devMode) return config;
     setError("");
     try {
       const saved = await saveConfig(config);
@@ -626,6 +630,7 @@ export function App() {
           config={config}
           selection={selection}
           expanded={homeExpanded}
+          devMode={devMode}
           onCreateSite={createSite}
           onExpandSite={expandSiteOnHome}
           onToggleExpanded={toggleHomeExpanded}
@@ -640,6 +645,7 @@ export function App() {
       return (
         <SiteDetail
           config={config}
+          devMode={devMode}
           onChange={changeConfig}
           onOpenVm={openVmTab}
           onRenameSite={renameCurrentSite}
@@ -656,6 +662,7 @@ export function App() {
           <VmDetail
             config={config}
             selection={activeSelection}
+            devMode={devMode}
             onChange={changeConfig}
             onOpenService={openServiceTab}
             onRenameVm={renameVm}
@@ -672,17 +679,21 @@ export function App() {
         <ServiceDetail
           config={config}
           selection={activeSelection}
+          devMode={devMode}
           onChange={changeConfig}
           onSelectAction={selectAction}
           onRenameService={renameService}
           onDeleteService={deleteService}
         />
-        <RemoteFileEditor config={config} selection={activeSelection} onChange={changeConfig} theme={theme} />
+        {devMode ? <RemoteFileEditor config={config} selection={activeSelection} onChange={changeConfig} theme={theme} /> : null}
       </>
     );
   }
 
   useEffect(() => {
+    getMode()
+      .then(setModeInfo)
+      .catch((err) => setError(err instanceof Error ? err.message : String(err)));
     refreshSummaries()
       .then((items) => {
         const restoredTab = activeTabKey === "home" ? undefined : tabs.find((tab) => tab.key === activeTabKey);
@@ -708,7 +719,7 @@ export function App() {
       <header className="app-header">
         <div>
           <h1>Ops Tool</h1>
-          <p>Maintain JSON configs, run SSH actions, and manage remote files.</p>
+          <p>{devMode ? "Maintain JSON configs, run SSH actions, and manage remote files." : "Run configured actions in standard mode."}</p>
         </div>
         <div className="header-actions">
           <button
@@ -721,16 +732,20 @@ export function App() {
           <button type="button" onClick={() => void openVersionDialog()}>
             Version
           </button>
-          <button type="button" onClick={openConnectionDebugWindow}>
-            Debug
-          </button>
-          <button onClick={reloadCurrentConfig} disabled={!config}>
-            Reload JSON
-          </button>
-          <button className="primary" onClick={saveCurrentConfig} disabled={!config || !dirty}>
-            Save JSON
-          </button>
-          <button onClick={createSite}>New Site</button>
+          {devMode ? (
+            <>
+              <button type="button" onClick={openConnectionDebugWindow}>
+                Debug
+              </button>
+              <button onClick={reloadCurrentConfig} disabled={!config}>
+                Reload JSON
+              </button>
+              <button className="primary" onClick={saveCurrentConfig} disabled={!config || !dirty}>
+                Save JSON
+              </button>
+              <button onClick={createSite}>New Site</button>
+            </>
+          ) : null}
         </div>
       </header>
 
@@ -754,7 +769,7 @@ export function App() {
 
           {renderActiveTab()}
           <div className={activeTabKey === "home" ? "hidden-runner" : ""}>
-            <ActionRunner config={config} selection={activeSelection} onSaveConfig={saveCurrentConfig} />
+            <ActionRunner config={config} selection={activeSelection} devMode={devMode} onSaveConfig={saveCurrentConfig} />
           </div>
         </div>
       </div>

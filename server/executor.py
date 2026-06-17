@@ -80,6 +80,7 @@ async def stream_action(
     service_name: str,
     action_name: str,
     variables: Optional[Dict[str, str]] = None,
+    reveal_command: bool = True,
 ) -> None:
     config = load_config(site)
     vm = config.vms[vm_name]
@@ -127,14 +128,18 @@ async def stream_action(
 
     def publish_connect_progress(message: str) -> None:
         update_connection(debug_connection_id, message=message)
-        publish({"type": "meta", "message": message})
+        publish({"type": "meta", "message": message if reveal_command else "updating SSH connection"})
 
     def run_remote_command() -> None:
         client = None
         channel = None
         try:
-            publish({"type": "command", "location": location, "script": script, "use_sudo": False})
-            publish({"type": "meta", "message": f"connecting to {vm.user}@{vm.ip}:{vm.port}"})
+            if reveal_command:
+                publish({"type": "command", "location": location, "script": script, "use_sudo": False})
+                publish({"type": "meta", "message": f"connecting to {vm.user}@{vm.ip}:{vm.port}"})
+            else:
+                publish({"type": "meta", "message": "action command is hidden in standard mode"})
+                publish({"type": "meta", "message": "connecting to selected VM"})
             client = open_ssh_client(vm, publish_connect_progress)
             channel_ref["client"] = client
 

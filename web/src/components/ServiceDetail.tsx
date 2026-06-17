@@ -6,13 +6,14 @@ import type { Selection, SiteConfig } from "../types";
 interface Props {
   config?: SiteConfig;
   selection: Selection;
+  devMode: boolean;
   onChange: (config: SiteConfig) => void;
   onSelectAction: (selection: Selection) => void;
   onRenameService: (vmName: string, oldName: string, newName: string) => void;
   onDeleteService: (vmName: string, serviceName: string) => void;
 }
 
-export function ServiceDetail({ config, selection, onChange, onSelectAction, onRenameService, onDeleteService }: Props) {
+export function ServiceDetail({ config, selection, devMode, onChange, onSelectAction, onRenameService, onDeleteService }: Props) {
   const [expandedActions, setExpandedActions] = useState<Record<string, boolean>>({});
   const selectedVm = selection.vm ? config?.vms[selection.vm] : undefined;
   const selectedService = selectedVm && selection.service ? selectedVm.services[selection.service] : undefined;
@@ -262,44 +263,52 @@ export function ServiceDetail({ config, selection, onChange, onSelectAction, onR
         Service: {selection.service}
         <div className="title-actions">
           <span className="service-context">{config.site} / {selection.vm}</span>
-          <button type="button" className="small-button" onClick={renameService}>
-            Rename
-          </button>
-          <button type="button" className="small-button danger" onClick={deleteService}>
-            Delete
-          </button>
+          {devMode ? (
+            <>
+              <button type="button" className="small-button" onClick={renameService}>
+                Rename
+              </button>
+              <button type="button" className="small-button danger" onClick={deleteService}>
+                Delete
+              </button>
+            </>
+          ) : null}
         </div>
       </div>
 
-      <div className="service-summary-grid">
-        <label>
-          Site
-          <input value={config.site} readOnly />
-        </label>
-        <label>
-          VM IP
-          <input value={selectedVm.ip} readOnly />
-        </label>
-        <label>
-          Service Location
-          <input value={selectedService.location} onChange={(event) => updateServiceLocation(event.target.value)} />
-        </label>
-        <label className="checkbox-label">
-          <input
-            type="checkbox"
-            checked={Boolean(selectedService.use_sudo)}
-            onChange={(event) => updateServiceUseSudo(event.target.checked)}
-          />
-          Use sudo for remote file saves
-        </label>
-      </div>
+      {devMode ? (
+        <div className="service-summary-grid">
+          <label>
+            Site
+            <input value={config.site} readOnly />
+          </label>
+          <label>
+            VM IP
+            <input value={selectedVm.ip} readOnly />
+          </label>
+          <label>
+            Service Location
+            <input value={selectedService.location} onChange={(event) => updateServiceLocation(event.target.value)} />
+          </label>
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={Boolean(selectedService.use_sudo)}
+              onChange={(event) => updateServiceUseSudo(event.target.checked)}
+            />
+            Use sudo for remote file saves
+          </label>
+        </div>
+      ) : null}
 
       <div className="action-content-list">
         <div className="subsection-title">
           Actions
-          <button type="button" className="small-button" onClick={addAction}>
-            + Action
-          </button>
+          {devMode ? (
+            <button type="button" className="small-button" onClick={addAction}>
+              + Action
+            </button>
+          ) : null}
         </div>
         {Object.keys(selectedService.actions).length > 0 ? (
           Object.entries(selectedService.actions).map(([actionName, action]) => {
@@ -317,14 +326,18 @@ export function ServiceDetail({ config, selection, onChange, onSelectAction, onR
                     <span className="action-title">Action: {actionName}</span>
                     {Object.keys(variables).length > 0 ? <small>{Object.keys(variables).join(", ")}</small> : null}
                   </button>
-                  <button type="button" className="small-button" onClick={() => renameAction(actionName)}>
-                    Rename
-                  </button>
-                  <button type="button" className="small-button danger" onClick={() => deleteAction(actionName)}>
-                    Delete
-                  </button>
+                  {devMode ? (
+                    <>
+                      <button type="button" className="small-button" onClick={() => renameAction(actionName)}>
+                        Rename
+                      </button>
+                      <button type="button" className="small-button danger" onClick={() => deleteAction(actionName)}>
+                        Delete
+                      </button>
+                    </>
+                  ) : null}
                 </div>
-                {expanded ? (
+                {expanded && devMode ? (
                   <div className="action-content-body">
                     <textarea
                       value={getActionScript(action)}
@@ -355,6 +368,23 @@ export function ServiceDetail({ config, selection, onChange, onSelectAction, onR
                               <button type="button" className="small-button danger" onClick={() => deleteActionVariable(actionName, name)}>
                                 Delete
                               </button>
+                            </div>
+                          ))
+                        ) : (
+                          <p className="muted">No variables defined.</p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ) : expanded ? (
+                  <div className="action-content-body">
+                    <div className="variable-editor action-variable-editor">
+                      <div className="subsection-title">Action Variables</div>
+                      <div className="variable-list">
+                        {Object.keys(variables).length > 0 ? (
+                          Object.keys(variables).map((name) => (
+                            <div className="variable-row" key={name}>
+                              <span className="variable-name">{name}</span>
                             </div>
                           ))
                         ) : (
