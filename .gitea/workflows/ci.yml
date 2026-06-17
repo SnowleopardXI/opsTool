@@ -109,6 +109,40 @@ jobs:
           zip -r "$ZIP_NAME" "$PACKAGE_DIR"
           mv "$ZIP_NAME" /output/maintainTool/
 
+
+      - name: Upload zip to Gitea Release
+        env:
+          GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
+          GITEA_URL: http://172.18.0.1:59011
+          OWNER: GlitchGuru
+          REPO: maintainTool
+        run: |
+          cd /output/maintainTool
+
+          ZIP_FILE="$(ls -t *.zip | head -n 1)"
+          TAG_NAME="${ZIP_FILE%.zip}"
+
+          RELEASE_JSON=$(curl -sS -X POST "$GITEA_URL/api/v1/repos/$OWNER/$REPO/releases" \
+            -H "Authorization: token $GITEA_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d "{
+              \"tag_name\": \"$TAG_NAME\",
+              \"target_commitish\": \"main\",
+              \"name\": \"$TAG_NAME\",
+              \"body\": \"Auto release from CI\",
+              \"draft\": false,
+              \"prerelease\": false
+            }")
+
+          RELEASE_ID=$(echo "$RELEASE_JSON" | jq -r '.id')
+
+          curl -sS -X POST \
+            "$GITEA_URL/api/v1/repos/$OWNER/$REPO/releases/$RELEASE_ID/assets?name=$ZIP_FILE" \
+            -H "Authorization: token $GITEA_TOKEN" \
+            -H "Content-Type: multipart/form-data" \
+            -F "attachment=@$ZIP_FILE"
+
+            
       - name: Cleanup
         if: always()
         run: |
