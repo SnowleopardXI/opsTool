@@ -1,4 +1,4 @@
-import type { ConfigSummary, ModeInfo, SftpEntry, SiteConfig, VersionInfo } from "./types";
+import type { ConfigSummary, HealthChecksResponse, ModeInfo, SftpEntry, SiteConfig, VersionInfo } from "./types";
 
 export interface SftpTransferProgress {
   loaded: number;
@@ -125,6 +125,12 @@ export function closeAllDebugConnections(): Promise<{ closed_ssh: number; closed
 
 export function getConfig(site: string): Promise<SiteConfig> {
   return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}`);
+}
+
+export function runHealthChecks(site: string): Promise<HealthChecksResponse> {
+  return request<HealthChecksResponse>(`/api/configs/${encodeURIComponent(site)}/health-checks`, {
+    method: "POST",
+  });
 }
 
 export function saveConfig(config: SiteConfig): Promise<SiteConfig> {

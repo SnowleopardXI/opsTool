@@ -10,6 +10,7 @@ import {
   getMode,
   getVersion,
   listConfigs,
+  runHealthChecks,
   saveConfig,
 } from "./api";
 import { ActionRunner } from "./components/ActionRunner";
@@ -19,7 +20,16 @@ import { ServiceDetail } from "./components/ServiceDetail";
 import { SiteDetail } from "./components/SiteDetail";
 import { VmDetail } from "./components/VmDetail";
 import type { DebugConnection, DebugConnectionsResponse } from "./api";
-import type { ConfigSummary, ModeInfo, Selection, SiteConfig, VersionInfo } from "./types";
+import type {
+  ConfigSummary,
+  ModeInfo,
+  Selection,
+  ServiceHealthResult,
+  ServiceHealthStatus,
+  SiteConfig,
+  VersionInfo,
+  VMHealthResult,
+} from "./types";
 
 type AppTabKind = "site" | "vm" | "service";
 type ThemeMode = "light" | "dark";
@@ -36,6 +46,9 @@ interface AppTab {
   kind: AppTabKind;
   selection: Selection;
 }
+
+type ServiceHealthDisplay = Omit<ServiceHealthResult, "status"> & { status: ServiceHealthStatus };
+type VMHealthDisplay = Omit<VMHealthResult, "status"> & { status: ServiceHealthStatus };
 
 function newSiteConfig(site: string): SiteConfig {
   return {
@@ -92,6 +105,14 @@ function escapeHtml(value: unknown) {
     .replace(/'/g, "&#039;");
 }
 
+function serviceHealthKey(site: string, vm: string, service: string) {
+  return `${site}/${vm}/${service}`;
+}
+
+function vmHealthKey(site: string, vm: string) {
+  return `${site}/${vm}`;
+}
+
 function connectionTitle(connection: DebugConnection) {
   const service = connection.service ? ` / ${connection.service}` : "";
   const action = connection.action ? ` / ${connection.action}` : "";
@@ -129,6 +150,9 @@ export function App() {
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState("");
   const [modeInfo, setModeInfo] = useState<ModeInfo>();
+  const [healthByVm, setHealthByVm] = useState<Record<string, VMHealthDisplay>>({});
+  const [healthByService, setHealthByService] = useState<Record<string, ServiceHealthDisplay>>({});
+  const [healthCheckingSite, setHealthCheckingSite] = useState<string | null>(null);
   const [versionInfo, setVersionInfo] = useState<VersionInfo>();
   const [versionOpen, setVersionOpen] = useState(false);
   const [versionLoading, setVersionLoading] = useState(false);
@@ -182,6 +206,89 @@ export function App() {
     return result;
   }
 
+  async function refreshServiceHealth(targetConfig = config) {
+    if (!targetConfig) return;
+    const site = targetConfig.site;
+    setHealthCheckingSite(site);
+    setHealthByVm((current) => {
+      const next = { ...current };
+      Object.entries(targetConfig.vms).forEach(([vmName, vm]) => {
+        const key = vmHealthKey(site, vmName);
+        if (vm.health_check) {
+          next[key] = {
+            site,
+            vm: vmName,
+            status: "checking",
+            checked_at: new Date().toISOString(),
+            output: "",
+            error: "",
+          };
+        } else if (!next[key]) {
+          next[key] = {
+            site,
+            vm: vmName,
+            status: "unknown",
+            checked_at: "",
+            output: "",
+            error: "",
+          };
+        }
+      });
+      return next;
+    });
+    setHealthByService((current) => {
+      const next = { ...current };
+      Object.entries(targetConfig.vms).forEach(([vmName, vm]) => {
+        Object.entries(vm.services).forEach(([serviceName, service]) => {
+          const key = serviceHealthKey(site, vmName, serviceName);
+          if (service.health_check) {
+            next[key] = {
+              site,
+              vm: vmName,
+              service: serviceName,
+              status: "checking",
+              checked_at: new Date().toISOString(),
+              output: "",
+              error: "",
+            };
+          } else if (!next[key]) {
+            next[key] = {
+              site,
+              vm: vmName,
+              service: serviceName,
+              status: "unknown",
+              checked_at: "",
+              output: "",
+              error: "",
+            };
+          }
+        });
+      });
+      return next;
+    });
+    try {
+      const response = await runHealthChecks(site);
+      setHealthByVm((current) => {
+        const next = { ...current };
+        response.vms.forEach((result) => {
+          next[vmHealthKey(result.site, result.vm)] = result;
+        });
+        return next;
+      });
+      setHealthByService((current) => {
+        const next = { ...current };
+        response.services.forEach((result) => {
+          next[serviceHealthKey(result.site, result.vm, result.service)] = result;
+        });
+        return next;
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setHealthCheckingSite((current) => (current === site ? null : current));
+    }
+  }
+
   async function loadSite(site: string) {
     setError("");
     try {
@@ -189,6 +296,7 @@ export function App() {
       setConfig(next);
       setSelection({ site: next.site });
       setDirty(false);
+      void refreshServiceHealth(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -203,6 +311,7 @@ export function App() {
         setConfig(next);
         setSelection({ site: next.site });
         setDirty(false);
+        void refreshServiceHealth(next);
       }
       setHomeExpanded((current) => ({ ...current, [siteKey]: true }));
     } catch (err) {
@@ -219,6 +328,7 @@ export function App() {
       setConfig(saved);
       setDirty(false);
       refreshSummaries().catch((err) => setError(err instanceof Error ? err.message : String(err)));
+      void refreshServiceHealth(saved);
       return saved;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -420,6 +530,7 @@ export function App() {
     if (config?.site === site) return config;
     const next = await getConfig(site);
     setConfig(next);
+    void refreshServiceHealth(next);
     return next;
   }
 
@@ -631,12 +742,16 @@ export function App() {
           selection={selection}
           expanded={homeExpanded}
           devMode={devMode}
+          healthByVm={healthByVm}
+          healthByService={healthByService}
+          healthChecking={healthCheckingSite === config?.site}
           onCreateSite={createSite}
           onExpandSite={expandSiteOnHome}
           onToggleExpanded={toggleHomeExpanded}
           onOpenSite={openSiteTab}
           onOpenVm={openVmTab}
           onOpenService={openServiceTab}
+          onRefreshHealth={() => void refreshServiceHealth()}
         />
       );
     }
@@ -646,8 +761,11 @@ export function App() {
         <SiteDetail
           config={config}
           devMode={devMode}
+          healthByVm={healthByVm}
+          healthChecking={healthCheckingSite === config?.site}
           onChange={changeConfig}
           onOpenVm={openVmTab}
+          onRefreshHealth={() => void refreshServiceHealth()}
           onRenameSite={renameCurrentSite}
           onDeleteSite={deleteCurrentSite}
           onRenameVm={renameVm}
@@ -663,7 +781,11 @@ export function App() {
             config={config}
             selection={activeSelection}
             devMode={devMode}
+            healthByVm={healthByVm}
+            healthByService={healthByService}
+            healthChecking={healthCheckingSite === config?.site}
             onChange={changeConfig}
+            onRefreshHealth={() => void refreshServiceHealth()}
             onOpenService={openServiceTab}
             onRenameVm={renameVm}
             onDeleteVm={deleteVm}

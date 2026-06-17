@@ -17,10 +17,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import config_store
 from .connection_debug import close_all_connections, close_connection, list_connections
 from .executor import stream_action, stream_service_shell, stream_vm_shell
+from .health_checks import run_site_health_checks
 from .models import (
     ActionConfig,
     CombinedConfigsResponse,
     ConfigSummary,
+    HealthChecksResponse,
+    HealthCheckConfig,
     RemoteFileContent,
     RemoteFileDiffContentRequest,
     RemoteFileDiffRequest,
@@ -71,10 +74,20 @@ SITE_CONFIG_EXAMPLE = {
             "user": "ubuntu",
             "port": 22,
             "password": "",
+            "health_check": {
+                "script": "echo true",
+                "variables": {},
+                "timeout_seconds": 10,
+            },
             "services": {
                 "nginx": {
                     "location": "/srv/nginx",
                     "use_sudo": True,
+                    "health_check": {
+                        "script": "systemctl is-active --quiet nginx",
+                        "variables": {},
+                        "timeout_seconds": 10,
+                    },
                     "actions": {
                         "restart": "sudo systemctl restart nginx",
                         "status": {
@@ -133,10 +146,24 @@ def public_config(config: SiteConfig) -> SiteConfig:
                 port=0,
                 password=None,
                 key=None,
+                health_check=HealthCheckConfig(
+                    script="",
+                    variables=dict(vm.health_check.variables),
+                    timeout_seconds=vm.health_check.timeout_seconds,
+                )
+                if vm.health_check
+                else None,
                 services={
                     service_name: ServiceConfig(
                         location="",
                         use_sudo=False,
+                        health_check=HealthCheckConfig(
+                            script="",
+                            variables=dict(service.health_check.variables),
+                            timeout_seconds=service.health_check.timeout_seconds,
+                        )
+                        if service.health_check
+                        else None,
                         actions={
                             action_name: ActionConfig(script="", variables=_action_variables(action))
                             for action_name, action in service.actions.items()
@@ -362,6 +389,58 @@ def get_config(site: Annotated[str, ApiPath(min_length=1, description="Site name
     try:
         return visible_config(config_store.load_config(site))
     except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/configs/{site}/health-checks",
+    response_model=HealthChecksResponse,
+    summary="Run configured service health checks for one site",
+    responses={
+        200: {
+            "description": "Service health check results",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "vms": [
+                            {
+                                "site": "demo-site",
+                                "vm": "vm-web-01",
+                                "status": "healthy",
+                                "checked_at": "2026-06-17T00:00:00+00:00",
+                                "exit_code": 0,
+                                "duration_seconds": 1,
+                                "output": "true",
+                                "error": "",
+                            }
+                        ],
+                        "services": [
+                            {
+                                "site": "demo-site",
+                                "vm": "vm-web-01",
+                                "service": "nginx",
+                                "status": "healthy",
+                                "checked_at": "2026-06-17T00:00:00+00:00",
+                                "exit_code": 0,
+                                "duration_seconds": 1,
+                                "output": "active",
+                                "error": "",
+                            }
+                        ],
+                    },
+                }
+            },
+        }
+    },
+)
+async def run_health_checks(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name", example="demo-site")],
+) -> HealthChecksResponse:
+    try:
+        return await asyncio.to_thread(run_site_health_checks, site)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 

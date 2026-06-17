@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { getActionScript, getActionVariables, withActionScript, withActionVariables } from "../actionConfig";
-import type { Selection, SiteConfig } from "../types";
+import type { HealthCheckConfig, Selection, SiteConfig } from "../types";
 
 interface Props {
   config?: SiteConfig;
@@ -69,6 +69,73 @@ export function ServiceDetail({ config, selection, devMode, onChange, onSelectAc
         },
       },
     });
+  }
+
+  function updateHealthCheck(healthCheck: HealthCheckConfig | null) {
+    onChange({
+      ...currentConfig,
+      vms: {
+        ...currentConfig.vms,
+        [currentVmName]: {
+          ...currentVm,
+          services: {
+            ...currentVm.services,
+            [currentServiceName]: { ...currentService, health_check: healthCheck },
+          },
+        },
+      },
+    });
+  }
+
+  function enableHealthCheck() {
+    updateHealthCheck(currentService.health_check ?? { script: "true", variables: {}, timeout_seconds: 10 });
+  }
+
+  function updateHealthCheckScript(value: string) {
+    const currentHealthCheck = currentService.health_check ?? { script: "", variables: {}, timeout_seconds: 10 };
+    updateHealthCheck({ ...currentHealthCheck, script: value });
+  }
+
+  function updateHealthCheckTimeout(value: number) {
+    const currentHealthCheck = currentService.health_check ?? { script: "", variables: {}, timeout_seconds: 10 };
+    updateHealthCheck({ ...currentHealthCheck, timeout_seconds: Math.max(1, Math.min(300, value || 1)) });
+  }
+
+  function updateHealthCheckVariables(variables: Record<string, string>) {
+    const currentHealthCheck = currentService.health_check ?? { script: "", variables: {}, timeout_seconds: 10 };
+    updateHealthCheck({ ...currentHealthCheck, variables });
+  }
+
+  function addHealthCheckVariable() {
+    const name = prompt("Variable name");
+    if (!name) return;
+    const variables = currentService.health_check?.variables ?? {};
+    if (variables[name] !== undefined) {
+      alert(`Variable "${name}" already exists.`);
+      return;
+    }
+    updateHealthCheckVariables({ ...variables, [name]: "" });
+  }
+
+  function renameHealthCheckVariable(oldName: string) {
+    const newName = prompt("New variable name", oldName);
+    if (!newName || newName === oldName) return;
+    const variables = currentService.health_check?.variables ?? {};
+    if (variables[newName] !== undefined) {
+      alert(`Variable "${newName}" already exists.`);
+      return;
+    }
+    const { [oldName]: value, ...remaining } = variables;
+    updateHealthCheckVariables({ ...remaining, [newName]: value });
+  }
+
+  function updateHealthCheckVariableDefault(name: string, value: string) {
+    updateHealthCheckVariables({ ...(currentService.health_check?.variables ?? {}), [name]: value });
+  }
+
+  function deleteHealthCheckVariable(name: string) {
+    const { [name]: _deleted, ...remaining } = currentService.health_check?.variables ?? {};
+    updateHealthCheckVariables(remaining);
   }
 
   function updateActionScript(actionName: string, value: string) {
@@ -277,28 +344,99 @@ export function ServiceDetail({ config, selection, devMode, onChange, onSelectAc
       </div>
 
       {devMode ? (
-        <div className="service-summary-grid">
-          <label>
-            Site
-            <input value={config.site} readOnly />
-          </label>
-          <label>
-            VM IP
-            <input value={selectedVm.ip} readOnly />
-          </label>
-          <label>
-            Service Location
-            <input value={selectedService.location} onChange={(event) => updateServiceLocation(event.target.value)} />
-          </label>
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={Boolean(selectedService.use_sudo)}
-              onChange={(event) => updateServiceUseSudo(event.target.checked)}
-            />
-            Use sudo for remote file saves
-          </label>
-        </div>
+        <>
+          <div className="service-summary-grid">
+            <label>
+              Site
+              <input value={config.site} readOnly />
+            </label>
+            <label>
+              VM IP
+              <input value={selectedVm.ip} readOnly />
+            </label>
+            <label>
+              Service Location
+              <input value={selectedService.location} onChange={(event) => updateServiceLocation(event.target.value)} />
+            </label>
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={Boolean(selectedService.use_sudo)}
+                onChange={(event) => updateServiceUseSudo(event.target.checked)}
+              />
+              Use sudo for remote file saves
+            </label>
+          </div>
+
+          <div className="health-check-editor">
+            <div className="subsection-title">
+              Health Check
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={Boolean(selectedService.health_check)}
+                  onChange={(event) => (event.target.checked ? enableHealthCheck() : updateHealthCheck(null))}
+                />
+                Enabled
+              </label>
+            </div>
+            {selectedService.health_check ? (
+              <div className="health-check-body">
+                <label>
+                  Check Script
+                  <textarea
+                    value={selectedService.health_check.script}
+                    onChange={(event) => updateHealthCheckScript(event.target.value)}
+                    rows={5}
+                    placeholder="curl -fsS http://127.0.0.1:8080/health"
+                  />
+                </label>
+                <label>
+                  Timeout Seconds
+                  <input
+                    type="number"
+                    min={1}
+                    max={300}
+                    value={selectedService.health_check.timeout_seconds}
+                    onChange={(event) => updateHealthCheckTimeout(Number(event.target.value))}
+                  />
+                </label>
+                <div className="variable-editor action-variable-editor">
+                  <div className="subsection-title">
+                    Health Variables
+                    <button type="button" className="small-button" onClick={addHealthCheckVariable}>
+                      + Variable
+                    </button>
+                  </div>
+                  <p className="muted">Use variables in scripts with placeholders like {"{{port}}"}.</p>
+                  <div className="variable-list">
+                    {Object.entries(selectedService.health_check.variables).length > 0 ? (
+                      Object.entries(selectedService.health_check.variables).map(([name, value]) => (
+                        <div className="variable-row" key={name}>
+                          <button type="button" className="variable-name" onClick={() => renameHealthCheckVariable(name)}>
+                            {name}
+                          </button>
+                          <input
+                            value={value}
+                            onChange={(event) => updateHealthCheckVariableDefault(name, event.target.value)}
+                            placeholder="Default value"
+                          />
+                          <button type="button" className="small-button danger" onClick={() => deleteHealthCheckVariable(name)}>
+                            Delete
+                          </button>
+                        </div>
+                      ))
+                    ) : (
+                      <p className="muted">No variables defined.</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <p className="muted">No health check configured.</p>
+            )}
+          </div>
+        </>
       ) : null}
 
       <div className="action-content-list">

@@ -10,9 +10,16 @@ class ActionConfig(BaseModel):
     variables: Dict[str, str] = Field(default_factory=dict)
 
 
+class HealthCheckConfig(BaseModel):
+    script: str = ""
+    variables: Dict[str, str] = Field(default_factory=dict)
+    timeout_seconds: int = Field(default=10, ge=1, le=300)
+
+
 class ServiceConfig(BaseModel):
     location: str = Field(default=".", description="Remote working directory for actions")
     use_sudo: bool = Field(default=False, description="Save remote files through sudo")
+    health_check: Optional[HealthCheckConfig] = None
     actions: Dict[str, Union[str, ActionConfig]] = Field(default_factory=dict)
 
 
@@ -22,6 +29,7 @@ class VMConfig(BaseModel):
     port: int = 22
     password: Optional[str] = None
     key: Optional[str] = None
+    health_check: Optional[HealthCheckConfig] = None
     services: Dict[str, ServiceConfig] = Field(default_factory=dict)
 
 
@@ -46,6 +54,34 @@ class ExecuteRequest(BaseModel):
     vm: str
     service: str
     action: str
+
+
+class ServiceHealthResult(BaseModel):
+    site: str
+    vm: str
+    service: str
+    status: str
+    checked_at: str
+    exit_code: Optional[int] = None
+    duration_seconds: Optional[int] = None
+    output: str = ""
+    error: str = ""
+
+
+class VMHealthResult(BaseModel):
+    site: str
+    vm: str
+    status: str
+    checked_at: str
+    exit_code: Optional[int] = None
+    duration_seconds: Optional[int] = None
+    output: str = ""
+    error: str = ""
+
+
+class HealthChecksResponse(BaseModel):
+    vms: list[VMHealthResult] = Field(default_factory=list)
+    services: list[ServiceHealthResult] = Field(default_factory=list)
 
 
 class SftpListRequest(BaseModel):
