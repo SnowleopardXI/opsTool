@@ -194,6 +194,68 @@ def _run_vm_health_checks(
             client.close()
 
 
+def _run_named_vm_health_checks(site: str, vm_name: str, vm: VMConfig, checked_at: str) -> HealthChecksResponse:
+    checks: list[tuple[str, str, str, int]] = []
+    vm_results: list[VMHealthResult] = []
+    service_results: list[ServiceHealthResult] = []
+
+    vm_health_check = vm.health_check
+    if vm_health_check and vm_health_check.script.strip():
+        script = _render_script(vm_health_check.script, vm_health_check.variables, {})
+        checks.append((VM_CHECK_NAME, ".", script, vm_health_check.timeout_seconds))
+    else:
+        vm_results.append(_vm_health_result(site, vm_name, "unknown", checked_at=checked_at))
+
+    for service_name, service in vm.services.items():
+        health_check = service.health_check
+        if not health_check or not health_check.script.strip():
+            service_results.append(_health_result(site, vm_name, service_name, "unknown", checked_at=checked_at))
+            continue
+        script = _render_script(health_check.script, health_check.variables, {})
+        checks.append((service_name, service.location or ".", script, health_check.timeout_seconds))
+
+    parsed = _run_vm_health_checks(vm, checks)
+    if VM_CHECK_NAME in parsed:
+        result = parsed[VM_CHECK_NAME]
+        vm_results.append(
+            _vm_health_result(
+                site,
+                vm_name,
+                result.status,
+                checked_at=checked_at,
+                exit_code=result.exit_code,
+                duration_seconds=result.duration_seconds,
+                output=result.output,
+                error=result.error,
+            )
+        )
+    for service_name in vm.services:
+        result = parsed.get(service_name)
+        if result is None:
+            continue
+        service_results.append(
+            _health_result(
+                site,
+                vm_name,
+                service_name,
+                result.status,
+                checked_at=checked_at,
+                exit_code=result.exit_code,
+                duration_seconds=result.duration_seconds,
+                output=result.output,
+                error=result.error,
+            )
+        )
+
+    return HealthChecksResponse(vms=vm_results, services=service_results)
+
+
+def run_vm_health_checks(site: str, vm_name: str) -> HealthChecksResponse:
+    config = load_config(site)
+    vm = config.vms[vm_name]
+    return _run_named_vm_health_checks(site, vm_name, vm, _now_iso())
+
+
 def run_site_health_checks(site: str) -> HealthChecksResponse:
     config = load_config(site)
     checked_at = _now_iso()
@@ -201,53 +263,8 @@ def run_site_health_checks(site: str) -> HealthChecksResponse:
     service_results: list[ServiceHealthResult] = []
 
     for vm_name, vm in config.vms.items():
-        checks: list[tuple[str, str, str, int]] = []
-        vm_health_check = vm.health_check
-        if vm_health_check and vm_health_check.script.strip():
-            script = _render_script(vm_health_check.script, vm_health_check.variables, {})
-            checks.append((VM_CHECK_NAME, ".", script, vm_health_check.timeout_seconds))
-        else:
-            vm_results.append(_vm_health_result(site, vm_name, "unknown", checked_at=checked_at))
-
-        for service_name, service in vm.services.items():
-            health_check = service.health_check
-            if not health_check or not health_check.script.strip():
-                service_results.append(_health_result(site, vm_name, service_name, "unknown", checked_at=checked_at))
-                continue
-            script = _render_script(health_check.script, health_check.variables, {})
-            checks.append((service_name, service.location or ".", script, health_check.timeout_seconds))
-
-        parsed = _run_vm_health_checks(vm, checks)
-        if VM_CHECK_NAME in parsed:
-            result = parsed[VM_CHECK_NAME]
-            vm_results.append(
-                _vm_health_result(
-                    site,
-                    vm_name,
-                    result.status,
-                    checked_at=checked_at,
-                    exit_code=result.exit_code,
-                    duration_seconds=result.duration_seconds,
-                    output=result.output,
-                    error=result.error,
-                )
-            )
-        for service_name in vm.services:
-            result = parsed.get(service_name)
-            if result is None:
-                continue
-            service_results.append(
-                _health_result(
-                    site,
-                    vm_name,
-                    service_name,
-                    result.status,
-                    checked_at=checked_at,
-                    exit_code=result.exit_code,
-                    duration_seconds=result.duration_seconds,
-                    output=result.output,
-                    error=result.error,
-                )
-            )
+        response = _run_named_vm_health_checks(site, vm_name, vm, checked_at)
+        vm_results.extend(response.vms)
+        service_results.extend(response.services)
 
     return HealthChecksResponse(vms=vm_results, services=service_results)

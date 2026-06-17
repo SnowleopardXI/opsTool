@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import config_store
 from .connection_debug import close_all_connections, close_connection, list_connections
 from .executor import stream_action, stream_service_shell, stream_vm_shell
-from .health_checks import run_site_health_checks
+from .health_checks import run_site_health_checks, run_vm_health_checks
 from .models import (
     ActionConfig,
     CombinedConfigsResponse,
@@ -49,7 +49,17 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 DIST_DIR = ROOT_DIR / "dist"
 DEV_MODE_ENV = "MAINTAIN_TOOL_DEV_MODE"
 
-app = FastAPI(title="Ops Tool")
+
+@contextlib.asynccontextmanager
+async def lifespan(_app: FastAPI):
+    config_store.ensure_config_dir()
+    try:
+        yield
+    finally:
+        close_sftp_pool()
+
+
+app = FastAPI(title="Ops Tool", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -186,16 +196,6 @@ def visible_config(config: SiteConfig) -> SiteConfig:
 async def _send_ws_error(websocket: WebSocket, message: str) -> None:
     with contextlib.suppress(RuntimeError, WebSocketDisconnect):
         await websocket.send_json({"type": "error", "message": message})
-
-
-@app.on_event("startup")
-def startup() -> None:
-    config_store.ensure_config_dir()
-
-
-@app.on_event("shutdown")
-def shutdown() -> None:
-    close_sftp_pool()
 
 
 @app.get(
@@ -385,7 +385,7 @@ def get_combined_configs() -> CombinedConfigsResponse:
         }
     },
 )
-def get_config(site: Annotated[str, ApiPath(min_length=1, description="Site name", example="demo-site")]) -> SiteConfig:
+def get_config(site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])]) -> SiteConfig:
     try:
         return visible_config(config_store.load_config(site))
     except FileNotFoundError as exc:
@@ -434,10 +434,27 @@ def get_config(site: Annotated[str, ApiPath(min_length=1, description="Site name
     },
 )
 async def run_health_checks(
-    site: Annotated[str, ApiPath(min_length=1, description="Site name", example="demo-site")],
+    site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])],
 ) -> HealthChecksResponse:
     try:
         return await asyncio.to_thread(run_site_health_checks, site)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/configs/{site}/vms/{vm}/health-checks",
+    response_model=HealthChecksResponse,
+    summary="Run configured health checks for one VM and its services",
+)
+async def run_vm_health_check(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])],
+    vm: Annotated[str, ApiPath(min_length=1, description="VM name", examples=["vm-web-01"])],
+) -> HealthChecksResponse:
+    try:
+        return await asyncio.to_thread(run_vm_health_checks, site, vm)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except KeyError as exc:
@@ -460,7 +477,7 @@ async def run_health_checks(
     },
 )
 def put_config(
-    site: Annotated[str, ApiPath(min_length=1, description="Site name", example="demo-site")],
+    site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])],
     config: Annotated[
         SiteConfig,
         Body(
@@ -531,7 +548,7 @@ def create_config(
         }
     },
 )
-def delete_config(site: Annotated[str, ApiPath(min_length=1, description="Site name", example="demo-site")]) -> dict[str, str]:
+def delete_config(site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])]) -> dict[str, str]:
     require_dev_mode()
     try:
         config_store.delete_config(site)
@@ -662,10 +679,10 @@ def sftp_download(
 )
 async def sftp_upload(
     request: Request,
-    site: Annotated[str, Query(min_length=1, description="Site name", example="demo-site")],
-    vm: Annotated[str, Query(min_length=1, description="VM name", example="vm-web-01")],
-    remote_dir: Annotated[str, Query(min_length=1, description="Target remote directory", example="/etc/nginx")],
-    filename: Annotated[str, Query(min_length=1, description="Target file name", example="nginx.conf")],
+    site: Annotated[str, Query(min_length=1, description="Site name", examples=["demo-site"])],
+    vm: Annotated[str, Query(min_length=1, description="VM name", examples=["vm-web-01"])],
+    remote_dir: Annotated[str, Query(min_length=1, description="Target remote directory", examples=["/etc/nginx"])],
+    filename: Annotated[str, Query(min_length=1, description="Target file name", examples=["nginx.conf"])],
 ) -> Dict[str, Union[int, str]]:
     require_dev_mode()
     source = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)

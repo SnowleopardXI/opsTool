@@ -133,6 +133,15 @@ export function runHealthChecks(site: string): Promise<HealthChecksResponse> {
   });
 }
 
+export function runVmHealthChecks(site: string, vm: string): Promise<HealthChecksResponse> {
+  return request<HealthChecksResponse>(
+    `/api/configs/${encodeURIComponent(site)}/vms/${encodeURIComponent(vm)}/health-checks`,
+    {
+      method: "POST",
+    },
+  );
+}
+
 export function saveConfig(config: SiteConfig): Promise<SiteConfig> {
   return request<SiteConfig>(`/api/configs/${encodeURIComponent(config.site)}`, {
     method: "PUT",

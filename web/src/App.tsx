@@ -11,6 +11,7 @@ import {
   getVersion,
   listConfigs,
   runHealthChecks,
+  runVmHealthChecks,
   saveConfig,
 } from "./api";
 import { ActionRunner } from "./components/ActionRunner";
@@ -206,13 +207,15 @@ export function App() {
     return result;
   }
 
-  async function refreshServiceHealth(targetConfig = config) {
+  async function refreshServiceHealth(targetConfig = config, targetVmName?: string) {
     if (!targetConfig) return;
     const site = targetConfig.site;
+    const targetVms = Object.entries(targetConfig.vms).filter(([vmName]) => !targetVmName || vmName === targetVmName);
+    if (targetVmName && targetVms.length === 0) return;
     setHealthCheckingSite(site);
     setHealthByVm((current) => {
       const next = { ...current };
-      Object.entries(targetConfig.vms).forEach(([vmName, vm]) => {
+      targetVms.forEach(([vmName, vm]) => {
         const key = vmHealthKey(site, vmName);
         if (vm.health_check) {
           next[key] = {
@@ -238,7 +241,7 @@ export function App() {
     });
     setHealthByService((current) => {
       const next = { ...current };
-      Object.entries(targetConfig.vms).forEach(([vmName, vm]) => {
+      targetVms.forEach(([vmName, vm]) => {
         Object.entries(vm.services).forEach(([serviceName, service]) => {
           const key = serviceHealthKey(site, vmName, serviceName);
           if (service.health_check) {
@@ -267,7 +270,7 @@ export function App() {
       return next;
     });
     try {
-      const response = await runHealthChecks(site);
+      const response = targetVmName ? await runVmHealthChecks(site, targetVmName) : await runHealthChecks(site);
       setHealthByVm((current) => {
         const next = { ...current };
         response.vms.forEach((result) => {
@@ -296,7 +299,6 @@ export function App() {
       setConfig(next);
       setSelection({ site: next.site });
       setDirty(false);
-      void refreshServiceHealth(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -311,7 +313,6 @@ export function App() {
         setConfig(next);
         setSelection({ site: next.site });
         setDirty(false);
-        void refreshServiceHealth(next);
       }
       setHomeExpanded((current) => ({ ...current, [siteKey]: true }));
     } catch (err) {
@@ -328,7 +329,6 @@ export function App() {
       setConfig(saved);
       setDirty(false);
       refreshSummaries().catch((err) => setError(err instanceof Error ? err.message : String(err)));
-      void refreshServiceHealth(saved);
       return saved;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -530,7 +530,6 @@ export function App() {
     if (config?.site === site) return config;
     const next = await getConfig(site);
     setConfig(next);
-    void refreshServiceHealth(next);
     return next;
   }
 
@@ -785,7 +784,9 @@ export function App() {
             healthByService={healthByService}
             healthChecking={healthCheckingSite === config?.site}
             onChange={changeConfig}
-            onRefreshHealth={() => void refreshServiceHealth()}
+            onRefreshHealth={() => {
+              if (activeSelection.vm) void refreshServiceHealth(config, activeSelection.vm);
+            }}
             onOpenService={openServiceTab}
             onRenameVm={renameVm}
             onDeleteVm={deleteVm}
