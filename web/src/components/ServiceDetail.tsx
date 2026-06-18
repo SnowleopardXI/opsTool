@@ -519,10 +519,14 @@ export function ServiceDetail({ config, selection, devMode, onChange, onSelectAc
                     <div className="variable-editor action-variable-editor">
                       <div className="subsection-title">Action Variables</div>
                       <div className="variable-list">
-                        {Object.keys(variables).length > 0 ? (
-                          Object.keys(variables).map((name) => (
+                        {Object.entries(variables).length > 0 ? (
+                          Object.entries(variables).map(([name, value]) => (
                             <div className="variable-row" key={name}>
                               <span className="variable-name">{name}</span>
+                              <input
+                                value={value}
+                                onChange={(event) => updateActionVariableDefault(actionName, name, event.target.value)}
+                              />
                             </div>
                           ))
                         ) : (

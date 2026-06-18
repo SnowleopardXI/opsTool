@@ -3,6 +3,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import xtermStyles from "@xterm/xterm/css/xterm.css?inline";
 
+import { getActionVariables } from "../actionConfig";
 import { executionSocket, serviceShellSocket, vmShellSocket } from "../api";
 import type { Selection, SiteConfig } from "../types";
 
@@ -703,6 +704,7 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
     }
 
     const actionTitle = `${savedConfig.site} / ${selection.vm} / ${selection.service} / ${selection.action}`;
+    const variables = getActionVariables(savedAction);
     const contextKey = getConsoleContextKey("action", savedConfig.site, selection.vm, selection.service, selection.action);
     const existingSession = sessionsRef.current.get(contextKey);
     if (existingSession?.state === "running") {
@@ -721,7 +723,7 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
 
     setSessionState(contextKey, "running");
     setConsoleMessage(devMode ? "Config saved. Action is running in the console window." : "Action is running in the console window.");
-    const socket = executionSocket(savedConfig.site, selection.vm, selection.service, selection.action);
+    const socket = executionSocket(savedConfig.site, selection.vm, selection.service, selection.action, variables);
     attachSocket(socket, contextKey, "Action connection closed.");
   }
 

@@ -324,9 +324,15 @@ export function executionSocket(
   vm: string,
   service: string,
   action: string,
+  variables: Record<string, string> = {},
 ): WebSocket {
   const parts = [site, vm, service, action].map(encodeURIComponent).join("/");
-  return new WebSocket(`${WS_BASE}/ws/execute/${parts}`);
+  const params = new URLSearchParams();
+  if (Object.keys(variables).length > 0) {
+    params.set("variables", JSON.stringify(variables));
+  }
+  const query = params.toString();
+  return new WebSocket(`${WS_BASE}/ws/execute/${parts}${query ? `?${query}` : ""}`);
 }
 
 export function serviceShellSocket(site: string, vm: string, service: string): WebSocket {

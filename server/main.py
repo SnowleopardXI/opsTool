@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -986,16 +987,23 @@ async def remote_file_diff_content(
 async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, action: str) -> None:
     await websocket.accept()
     try:
+        raw_variables = websocket.query_params.get("variables", "{}")
+        variables = json.loads(raw_variables)
+        if not isinstance(variables, dict):
+            variables = {}
         await stream_action(
             websocket,
             site,
             vm,
             service,
             action,
+            {str(k): str(v) for k, v in variables.items()},
             reveal_command=is_dev_mode(),
         )
     except WebSocketDisconnect:
         return
+    except json.JSONDecodeError as exc:
+        await _send_ws_error(websocket, f"Invalid variables JSON: {exc}")
     except (FileNotFoundError, KeyError) as exc:
         await _send_ws_error(websocket, str(exc))
     except Exception as exc:
