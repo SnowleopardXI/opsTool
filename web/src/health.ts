@@ -1,0 +1,79 @@
+import type {
+  ServiceHealthResult,
+  ServiceHealthStatus,
+  SiteConfig,
+  VMConfig,
+  VMHealthResult,
+} from "./types";
+
+export type HealthDisplayStatus = ServiceHealthStatus | "warning";
+export type ServiceHealthDisplay = Omit<ServiceHealthResult, "status"> & { status: ServiceHealthStatus };
+export type VMHealthDisplay = Omit<VMHealthResult, "status"> & { status: ServiceHealthStatus };
+
+interface VmHealthSummary {
+  status: HealthDisplayStatus;
+  title: string;
+}
+
+function serviceHealthKey(site: string, vm: string, service: string) {
+  return `${site}/${vm}/${service}`;
+}
+
+function serviceProblemLabel(
+  serviceName: string,
+  service: VMConfig["services"][string],
+  health: ServiceHealthDisplay | undefined,
+) {
+  if (!service.health_check) return `${serviceName}（未配置健康检查）`;
+  if (!health || health.status === "unknown") return `${serviceName}（状态未知）`;
+  if (health.status === "checking") return `${serviceName}（检查中）`;
+  if (health.status === "unhealthy") return `${serviceName}（检查失败）`;
+  return null;
+}
+
+export function healthTitle(
+  health: ServiceHealthDisplay | VMHealthDisplay | undefined,
+  hasHealthCheck: boolean,
+) {
+  if (!hasHealthCheck) return "No health check configured";
+  if (!health || health.status === "checking") return "Checking health";
+  if (health.status === "healthy") {
+    return `Healthy${health.duration_seconds !== undefined ? ` in ${health.duration_seconds}s` : ""}`;
+  }
+  if (health.status === "unhealthy") return health.error || health.output || "Health check failed";
+  return "Health unknown";
+}
+
+export function summarizeVmHealth(
+  site: SiteConfig["site"],
+  vmName: string,
+  vm: VMConfig,
+  vmHealth: VMHealthDisplay | undefined,
+  healthByService: Record<string, ServiceHealthDisplay>,
+): VmHealthSummary {
+  const baseStatus = vm.health_check ? vmHealth?.status ?? "unknown" : "unknown";
+  const baseTitle = healthTitle(vmHealth, Boolean(vm.health_check));
+
+  if (baseStatus !== "healthy") {
+    return { status: baseStatus, title: baseTitle };
+  }
+
+  const problemServices = Object.entries(vm.services)
+    .map(([serviceName, service]) =>
+      serviceProblemLabel(
+        serviceName,
+        service,
+        healthByService[serviceHealthKey(site, vmName, serviceName)],
+      ),
+    )
+    .filter((label): label is string => Boolean(label));
+
+  if (problemServices.length === 0) {
+    return { status: "healthy", title: baseTitle };
+  }
+
+  return {
+    status: "warning",
+    title: `VM 检查通过，但以下服务有问题：${problemServices.join("、")}`,
+  };
+}

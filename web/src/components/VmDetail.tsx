@@ -1,4 +1,5 @@
 import type { HealthCheckConfig, Selection, ServiceHealthResult, ServiceHealthStatus, SiteConfig, VMHealthResult } from "../types";
+import { healthTitle, summarizeVmHealth } from "../health";
 
 type EditableVmField = "ip" | "user" | "port" | "password" | "key";
 type ServiceHealthDisplay = Omit<ServiceHealthResult, "status"> & { status: ServiceHealthStatus };
@@ -50,6 +51,13 @@ export function VmDetail({
 	const currentVmName = selection.vm;
 	const currentVm = selectedVm;
 	const currentVmHealth = healthByVm[vmHealthKey(currentConfig.site, currentVmName)];
+	const currentVmHealthSummary = summarizeVmHealth(
+		currentConfig.site,
+		currentVmName,
+		currentVm,
+		currentVmHealth,
+		healthByService,
+	);
 
 	function vmHealthKey(site: string, vm: string) {
 		return `${site}/${vm}`;
@@ -57,14 +65,6 @@ export function VmDetail({
 
 	function serviceHealthKey(site: string, vm: string, service: string) {
 		return `${site}/${vm}/${service}`;
-	}
-
-	function healthTitle(health: ServiceHealthDisplay | VMHealthDisplay | undefined, hasHealthCheck: boolean) {
-		if (!hasHealthCheck) return "No health check configured";
-		if (!health || health.status === "checking") return "Checking health";
-		if (health.status === "healthy") return `Healthy${health.duration_seconds !== undefined ? ` in ${health.duration_seconds}s` : ""}`;
-		if (health.status === "unhealthy") return health.error || health.output || "Health check failed";
-		return "Health unknown";
 	}
 
 	function updateVm(field: EditableVmField, value: string | number) {
@@ -194,9 +194,9 @@ export function VmDetail({
 			<div className="panel-title">
 				<span className="title-health-label">
 					<span
-						className={`service-health-dot inline ${currentVm.health_check ? currentVmHealth?.status ?? "unknown" : "unknown"}`}
-						title={healthTitle(currentVmHealth, Boolean(currentVm.health_check))}
-						aria-label={healthTitle(currentVmHealth, Boolean(currentVm.health_check))}
+						className={`service-health-dot inline ${currentVmHealthSummary.status}`}
+						title={currentVmHealthSummary.title}
+						aria-label={currentVmHealthSummary.title}
 					/>
 					VM: {currentVmName}
 				</span>

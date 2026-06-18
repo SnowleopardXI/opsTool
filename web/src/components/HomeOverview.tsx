@@ -1,4 +1,5 @@
 import type { ConfigSummary, Selection, ServiceHealthResult, ServiceHealthStatus, SiteConfig, VMHealthResult } from "../types";
+import { healthTitle, summarizeVmHealth } from "../health";
 
 type ServiceHealthDisplay = Omit<ServiceHealthResult, "status"> & { status: ServiceHealthStatus };
 type VMHealthDisplay = Omit<VMHealthResult, "status"> & { status: ServiceHealthStatus };
@@ -48,14 +49,6 @@ export function HomeOverview({
 
   function vmHealthKey(site: string, vm: string) {
     return `${site}/${vm}`;
-  }
-
-  function healthTitle(health: ServiceHealthDisplay | VMHealthDisplay | undefined, hasHealthCheck: boolean) {
-    if (!hasHealthCheck) return "No health check configured";
-    if (!health || health.status === "checking") return "Checking health";
-    if (health.status === "healthy") return `Healthy${health.duration_seconds !== undefined ? ` in ${health.duration_seconds}s` : ""}`;
-    if (health.status === "unhealthy") return health.error || health.output || "Health check failed";
-    return "Health unknown";
   }
 
   if (summaries.length === 0) {
@@ -125,8 +118,7 @@ export function HomeOverview({
                     const vmKey = `${siteKey}:vm:${vmName}`;
                     const vmOpen = isOpen(vmKey, false);
                     const vmHealth = healthByVm[vmHealthKey(config.site, vmName)];
-                    const vmHealthStatus = vmHealth?.status ?? "unknown";
-                    const vmHasHealthCheck = Boolean(vm.health_check);
+                    const vmHealthSummary = summarizeVmHealth(config.site, vmName, vm, vmHealth, healthByService);
                     return (
                       <div className="overview-tree-group" key={vmName}>
                         <div
@@ -145,9 +137,9 @@ export function HomeOverview({
                             {vmOpen ? "▾" : "▸"}
                           </button>
                           <span
-                            className={`service-health-dot ${vmHasHealthCheck ? vmHealthStatus : "unknown"}`}
-                            title={healthTitle(vmHealth, vmHasHealthCheck)}
-                            aria-label={healthTitle(vmHealth, vmHasHealthCheck)}
+                            className={`service-health-dot ${vmHealthSummary.status}`}
+                            title={vmHealthSummary.title}
+                            aria-label={vmHealthSummary.title}
                           />
                           <button type="button" className="overview-row-main" onClick={() => onOpenVm({ site: config.site, vm: vmName })}>
                             <span className="overview-main-label">VM: {vmName}</span>

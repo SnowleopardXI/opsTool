@@ -494,6 +494,11 @@ textarea {
   border-color: var(--success-border);
 }
 
+.service-health-dot.warning {
+  background: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 75%, var(--panel-bg));
+}
+
 .title-health-label,
 .summary-label-with-health {
   align-items: center;

@@ -1,3 +1,4 @@
+import { summarizeVmHealth, type ServiceHealthDisplay } from "../health";
 import type { Selection, ServiceHealthStatus, SiteConfig, VMHealthResult } from "../types";
 
 type VMHealthDisplay = Omit<VMHealthResult, "status"> & { status: ServiceHealthStatus };
@@ -6,6 +7,7 @@ interface Props {
   config?: SiteConfig;
   devMode: boolean;
   healthByVm: Record<string, VMHealthDisplay>;
+  healthByService: Record<string, ServiceHealthDisplay>;
   healthChecking: boolean;
   onChange: (config: SiteConfig) => void;
   onOpenVm: (selection: Required<Pick<Selection, "site" | "vm">>) => void;
@@ -20,6 +22,7 @@ export function SiteDetail({
   config,
   devMode,
   healthByVm,
+  healthByService,
   healthChecking,
   onChange,
   onOpenVm,
@@ -42,14 +45,6 @@ export function SiteDetail({
 
   function vmHealthKey(site: string, vm: string) {
     return `${site}/${vm}`;
-  }
-
-  function healthTitle(health: VMHealthDisplay | undefined, hasHealthCheck: boolean) {
-    if (!hasHealthCheck) return "No health check configured";
-    if (!health || health.status === "checking") return "Checking health";
-    if (health.status === "healthy") return `Healthy${health.duration_seconds !== undefined ? ` in ${health.duration_seconds}s` : ""}`;
-    if (health.status === "unhealthy") return health.error || health.output || "Health check failed";
-    return "Health unknown";
   }
 
   function addVm() {
@@ -119,16 +114,15 @@ export function SiteDetail({
         {Object.entries(currentConfig.vms).length > 0 ? (
           Object.entries(currentConfig.vms).map(([vmName, vm]) => {
             const health = healthByVm[vmHealthKey(currentConfig.site, vmName)];
-            const status = health?.status ?? "unknown";
-            const hasHealthCheck = Boolean(vm.health_check);
+            const healthSummary = summarizeVmHealth(currentConfig.site, vmName, vm, health, healthByService);
             return (
               <div className="summary-row" key={vmName}>
                 <button className="summary-main" onClick={() => onOpenVm({ site: currentConfig.site, vm: vmName })}>
                   <span className="summary-label-with-health">
                     <span
-                      className={`service-health-dot inline ${hasHealthCheck ? status : "unknown"}`}
-                      title={healthTitle(health, hasHealthCheck)}
-                      aria-label={healthTitle(health, hasHealthCheck)}
+                      className={`service-health-dot inline ${healthSummary.status}`}
+                      title={healthSummary.title}
+                      aria-label={healthSummary.title}
                     />
                     <span>VM: {vmName}</span>
                   </span>

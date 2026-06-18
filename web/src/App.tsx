@@ -761,6 +761,7 @@ export function App() {
           config={config}
           devMode={devMode}
           healthByVm={healthByVm}
+          healthByService={healthByService}
           healthChecking={healthCheckingSite === config?.site}
           onChange={changeConfig}
           onOpenVm={openVmTab}
