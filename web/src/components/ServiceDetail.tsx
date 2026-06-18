@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { getActionScript, getActionVariables, withActionScript, withActionVariables } from "../actionConfig";
+import { AutoResizeTextarea } from "./AutoResizeTextarea";
 import type { HealthCheckConfig, Selection, SiteConfig } from "../types";
 
 interface Props {
@@ -384,7 +385,7 @@ export function ServiceDetail({ config, selection, devMode, onChange, onSelectAc
               <div className="health-check-body">
                 <label>
                   Check Script
-                  <textarea
+                  <AutoResizeTextarea
                     value={selectedService.health_check.script}
                     onChange={(event) => updateHealthCheckScript(event.target.value)}
                     rows={5}

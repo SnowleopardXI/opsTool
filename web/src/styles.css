@@ -154,6 +154,11 @@ textarea {
   font-family: "SFMono-Regular", Consolas, monospace;
 }
 
+.auto-resize-textarea {
+  overflow: hidden;
+  resize: none;
+}
+
 .app-shell {
   min-height: 100vh;
   padding: 24px;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 
 import {
   closeAllDebugConnections,
@@ -14,9 +14,7 @@ import {
   runVmHealthChecks,
   saveConfig,
 } from "./api";
-import { ActionRunner } from "./components/ActionRunner";
 import { HomeOverview } from "./components/HomeOverview";
-import { RemoteFileEditor } from "./components/RemoteFileEditor";
 import { ServiceDetail } from "./components/ServiceDetail";
 import { SiteDetail } from "./components/SiteDetail";
 import { VmDetail } from "./components/VmDetail";
@@ -34,6 +32,9 @@ import type {
 
 type AppTabKind = "site" | "vm" | "service";
 type ThemeMode = "light" | "dark";
+
+const LazyActionRunner = lazy(() => import("./components/ActionRunner").then((module) => ({ default: module.ActionRunner })));
+const LazyRemoteFileEditor = lazy(() => import("./components/RemoteFileEditor").then((module) => ({ default: module.RemoteFileEditor })));
 
 const TABS_STORAGE_KEY = "maintainTool.tabs";
 const ACTIVE_TAB_STORAGE_KEY = "maintainTool.activeTabKey";
@@ -809,7 +810,11 @@ export function App() {
           onRenameService={renameService}
           onDeleteService={deleteService}
         />
-        {devMode ? <RemoteFileEditor config={config} selection={activeSelection} onChange={changeConfig} theme={theme} /> : null}
+        {devMode ? (
+          <Suspense fallback={<section className="panel"><p className="muted">Loading remote editor...</p></section>}>
+            <LazyRemoteFileEditor config={config} selection={activeSelection} onChange={changeConfig} theme={theme} />
+          </Suspense>
+        ) : null}
       </>
     );
   }
@@ -893,7 +898,9 @@ export function App() {
 
           {renderActiveTab()}
           <div className={activeTabKey === "home" ? "hidden-runner" : ""}>
-            <ActionRunner config={config} selection={activeSelection} devMode={devMode} onSaveConfig={saveCurrentConfig} />
+            <Suspense fallback={<section className="panel"><p className="muted">Loading action runner...</p></section>}>
+              <LazyActionRunner config={config} selection={activeSelection} devMode={devMode} onSaveConfig={saveCurrentConfig} />
+            </Suspense>
           </div>
         </div>
       </div>

@@ -6,6 +6,18 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import CodeMirror from "@uiw/react-codemirror";
+import { css } from "@codemirror/lang-css";
+import { html } from "@codemirror/lang-html";
+import { java } from "@codemirror/lang-java";
+import { javascript } from "@codemirror/lang-javascript";
+import { json } from "@codemirror/lang-json";
+import { python } from "@codemirror/lang-python";
+import { yaml } from "@codemirror/lang-yaml";
+import { StreamLanguage } from "@codemirror/language";
+import { shell } from "@codemirror/legacy-modes/mode/shell";
+import { oneDark } from "@codemirror/theme-one-dark";
+import type { Extension } from "@codemirror/state";
 import { createRoot, type Root } from "react-dom/client";
 
 import {
@@ -49,10 +61,7 @@ interface DiffRow {
 const MAX_BROWSER_OPEN_BYTES = 1 * 1024 * 1024;
 const MIN_FILE_NAME_COLUMN_WIDTH = 180;
 const MAX_FILE_NAME_COLUMN_WIDTH = 560;
-const EDITOR_LINE_HEIGHT = 18;
 const EDITOR_MIN_HEIGHT = 300;
-const EDITOR_HORIZONTAL_PADDING = 24;
-const MONOSPACE_CHAR_WIDTH = 7.25;
 
 type FileSortKey = "name" | "size";
 type SortDirection = "asc" | "desc";
@@ -393,7 +402,19 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         min-height: 0;
         overflow: visible;
       }
-      .file-pane, .edit-pane { align-content: start; display: grid; gap: 10px; min-width: 0; }
+      .file-pane {
+        align-content: start;
+        display: grid;
+        gap: 10px;
+        min-width: 0;
+      }
+      .edit-pane {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        min-height: calc(100vh - 36px);
+        min-width: 0;
+      }
       .file-browser-address { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr) auto auto; }
       .file-list-shell {
         --file-name-column: 220px;
@@ -547,47 +568,52 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         background: var(--field-bg);
         border: 1px solid var(--panel-border);
         border-radius: 6px;
-        display: grid;
-        grid-template-columns: 56px minmax(0, 1fr);
+        flex: 1 1 auto;
         min-height: 300px;
         overflow: hidden;
       }
-      .remote-editor-line-numbers {
+      .remote-file-code-editor {
+        height: 100%;
+      }
+      .remote-file-code-editor .cm-theme,
+      .remote-file-code-editor .cm-editor {
+        height: 100%;
+      }
+      .remote-file-code-editor .cm-editor {
+        background: transparent;
+        border: 0;
+        border-radius: 0;
+        font-size: 12px;
+        min-height: 300px;
+      }
+      .remote-file-code-editor .cm-scroller {
+        font-family: "SFMono-Regular", Consolas, monospace;
+        line-height: 1.5;
+      }
+      .remote-file-code-editor .cm-gutters {
         background: color-mix(in srgb, var(--button-bg) 88%, var(--soft-border));
         border-right: 1px solid var(--panel-border);
         color: var(--muted);
-        font-family: "SFMono-Regular", Consolas, monospace;
-        font-size: 12px;
-        line-height: 1.5;
-        padding: 10px 8px;
-        text-align: right;
-        user-select: none;
       }
-      .remote-editor-line-numbers pre {
-        font: inherit;
-        line-height: inherit;
-        margin: 0;
-        overflow: hidden;
-        white-space: pre;
-      }
-      .remote-file-textarea {
-        border: 0;
-        border-radius: 0;
-        font-family: "SFMono-Regular", Consolas, monospace;
-        font-size: 12px;
-        line-height: 1.5;
-        margin: 0;
-        max-height: none;
-        min-height: 300px;
-        overflow: hidden;
-        overflow-wrap: anywhere;
+      .remote-file-code-editor .cm-content {
         padding: 10px 12px;
-        resize: none;
-        white-space: pre-wrap;
+      }
+      .remote-file-code-editor .cm-lineNumbers .cm-gutterElement {
+        padding-top: 0;
+      }
+      .remote-file-code-editor .cm-focused {
+        outline: none;
+      }
+      .remote-file-code-editor .cm-editor.cm-focused {
+        box-shadow: none;
+      }
+      .remote-file-code-editor .cm-line {
+        overflow-wrap: anywhere;
         word-break: break-word;
       }
-      .remote-file-textarea:focus {
-        box-shadow: none;
+      .remote-file-code-editor .cm-activeLine,
+      .remote-file-code-editor .cm-activeLineGutter {
+        background: transparent;
       }
       .remote-diff-box { border-top: 1px solid var(--soft-border); display: grid; gap: 10px; padding-top: 12px; }
       .subsection-title { font-weight: 700; }
@@ -662,6 +688,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         servicePath={servicePath}
         serviceUseSudo={serviceUseSudo}
         site={config?.site}
+        theme={theme}
         transfer={transfer}
         vm={vm}
         canToggleServiceUseSudo={canToggleServiceUseSudo}
@@ -1132,6 +1159,7 @@ interface RemoteEditorWindowProps {
   servicePath?: string;
   serviceUseSudo: boolean;
   site?: string;
+  theme: "light" | "dark";
   transfer: TransferState | null;
   vm?: string;
   canToggleServiceUseSudo: boolean;
@@ -1158,9 +1186,56 @@ interface RemoteEditorWindowProps {
   onCancelDownload: () => void;
 }
 
-function countVisualLines(text: string, charsPerLine: number) {
-  const physicalLines = text.split(/\r?\n/);
-  return physicalLines.map((line) => Math.max(1, Math.ceil(Math.max(line.length, 1) / charsPerLine)));
+type EditorLanguage = "json" | "python" | "shell" | "yaml" | "java" | "javascript" | "html" | "css" | "plain";
+function detectEditorLanguage(path: string, content: string): EditorLanguage {
+  const normalizedPath = (path || "").toLowerCase();
+  if (normalizedPath.endsWith(".json") || normalizedPath.endsWith(".jsonc")) return "json";
+  if (normalizedPath.endsWith(".yaml") || normalizedPath.endsWith(".yml")) return "yaml";
+  if (normalizedPath.endsWith(".py")) return "python";
+  if (normalizedPath.endsWith(".java")) return "java";
+  if (normalizedPath.endsWith(".js") || normalizedPath.endsWith(".mjs") || normalizedPath.endsWith(".cjs")) return "javascript";
+  if (normalizedPath.endsWith(".html") || normalizedPath.endsWith(".htm")) return "html";
+  if (normalizedPath.endsWith(".css")) return "css";
+  if (normalizedPath.endsWith(".txt")) return "plain";
+  if (
+    normalizedPath.endsWith(".sh") ||
+    normalizedPath.endsWith(".bash") ||
+    normalizedPath.endsWith(".zsh") ||
+    normalizedPath.endsWith(".ksh")
+  ) {
+    return "shell";
+  }
+
+  const firstLine = (content.split(/\r?\n/, 1)[0] || "").toLowerCase();
+  if (firstLine.startsWith("#!")) {
+    if (/(^|\s|\/)python(3)?(\s|$)/.test(firstLine)) return "python";
+    if (/(^|\s|\/)(ba|z|k)?sh(\s|$)/.test(firstLine)) return "shell";
+  }
+
+  return "plain";
+}
+
+function languageExtensions(language: EditorLanguage): Extension[] {
+  switch (language) {
+    case "json":
+      return [json()];
+    case "yaml":
+      return [yaml()];
+    case "python":
+      return [python()];
+    case "java":
+      return [java()];
+    case "javascript":
+      return [javascript()];
+    case "html":
+      return [html()];
+    case "css":
+      return [css()];
+    case "shell":
+      return [StreamLanguage.define(shell)];
+    default:
+      return [];
+  }
 }
 
 function isTreePath(path: string, parentPath: string) {
@@ -1184,6 +1259,7 @@ function RemoteEditorWindow({
   servicePath,
   serviceUseSudo,
   site,
+  theme,
   transfer,
   vm,
   canToggleServiceUseSudo,
@@ -1214,18 +1290,15 @@ function RemoteEditorWindow({
   const [draftContent, setDraftContent] = useState(content);
   const [sort, setSort] = useState<FileSort>({ key: "name", direction: "asc" });
   const [nameColumnWidth, setNameColumnWidth] = useState(220);
-  const [textareaWidth, setTextareaWidth] = useState(0);
   const [draftDirectoryPath, setDraftDirectoryPath] = useState(directoryInputPath || directoryPath || ".");
   const [treeRootPath, setTreeRootPath] = useState(directoryPath || ".");
   const [treeEntriesByPath, setTreeEntriesByPath] = useState<Record<string, SftpEntry[]>>({});
   const [expandedTreePaths, setExpandedTreePaths] = useState<Record<string, boolean>>({});
   const [loadingTreePaths, setLoadingTreePaths] = useState<Record<string, boolean>>({});
   const treeRootPathRef = useRef(treeRootPath);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const physicalLineCount = Math.max(1, draftContent.split(/\r?\n/).length);
-  const charsPerLine = Math.max(1, Math.floor(Math.max(textareaWidth - EDITOR_HORIZONTAL_PADDING, 1) / MONOSPACE_CHAR_WIDTH));
-  const visualLineCounts = useMemo(() => countVisualLines(draftContent, charsPerLine), [draftContent, charsPerLine]);
-  const editorHeight = Math.max(EDITOR_MIN_HEIGHT, visualLineCounts.reduce((total, count) => total + count, 0) * EDITOR_LINE_HEIGHT + 20);
+  const editorLanguage = useMemo(() => detectEditorLanguage(openedPath || filePath, draftContent), [openedPath, filePath, draftContent]);
+  const editorExtensions = useMemo(() => languageExtensions(editorLanguage), [editorLanguage]);
+  const editorTheme = theme === "dark" ? oneDark : undefined;
   const parentPath = parentRemotePath(directoryPath);
   const sortedEntries = useMemo(() => sortEntries(entries, sort), [entries, sort]);
   const fileListStyle = { "--file-name-column": `${nameColumnWidth}px` } as CSSProperties;
@@ -1246,27 +1319,6 @@ function RemoteEditorWindow({
     setExpandedTreePaths({ [rootPath]: true });
     setLoadingTreePaths({});
   }, [directoryPath, entries]);
-
-  useEffect(() => {
-    const textarea = textareaRef.current;
-    if (!textarea) return;
-
-    function measure() {
-      setTextareaWidth(textarea?.clientWidth ?? 0);
-    }
-
-    measure();
-    const ownerWindow = textarea.ownerDocument.defaultView ?? window;
-    ownerWindow.addEventListener("resize", measure);
-    const ResizeObserverCtor = ownerWindow.ResizeObserver;
-    const observer = ResizeObserverCtor ? new ResizeObserverCtor(measure) : undefined;
-    observer?.observe(textarea);
-    return () => {
-      ownerWindow.removeEventListener("resize", measure);
-      observer?.disconnect();
-    };
-  }, []);
-
 
   function sortLabel(key: FileSortKey, label: string) {
     if (sort.key !== key) return label;
@@ -1460,29 +1512,24 @@ function RemoteEditorWindow({
             </p>
           ) : null}
           {backupPath ? <p className="muted">Last backup: {backupPath}</p> : null}
-          <div className="remote-editor-content-wrap" style={{ minHeight: editorHeight }}>
-            <div className="remote-editor-line-numbers" aria-hidden="true">
-              <pre>
-                {Array.from({ length: physicalLineCount }, (_, index) => {
-                  const lineNo = index + 1;
-                  const visualLines = visualLineCounts[index] ?? 1;
-                  return `${lineNo}${"\n".repeat(visualLines)}`;
-                }).join("")}
-              </pre>
-            </div>
-            <textarea
-              ref={textareaRef}
-              className="remote-file-textarea"
-              style={{ height: editorHeight }}
+          <div className="remote-editor-content-wrap" style={{ minHeight: EDITOR_MIN_HEIGHT }}>
+            <CodeMirror
+              className="remote-file-code-editor"
               value={draftContent}
-              onChange={(event) => {
-                setDraftContent(event.target.value);
+              height="100%"
+              theme={editorTheme}
+              extensions={editorExtensions}
+              basicSetup={{
+                lineNumbers: true,
+                highlightActiveLine: false,
+                foldGutter: false,
+                dropCursor: false,
+              }}
+              onChange={(value) => {
+                setDraftContent(value);
                 onChangeContent();
               }}
               placeholder="Click a remote UTF-8 text file to edit it here."
-              rows={14}
-              wrap="soft"
-              spellCheck={false}
             />
           </div>
           <div className="remote-diff-box">

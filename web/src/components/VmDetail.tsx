@@ -1,5 +1,6 @@
 import type { HealthCheckConfig, Selection, ServiceHealthResult, ServiceHealthStatus, SiteConfig, VMHealthResult } from "../types";
 import { healthTitle, summarizeVmHealth } from "../health";
+import { AutoResizeTextarea } from "./AutoResizeTextarea";
 
 type EditableVmField = "ip" | "user" | "port" | "password" | "key";
 type ServiceHealthDisplay = Omit<ServiceHealthResult, "status"> & { status: ServiceHealthStatus };
@@ -282,7 +283,7 @@ export function VmDetail({
 							<div className="health-check-body">
 								<label>
 									Check Script
-									<textarea
+									<AutoResizeTextarea
 										value={currentVm.health_check.script}
 										onChange={(event) => updateHealthCheckScript(event.target.value)}
 										rows={5}
