@@ -48,8 +48,8 @@ def _render_script(script: str, defaults: Dict[str, str], values: Dict[str, str]
     return VARIABLE_RE.sub(replace, script)
 
 
-def _build_action_script(action: Any, variables: Dict[str, str]) -> str:
-    return _render_script(_action_script(action), _action_variables(action), variables)
+def _build_action_script(action: Any) -> str:
+    return _render_script(_action_script(action), _action_variables(action), {})
 
 
 def _build_command(location: str, script: str) -> str:
@@ -79,7 +79,6 @@ async def stream_action(
     vm_name: str,
     service_name: str,
     action_name: str,
-    variables: Optional[Dict[str, str]] = None,
     reveal_command: bool = True,
 ) -> None:
     config = load_config(site)
@@ -87,7 +86,7 @@ async def stream_action(
     service = vm.services[service_name]
     action = service.actions[action_name]
     location = service.location or "."
-    script = _build_action_script(action, variables or {})
+    script = _build_action_script(action)
     command = _build_command(location, script)
 
     loop = asyncio.get_running_loop()

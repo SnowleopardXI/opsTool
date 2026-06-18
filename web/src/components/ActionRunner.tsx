@@ -3,7 +3,6 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import xtermStyles from "@xterm/xterm/css/xterm.css?inline";
 
-import { getActionVariables } from "../actionConfig";
 import { executionSocket, serviceShellSocket, vmShellSocket } from "../api";
 import type { Selection, SiteConfig } from "../types";
 
@@ -109,7 +108,6 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
   const [consoleState, setConsoleState] = useState<ConsoleState>("closed");
   const [consoleMessage, setConsoleMessage] = useState("");
   const [sessionRevision, setSessionRevision] = useState(0);
-  const [runtimeVariables, setRuntimeVariables] = useState<Record<string, Record<string, string>>>({});
   const activeContextKeyRef = useRef<string | null>(null);
   const consoleWindowRef = useRef<Window | null>(null);
   const sessionsRef = useRef<Map<string, ConsoleSession>>(new Map());
@@ -135,10 +133,6 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
         : getConsoleContextKey("vm", config.site, selection.vm)
       : null;
 
-  const selectedActionDefaults = selectedAction ? getActionVariables(selectedAction) : {};
-  const selectedRuntimeVariables =
-    selectedContextKey && canRun ? (runtimeVariables[selectedContextKey] ?? selectedActionDefaults) : {};
-
   useEffect(() => {
     if (!selectedContextKey) {
       setConsoleState("closed");
@@ -155,32 +149,11 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
     setConsoleState("closed");
   }, [selectedContextKey, sessionRevision]);
 
-  useEffect(() => {
-    if (!selectedContextKey || !canRun) return;
-    const defaults = selectedActionDefaults;
-    setRuntimeVariables((current) => {
-      const existing = current[selectedContextKey] ?? {};
-      const next = Object.fromEntries(Object.entries(defaults).map(([name, value]) => [name, existing[name] ?? value]));
-      return { ...current, [selectedContextKey]: next };
-    });
-  }, [selectedContextKey, canRun, selectedAction]);
-
   const selectedSession = selectedContextKey ? sessionsRef.current.get(selectedContextKey) : undefined;
   const selectedActionRunning = Boolean(selectedContextKey && selectedSession?.state === "running");
   const activeSession = getActiveSession();
   const activeRunning = activeSession?.state === "running";
   const runButtonText = savingBeforeRun ? "Saving..." : selectedActionRunning ? "Running" : "Run in Console";
-
-  function updateRuntimeVariable(name: string, value: string) {
-    if (!selectedContextKey) return;
-    setRuntimeVariables((current) => ({
-      ...current,
-      [selectedContextKey]: {
-        ...(current[selectedContextKey] ?? selectedActionDefaults),
-        [name]: value,
-      },
-    }));
-  }
 
   function getActiveSession() {
     const contextKey = activeContextKeyRef.current;
@@ -729,7 +702,6 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
       return;
     }
 
-    const variables = { ...getActionVariables(savedAction), ...selectedRuntimeVariables };
     const actionTitle = `${savedConfig.site} / ${selection.vm} / ${selection.service} / ${selection.action}`;
     const contextKey = getConsoleContextKey("action", savedConfig.site, selection.vm, selection.service, selection.action);
     const existingSession = sessionsRef.current.get(contextKey);
@@ -749,7 +721,7 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
 
     setSessionState(contextKey, "running");
     setConsoleMessage(devMode ? "Config saved. Action is running in the console window." : "Action is running in the console window.");
-    const socket = executionSocket(savedConfig.site, selection.vm, selection.service, selection.action, variables);
+    const socket = executionSocket(savedConfig.site, selection.vm, selection.service, selection.action);
     attachSocket(socket, contextKey, "Action connection closed.");
   }
 
@@ -828,19 +800,6 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
               : "Select a VM, service, or action to open SSH."}
       </p>
       <p className="muted">Console: {consoleStateText[consoleState]}</p>
-      {canRun && Object.keys(selectedRuntimeVariables).length > 0 ? (
-        <div className="variable-editor action-variable-editor">
-          <div className="subsection-title">Action Variables</div>
-          <div className="variable-list">
-            {Object.entries(selectedRuntimeVariables).map(([name, value]) => (
-              <label className="variable-row" key={name}>
-                <span className="variable-name">{name}</span>
-                <input value={value} onChange={(event) => updateRuntimeVariable(name, event.target.value)} />
-              </label>
-            ))}
-          </div>
-        </div>
-      ) : null}
       <div className="button-row">
         <button className="primary" disabled={!canRun || selectedActionRunning || savingBeforeRun} onClick={run}>
           {runButtonText}
