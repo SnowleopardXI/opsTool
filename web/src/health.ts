@@ -24,10 +24,10 @@ function serviceProblemLabel(
   service: VMConfig["services"][string],
   health: ServiceHealthDisplay | undefined,
 ) {
-  if (!service.health_check) return `${serviceName}（未配置健康检查）`;
-  if (!health || health.status === "unknown") return `${serviceName}（状态未知）`;
-  if (health.status === "checking") return `${serviceName}（检查中）`;
-  if (health.status === "unhealthy") return `${serviceName}（检查失败）`;
+  if (!service.health_check) return null;
+  if (!health || health.status === "unknown") return `${serviceName} (unknown)`;
+  if (health.status === "checking") return `${serviceName} (checking)`;
+  if (health.status === "unhealthy") return serviceName;
   return null;
 }
 
@@ -74,6 +74,6 @@ export function summarizeVmHealth(
 
   return {
     status: "warning",
-    title: `VM 检查通过，但以下服务有问题：${problemServices.join("、")}`,
+    title: `VM check passed, but the following service failed: ${problemServices.join(", ")}`,
   };
 }
