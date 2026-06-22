@@ -1,12 +1,21 @@
 import { useEffect, useState } from "react";
 
-import { getActionScript, getActionVariables, withActionScript, withActionVariables } from "../actionConfig";
+import {
+  getActionScript,
+  getActionScriptId,
+  getActionVariables,
+  isSharedAction,
+  withActionScript,
+  withActionScriptId,
+  withActionVariables,
+} from "../actionConfig";
 import { AutoResizeTextarea } from "./AutoResizeTextarea";
-import type { HealthCheckConfig, Selection, SiteConfig } from "../types";
+import type { HealthCheckConfig, Selection, SharedScript, SiteConfig } from "../types";
 
 interface Props {
   config?: SiteConfig;
   selection: Selection;
+  scripts: SharedScript[];
   devMode: boolean;
   onChange: (config: SiteConfig) => void;
   onSelectAction: (selection: Selection) => void;
@@ -14,7 +23,16 @@ interface Props {
   onDeleteService: (vmName: string, serviceName: string) => void;
 }
 
-export function ServiceDetail({ config, selection, devMode, onChange, onSelectAction, onRenameService, onDeleteService }: Props) {
+export function ServiceDetail({
+  config,
+  selection,
+  scripts,
+  devMode,
+  onChange,
+  onSelectAction,
+  onRenameService,
+  onDeleteService,
+}: Props) {
   const [expandedActions, setExpandedActions] = useState<Record<string, boolean>>({});
   const selectedVm = selection.vm ? config?.vms[selection.vm] : undefined;
   const selectedService = selectedVm && selection.service ? selectedVm.services[selection.service] : undefined;
@@ -175,6 +193,56 @@ export function ServiceDetail({ config, selection, devMode, onChange, onSelectAc
               actions: {
                 ...currentService.actions,
                 [actionName]: withActionVariables(currentService.actions[actionName], variables),
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  function updateActionScriptMode(actionName: string, mode: "inline" | "shared") {
+    const current = currentService.actions[actionName];
+    const nextAction =
+      mode === "shared"
+        ? withActionScriptId(current, getActionScriptId(current) || scripts[0]?.id || "")
+        : withActionScript(current, getActionScript(current));
+
+    onChange({
+      ...currentConfig,
+      vms: {
+        ...currentConfig.vms,
+        [currentVmName]: {
+          ...currentVm,
+          services: {
+            ...currentVm.services,
+            [currentServiceName]: {
+              ...currentService,
+              actions: {
+                ...currentService.actions,
+                [actionName]: nextAction,
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  function updateActionScriptRef(actionName: string, scriptId: string) {
+    onChange({
+      ...currentConfig,
+      vms: {
+        ...currentConfig.vms,
+        [currentVmName]: {
+          ...currentVm,
+          services: {
+            ...currentVm.services,
+            [currentServiceName]: {
+              ...currentService,
+              actions: {
+                ...currentService.actions,
+                [actionName]: withActionScriptId(currentService.actions[actionName], scriptId),
               },
             },
           },
@@ -478,12 +546,41 @@ export function ServiceDetail({ config, selection, devMode, onChange, onSelectAc
                 </div>
                 {expanded && devMode ? (
                   <div className="action-content-body">
-                    <textarea
-                      value={getActionScript(action)}
-                      onChange={(event) => updateActionScript(actionName, event.target.value)}
-                      rows={7}
-                      placeholder="Action script"
-                    />
+                    <label>
+                      Script Source
+                      <select
+                        value={isSharedAction(action) ? "shared" : "inline"}
+                        onChange={(event) =>
+                          updateActionScriptMode(actionName, event.target.value === "shared" ? "shared" : "inline")
+                        }
+                      >
+                        <option value="inline">Inline</option>
+                        <option value="shared">Shared Script</option>
+                      </select>
+                    </label>
+                    {isSharedAction(action) ? (
+                      <label>
+                        Shared Script
+                        <select
+                          value={getActionScriptId(action)}
+                          onChange={(event) => updateActionScriptRef(actionName, event.target.value)}
+                        >
+                          <option value="">Select shared script...</option>
+                          {scripts.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name} ({item.id})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : (
+                      <textarea
+                        value={getActionScript(action)}
+                        onChange={(event) => updateActionScript(actionName, event.target.value)}
+                        rows={7}
+                        placeholder="Action script"
+                      />
+                    )}
                     <div className="variable-editor action-variable-editor">
                       <div className="subsection-title">
                         Action Variables

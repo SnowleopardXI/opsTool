@@ -8,13 +8,16 @@ import {
   getConfig,
   getDebugConnections,
   getMode,
+  getScripts,
   getVersion,
   listConfigs,
   runHealthChecks,
   runVmHealthChecks,
   saveConfig,
+  saveScripts,
 } from "./api";
 import { HomeOverview } from "./components/HomeOverview";
+import { ScriptsDetail } from "./components/ScriptsDetail";
 import { ServiceDetail } from "./components/ServiceDetail";
 import { SiteDetail } from "./components/SiteDetail";
 import { VmDetail } from "./components/VmDetail";
@@ -22,6 +25,7 @@ import type { DebugConnection, DebugConnectionsResponse } from "./api";
 import type {
   ConfigSummary,
   ModeInfo,
+  ScriptsConfig,
   Selection,
   ServiceHealthResult,
   ServiceHealthStatus,
@@ -30,7 +34,7 @@ import type {
   VMHealthResult,
 } from "./types";
 
-type AppTabKind = "site" | "vm" | "service";
+type AppTabKind = "site" | "vm" | "service" | "scripts";
 type ThemeMode = "light" | "dark";
 
 const LazyActionRunner = lazy(() => import("./components/ActionRunner").then((module) => ({ default: module.ActionRunner })));
@@ -70,7 +74,7 @@ function loadStoredTabs(): AppTab[] {
         tab &&
         typeof tab.key === "string" &&
         typeof tab.label === "string" &&
-        (tab.kind === "site" || tab.kind === "vm" || tab.kind === "service") &&
+        (tab.kind === "site" || tab.kind === "vm" || tab.kind === "service" || tab.kind === "scripts") &&
         tab.selection &&
         typeof tab.selection === "object"
       );
@@ -155,6 +159,8 @@ export function App() {
   const [healthByVm, setHealthByVm] = useState<Record<string, VMHealthDisplay>>({});
   const [healthByService, setHealthByService] = useState<Record<string, ServiceHealthDisplay>>({});
   const [healthCheckingSite, setHealthCheckingSite] = useState<string | null>(null);
+  const [scriptsConfig, setScriptsConfig] = useState<ScriptsConfig>({ scripts: [] });
+  const [scriptsDirty, setScriptsDirty] = useState(false);
   const [versionInfo, setVersionInfo] = useState<VersionInfo>();
   const [versionOpen, setVersionOpen] = useState(false);
   const [versionLoading, setVersionLoading] = useState(false);
@@ -206,6 +212,32 @@ export function App() {
     const result = await listConfigs();
     setSummaries(result);
     return result;
+  }
+
+  async function refreshScripts() {
+    const result = await getScripts();
+    setScriptsConfig(result);
+    setScriptsDirty(false);
+    return result;
+  }
+
+  function changeScripts(next: ScriptsConfig) {
+    setScriptsConfig(next);
+    setScriptsDirty(true);
+  }
+
+  async function saveCurrentScripts(): Promise<ScriptsConfig | undefined> {
+    if (!devMode) return scriptsConfig;
+    setError("");
+    try {
+      const saved = await saveScripts(scriptsConfig);
+      setScriptsConfig(saved);
+      setScriptsDirty(false);
+      return saved;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return undefined;
+    }
   }
 
   async function refreshServiceHealth(targetConfig = config, targetVmName?: string) {
@@ -491,12 +523,14 @@ export function App() {
   }
 
   function getTabKey(kind: AppTabKind, nextSelection: Selection) {
+    if (kind === "scripts") return "scripts";
     if (kind === "site") return `site:${nextSelection.site}`;
     if (kind === "vm") return `vm:${nextSelection.site}/${nextSelection.vm}`;
     return `service:${nextSelection.site}/${nextSelection.vm}/${nextSelection.service}`;
   }
 
   function getTabLabel(kind: AppTabKind, nextSelection: Selection) {
+    if (kind === "scripts") return "Scripts";
     if (kind === "site") return `Site: ${nextSelection.site}`;
     if (kind === "vm") return `${nextSelection.site} / ${nextSelection.vm}`;
     return `${nextSelection.site} / ${nextSelection.vm} / ${nextSelection.service}`;
@@ -549,6 +583,12 @@ export function App() {
 
   function openServiceTab(nextSelection: Required<Pick<Selection, "site" | "vm" | "service">> & Pick<Selection, "action">) {
     upsertTab("service", nextSelection, `${nextSelection.site} / ${nextSelection.vm} / ${nextSelection.service}`);
+  }
+
+  function openScriptsTab() {
+    if (!devMode) return;
+    upsertTab("scripts", {}, "Scripts");
+    void refreshScripts().catch((err) => setError(err instanceof Error ? err.message : String(err)));
   }
 
   function selectAction(nextSelection: Selection) {
@@ -722,6 +762,20 @@ export function App() {
     }
     const tab = tabs.find((item) => item.key === key);
     if (!tab) return;
+    if (tab.kind === "scripts") {
+      if (!devMode) {
+        setTabs((current) => current.filter((item) => item.kind !== "scripts"));
+        setActiveTabKey("home");
+        setSelection(config ? { site: config.site } : {});
+        return;
+      }
+      await refreshScripts().catch((err) => {
+        setError(err instanceof Error ? err.message : String(err));
+      });
+      setActiveTabKey(key);
+      setSelection({});
+      return;
+    }
     if (tab.selection.site && config?.site !== tab.selection.site) {
       const next = await ensureSiteLoaded(tab.selection.site).catch((err) => {
         setError(err instanceof Error ? err.message : String(err));
@@ -799,11 +853,26 @@ export function App() {
       );
     }
 
+    if (activeTab?.kind === "scripts") {
+      return (
+        <ScriptsDetail
+          scripts={scriptsConfig.scripts}
+          devMode={devMode}
+          dirty={scriptsDirty}
+          onChange={(next) => changeScripts({ scripts: next })}
+          onSave={() => {
+            void saveCurrentScripts();
+          }}
+        />
+      );
+    }
+
     return (
       <>
         <ServiceDetail
           config={config}
           selection={activeSelection}
+          scripts={scriptsConfig.scripts}
           devMode={devMode}
           onChange={changeConfig}
           onSelectAction={selectAction}
@@ -826,6 +895,17 @@ export function App() {
     refreshSummaries()
       .then((items) => {
         const restoredTab = activeTabKey === "home" ? undefined : tabs.find((tab) => tab.key === activeTabKey);
+        if (restoredTab?.kind === "scripts") {
+          if (!modeInfo?.dev) {
+            setTabs((current) => current.filter((tab) => tab.kind !== "scripts"));
+            setActiveTabKey("home");
+            return undefined;
+          }
+          return refreshScripts().then(() => {
+            setSelection({});
+            return undefined;
+          });
+        }
         if (restoredTab?.selection.site) {
           return ensureSiteLoaded(restoredTab.selection.site).then(() => {
             setSelection(restoredTab.selection);
@@ -886,7 +966,12 @@ export function App() {
             <button className={activeTabKey === "home" ? "tab-button active" : "tab-button"} onClick={() => void activateTab("home")}>
               Home
             </button>
-            {tabs.map((tab) => (
+            {devMode ? (
+              <button className={activeTabKey === "scripts" ? "tab-button active" : "tab-button"} onClick={openScriptsTab}>
+                Scripts
+              </button>
+            ) : null}
+            {tabs.filter((tab) => tab.kind !== "scripts").map((tab) => (
               <div className={activeTabKey === tab.key ? "tab-button service-tab active" : "tab-button service-tab"} key={tab.key}>
                 <button onClick={() => void activateTab(tab.key)}>{tab.label}</button>
                 <button className="tab-close" onClick={() => closeTab(tab.key)} title="Close tab">

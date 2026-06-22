@@ -1,9 +1,20 @@
 export interface ActionConfig {
   script: string;
+  script_id?: string;
   variables: Record<string, string>;
 }
 
 export type ActionValue = string | ActionConfig;
+
+export interface SharedScript {
+  id: string;
+  name: string;
+  body: string;
+}
+
+export interface ScriptsConfig {
+  scripts: SharedScript[];
+}
 
 export interface HealthCheckConfig {
   script: string;

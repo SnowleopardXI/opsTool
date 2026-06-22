@@ -1,4 +1,12 @@
-import type { ConfigSummary, HealthChecksResponse, ModeInfo, SftpEntry, SiteConfig, VersionInfo } from "./types";
+import type {
+  ConfigSummary,
+  HealthChecksResponse,
+  ModeInfo,
+  ScriptsConfig,
+  SftpEntry,
+  SiteConfig,
+  VersionInfo,
+} from "./types";
 
 export interface SftpTransferProgress {
   loaded: number;
@@ -159,6 +167,17 @@ export function createConfig(config: SiteConfig): Promise<SiteConfig> {
 export function deleteConfig(site: string): Promise<{ status: string }> {
   return request<{ status: string }>(`/api/configs/${encodeURIComponent(site)}`, {
     method: "DELETE",
+  });
+}
+
+export function getScripts(): Promise<ScriptsConfig> {
+  return request<ScriptsConfig>("/api/scripts");
+}
+
+export function saveScripts(config: ScriptsConfig): Promise<ScriptsConfig> {
+  return request<ScriptsConfig>("/api/scripts", {
+    method: "PUT",
+    body: JSON.stringify(config),
   });
 }
 

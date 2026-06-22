@@ -7,7 +7,18 @@ from pydantic import BaseModel, Field
 
 class ActionConfig(BaseModel):
     script: str = ""
+    script_id: Optional[str] = None
     variables: Dict[str, str] = Field(default_factory=dict)
+
+
+class SharedScript(BaseModel):
+    id: str
+    name: str
+    body: str = ""
+
+
+class ScriptsConfig(BaseModel):
+    scripts: list[SharedScript] = Field(default_factory=list)
 
 
 class HealthCheckConfig(BaseModel):

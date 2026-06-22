@@ -330,6 +330,70 @@ textarea {
   padding: 0 4px 0 0;
 }
 
+.scripts-detail-panel .scripts-layout {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(220px, 320px) minmax(0, 1fr);
+}
+
+.scripts-list {
+  border: 1px solid var(--soft-border);
+  border-radius: 6px;
+  display: grid;
+  gap: 8px;
+  max-height: 65vh;
+  overflow: auto;
+  padding: 8px;
+}
+
+.script-item {
+  align-items: flex-start;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  text-align: left;
+}
+
+.script-item strong {
+  display: block;
+  font-size: 14px;
+}
+
+.script-item small {
+  color: var(--muted);
+}
+
+.script-item.active {
+  background: var(--focus-bg);
+  border-color: var(--focus-border);
+}
+
+.scripts-editor {
+  display: grid;
+  gap: 12px;
+}
+
+.inline-editor-row {
+  align-items: center;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+@media (max-width: 960px) {
+  .scripts-detail-panel .scripts-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .inline-editor-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 .service-tab > button {
   border: 0;
   background: transparent;

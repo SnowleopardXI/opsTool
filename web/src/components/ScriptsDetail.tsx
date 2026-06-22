@@ -1,0 +1,146 @@
+import { useMemo, useState } from "react";
+
+import type { SharedScript } from "../types";
+
+interface Props {
+  scripts: SharedScript[];
+  devMode: boolean;
+  dirty: boolean;
+  onChange: (scripts: SharedScript[]) => void;
+  onSave: () => void;
+}
+
+export function ScriptsDetail({ scripts, devMode, dirty, onChange, onSave }: Props) {
+  const [selectedId, setSelectedId] = useState<string>(scripts[0]?.id ?? "");
+
+  const selectedScript = useMemo(() => scripts.find((item) => item.id === selectedId), [scripts, selectedId]);
+
+  function createScript() {
+    if (!devMode) return;
+    const id = prompt("Script id");
+    if (!id) return;
+    if (scripts.some((item) => item.id === id)) {
+      alert(`Script id "${id}" already exists.`);
+      return;
+    }
+    const name = prompt("Script name", id) || id;
+    const next = [...scripts, { id, name, body: "echo hello" }];
+    onChange(next);
+    setSelectedId(id);
+  }
+
+  function renameScriptId() {
+    if (!devMode || !selectedScript) return;
+    const nextId = prompt("New script id", selectedScript.id);
+    if (!nextId || nextId === selectedScript.id) return;
+    if (scripts.some((item) => item.id === nextId)) {
+      alert(`Script id "${nextId}" already exists.`);
+      return;
+    }
+    onChange(scripts.map((item) => (item.id === selectedScript.id ? { ...item, id: nextId } : item)));
+    setSelectedId(nextId);
+  }
+
+  function deleteScript() {
+    if (!devMode || !selectedScript) return;
+    if (!confirm(`Delete shared script "${selectedScript.name}"?`)) return;
+    const next = scripts.filter((item) => item.id !== selectedScript.id);
+    onChange(next);
+    setSelectedId(next[0]?.id ?? "");
+  }
+
+  function updateSelected(patch: Partial<SharedScript>) {
+    if (!selectedScript) return;
+    onChange(scripts.map((item) => (item.id === selectedScript.id ? { ...item, ...patch } : item)));
+  }
+
+  return (
+    <section className="panel scripts-detail-panel">
+      <div className="panel-title">
+        Shared Scripts
+        <div className="title-actions">
+          <span className={dirty ? "status dirty" : "status"}>{dirty ? "Unsaved" : "Saved"}</span>
+          {devMode ? (
+            <>
+              <button type="button" className="small-button" onClick={createScript}>
+                + Script
+              </button>
+              <button type="button" className="small-button primary-lite" onClick={onSave} disabled={!dirty}>
+                Save Scripts
+              </button>
+            </>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="scripts-layout">
+        <aside className="scripts-list" role="listbox" aria-label="Shared scripts">
+          {scripts.length > 0 ? (
+            scripts.map((script) => (
+              <button
+                type="button"
+                key={script.id}
+                className={script.id === selectedId ? "script-item active" : "script-item"}
+                onClick={() => setSelectedId(script.id)}
+              >
+                <strong>{script.name || script.id}</strong>
+                <small>{script.id}</small>
+              </button>
+            ))
+          ) : (
+            <p className="muted">No shared scripts yet.</p>
+          )}
+        </aside>
+
+        <div className="scripts-editor">
+          {selectedScript ? (
+            <>
+              <div className="form-grid">
+                <label>
+                  Script ID
+                  <div className="inline-editor-row">
+                    <input value={selectedScript.id} readOnly />
+                    {devMode ? (
+                      <button type="button" className="small-button" onClick={renameScriptId}>
+                        Rename ID
+                      </button>
+                    ) : null}
+                  </div>
+                </label>
+                <label>
+                  Script Name
+                  <input
+                    value={selectedScript.name}
+                    onChange={(event) => updateSelected({ name: event.target.value })}
+                    readOnly={!devMode}
+                  />
+                </label>
+              </div>
+
+              <label>
+                Shell Script Body
+                <textarea
+                  rows={14}
+                  value={selectedScript.body}
+                  onChange={(event) => updateSelected({ body: event.target.value })}
+                  readOnly={!devMode}
+                  placeholder="#!/usr/bin/env bash"
+                />
+              </label>
+
+              {devMode ? (
+                <div className="button-row">
+                  <button type="button" className="small-button danger" onClick={deleteScript}>
+                    Delete Script
+                  </button>
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <p className="muted">Select a script from the list.</p>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}

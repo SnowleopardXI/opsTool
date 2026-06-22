@@ -31,6 +31,7 @@ from .models import (
     RemoteFileReadRequest,
     RemoteFileSaveRequest,
     RemoteFileSaveResult,
+    ScriptsConfig,
     SftpDownloadRequest,
     SftpEntry,
     SftpListRequest,
@@ -390,6 +391,23 @@ def get_config(site: Annotated[str, ApiPath(min_length=1, description="Site name
         return visible_config(config_store.load_config(site))
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/scripts", response_model=ScriptsConfig, summary="Get shared action scripts")
+def get_scripts() -> ScriptsConfig:
+    try:
+        return config_store.load_scripts()
+    except config_store.ConfigStoreError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.put("/api/scripts", response_model=ScriptsConfig, summary="Replace shared action scripts")
+def put_scripts(config: ScriptsConfig) -> ScriptsConfig:
+    require_dev_mode()
+    try:
+        return config_store.save_scripts(config)
+    except config_store.ConfigStoreError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post(
