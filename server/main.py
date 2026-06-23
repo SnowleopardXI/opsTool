@@ -124,7 +124,16 @@ CONFIG_SUMMARY_LIST_EXAMPLE = [
 COMBINED_CONFIGS_EXAMPLE = {
     "configs": {
         "demo-site": SITE_CONFIG_EXAMPLE,
-    }
+    },
+    "scripts": {
+        "scripts": [
+            {
+                "id": "restart-nginx",
+                "name": "Restart nginx",
+                "body": "sudo systemctl restart nginx",
+            }
+        ]
+    },
 }
 
 
@@ -366,9 +375,10 @@ def list_configs() -> list[ConfigSummary]:
 )
 def get_combined_configs() -> CombinedConfigsResponse:
     configs = config_store.load_all_configs()
+    scripts = config_store.load_scripts()
     if not is_dev_mode():
         configs = {site: public_config(config) for site, config in configs.items()}
-    return CombinedConfigsResponse(configs=configs)
+    return CombinedConfigsResponse(configs=configs, scripts=scripts)
 
 
 @app.get(

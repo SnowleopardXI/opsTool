@@ -5,6 +5,7 @@ import {
   closeDebugConnection,
   createConfig,
   deleteConfig,
+  getCombinedConfigs,
   getConfig,
   getDebugConnections,
   getMode,
@@ -848,6 +849,7 @@ export function App() {
             onDeleteVm={deleteVm}
             onRenameService={renameService}
             onDeleteService={deleteService}
+            theme={theme}
           />
         </>
       );
@@ -863,6 +865,7 @@ export function App() {
           onSave={() => {
             void saveCurrentScripts();
           }}
+          theme={theme}
         />
       );
     }
@@ -878,6 +881,7 @@ export function App() {
           onSelectAction={selectAction}
           onRenameService={renameService}
           onDeleteService={deleteService}
+          theme={theme}
         />
         {devMode ? (
           <Suspense fallback={<section className="panel"><p className="muted">Loading remote editor...</p></section>}>
@@ -889,38 +893,57 @@ export function App() {
   }
 
   useEffect(() => {
-    getMode()
-      .then(setModeInfo)
-      .catch((err) => setError(err instanceof Error ? err.message : String(err)));
-    refreshSummaries()
-      .then((items) => {
+    async function loadInitialJson() {
+      try {
+        const [nextModeInfo, items, combined] = await Promise.all([getMode(), refreshSummaries(), getCombinedConfigs()]);
+        setModeInfo(nextModeInfo);
+        setScriptsConfig(combined.scripts);
+        setScriptsDirty(false);
+
         const restoredTab = activeTabKey === "home" ? undefined : tabs.find((tab) => tab.key === activeTabKey);
         if (restoredTab?.kind === "scripts") {
-          if (!modeInfo?.dev) {
+          if (!nextModeInfo.dev) {
             setTabs((current) => current.filter((tab) => tab.kind !== "scripts"));
             setActiveTabKey("home");
-            return undefined;
+            return;
           }
-          return refreshScripts().then(() => {
-            setSelection({});
-            return undefined;
-          });
+          setSelection({});
+          return;
         }
-        if (restoredTab?.selection.site) {
-          return ensureSiteLoaded(restoredTab.selection.site).then(() => {
+
+        const restoredSite = restoredTab?.selection.site;
+        if (restoredSite) {
+          const restoredConfig = combined.configs[restoredSite];
+          if (restoredConfig) {
+            setConfig(restoredConfig);
             setSelection(restoredTab.selection);
-            return undefined;
-          });
+            setDirty(false);
+            return;
+          }
+          await ensureSiteLoaded(restoredSite);
+          setSelection(restoredTab.selection);
+          return;
         }
+
         if (activeTabKey !== "home") {
           setActiveTabKey("home");
         }
         if (items.length > 0) {
-          return loadSite(items[0].site);
+          const firstConfig = combined.configs[items[0].site];
+          if (firstConfig) {
+            setConfig(firstConfig);
+            setSelection({ site: firstConfig.site });
+            setDirty(false);
+            return;
+          }
+          await loadSite(items[0].site);
         }
-        return undefined;
-      })
-      .catch((err) => setError(err instanceof Error ? err.message : String(err)));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    void loadInitialJson();
   }, []);
 
   return (

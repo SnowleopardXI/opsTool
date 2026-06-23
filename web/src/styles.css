@@ -154,6 +154,62 @@ textarea {
   font-family: "SFMono-Regular", Consolas, monospace;
 }
 
+.shell-code-editor-wrap {
+  background: var(--field-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.shell-code-editor {
+  min-height: inherit;
+}
+
+.shell-code-editor .cm-theme,
+.shell-code-editor .cm-editor {
+  min-height: inherit;
+}
+
+.shell-code-editor .cm-editor {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  font-size: 12px;
+}
+
+.shell-code-editor .cm-scroller {
+  font-family: "SFMono-Regular", Consolas, monospace;
+  line-height: 1.5;
+}
+
+.shell-code-editor .cm-gutters {
+  background: color-mix(in srgb, var(--button-bg) 88%, var(--soft-border));
+  border-right: 1px solid var(--panel-border);
+  color: var(--muted);
+}
+
+.shell-code-editor .cm-content {
+  padding: 10px 12px;
+}
+
+.shell-code-editor .cm-focused {
+  outline: none;
+}
+
+.shell-code-editor .cm-editor.cm-focused {
+  box-shadow: none;
+}
+
+.shell-code-editor .cm-line {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.shell-code-editor .cm-activeLine,
+.shell-code-editor .cm-activeLineGutter {
+  background: transparent;
+}
+
 .auto-resize-textarea {
   overflow: hidden;
   resize: none;

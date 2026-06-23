@@ -16,6 +16,11 @@ export interface ScriptsConfig {
   scripts: SharedScript[];
 }
 
+export interface CombinedConfigsResponse {
+  configs: Record<string, SiteConfig>;
+  scripts: ScriptsConfig;
+}
+
 export interface HealthCheckConfig {
   script: string;
   variables: Record<string, string>;

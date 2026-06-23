@@ -1,4 +1,5 @@
 import type {
+  CombinedConfigsResponse,
   ConfigSummary,
   HealthChecksResponse,
   ModeInfo,
@@ -133,6 +134,10 @@ export function closeAllDebugConnections(): Promise<{ closed_ssh: number; closed
 
 export function getConfig(site: string): Promise<SiteConfig> {
   return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}`);
+}
+
+export function getCombinedConfigs(): Promise<CombinedConfigsResponse> {
+  return request<CombinedConfigsResponse>("/api/configs/combined");
 }
 
 export function runHealthChecks(site: string): Promise<HealthChecksResponse> {

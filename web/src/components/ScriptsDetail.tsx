@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 
+import { ShellScriptEditor } from "./ShellScriptEditor";
 import type { SharedScript } from "../types";
 
 interface Props {
@@ -8,9 +9,10 @@ interface Props {
   dirty: boolean;
   onChange: (scripts: SharedScript[]) => void;
   onSave: () => void;
+  theme?: "light" | "dark";
 }
 
-export function ScriptsDetail({ scripts, devMode, dirty, onChange, onSave }: Props) {
+export function ScriptsDetail({ scripts, devMode, dirty, onChange, onSave, theme = "light" }: Props) {
   const [selectedId, setSelectedId] = useState<string>(scripts[0]?.id ?? "");
 
   const selectedScript = useMemo(() => scripts.find((item) => item.id === selectedId), [scripts, selectedId]);
@@ -119,12 +121,13 @@ export function ScriptsDetail({ scripts, devMode, dirty, onChange, onSave }: Pro
 
               <label>
                 Shell Script Body
-                <textarea
-                  rows={14}
+                <ShellScriptEditor
                   value={selectedScript.body}
-                  onChange={(event) => updateSelected({ body: event.target.value })}
+                  onChange={(body) => updateSelected({ body })}
                   readOnly={!devMode}
                   placeholder="#!/usr/bin/env bash"
+                  minHeight="420px"
+                  theme={theme}
                 />
               </label>
 

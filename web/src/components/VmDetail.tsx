@@ -1,6 +1,8 @@
+import { useEffect, useState } from "react";
+
 import type { HealthCheckConfig, Selection, ServiceHealthResult, ServiceHealthStatus, SiteConfig, VMHealthResult } from "../types";
 import { healthTitle, summarizeVmHealth } from "../health";
-import { AutoResizeTextarea } from "./AutoResizeTextarea";
+import { ShellScriptEditor } from "./ShellScriptEditor";
 
 type EditableVmField = "ip" | "user" | "port" | "password" | "key";
 type ServiceHealthDisplay = Omit<ServiceHealthResult, "status"> & { status: ServiceHealthStatus };
@@ -20,6 +22,7 @@ interface Props {
 	onDeleteVm: (vmName: string) => void;
 	onRenameService: (vmName: string, oldName: string, newName: string) => void;
 	onDeleteService: (vmName: string, serviceName: string) => void;
+	theme?: "light" | "dark";
 }
 
 export function VmDetail({
@@ -36,8 +39,15 @@ export function VmDetail({
 	onDeleteVm,
 	onRenameService,
 	onDeleteService,
+	theme = "light",
 }: Props) {
+	const [healthCheckExpanded, setHealthCheckExpanded] = useState(false);
 	const selectedVm = selection.vm ? config?.vms[selection.vm] : undefined;
+	const vmKey = `${config?.site ?? ""}/${selection.vm ?? ""}`;
+
+	useEffect(() => {
+		setHealthCheckExpanded(false);
+	}, [vmKey]);
 
 	if (!config || !selection.vm || !selectedVm) {
 		return (
@@ -90,6 +100,12 @@ export function VmDetail({
 
 	function enableHealthCheck() {
 		updateHealthCheck(currentVm.health_check ?? { script: "true", variables: {}, timeout_seconds: 10 });
+		setHealthCheckExpanded(true);
+	}
+
+	function disableHealthCheck() {
+		updateHealthCheck(null);
+		setHealthCheckExpanded(false);
 	}
 
 	function updateHealthCheckScript(value: string) {
@@ -267,73 +283,86 @@ export function VmDetail({
 						</label>
 					</div>
 
-					<div className="health-check-editor">
-						<div className="subsection-title">
-							Health Check
+					<div className={healthCheckExpanded ? "health-check-editor action-content active" : "health-check-editor action-content"}>
+						<div className="action-content-heading">
+							<button
+								type="button"
+								className="action-summary-button"
+								onClick={() => setHealthCheckExpanded((expanded) => !expanded)}
+							>
+								<span className="action-disclosure">{healthCheckExpanded ? "▾" : "▸"}</span>
+								<span className="action-title">Health Check</span>
+								<small>{currentVm.health_check ? "Enabled" : "Not configured"}</small>
+							</button>
 							<label className="checkbox-label">
 								<input
 									type="checkbox"
 									checked={Boolean(currentVm.health_check)}
-									onChange={(event) => (event.target.checked ? enableHealthCheck() : updateHealthCheck(null))}
+									onChange={(event) => (event.target.checked ? enableHealthCheck() : disableHealthCheck())}
 								/>
 								Enabled
 							</label>
 						</div>
-						{currentVm.health_check ? (
-							<div className="health-check-body">
-								<label>
-									Check Script
-									<AutoResizeTextarea
-										value={currentVm.health_check.script}
-										onChange={(event) => updateHealthCheckScript(event.target.value)}
-										rows={5}
-										placeholder="echo true"
-									/>
-								</label>
-								<label>
-									Timeout Seconds
-									<input
-										type="number"
-										min={1}
-										max={300}
-										value={currentVm.health_check.timeout_seconds}
-										onChange={(event) => updateHealthCheckTimeout(Number(event.target.value))}
-									/>
-								</label>
-								<div className="variable-editor action-variable-editor">
-									<div className="subsection-title">
-										Health Variables
-										<button type="button" className="small-button" onClick={addHealthCheckVariable}>
-											+ Variable
-										</button>
-									</div>
-									<p className="muted">Use variables in scripts with placeholders like {"{{port}}"}.</p>
-									<div className="variable-list">
-										{Object.entries(currentVm.health_check.variables).length > 0 ? (
-											Object.entries(currentVm.health_check.variables).map(([name, value]) => (
-												<div className="variable-row" key={name}>
-													<button type="button" className="variable-name" onClick={() => renameHealthCheckVariable(name)}>
-														{name}
-													</button>
-													<input
-														value={value}
-														onChange={(event) => updateHealthCheckVariableDefault(name, event.target.value)}
-														placeholder="Default value"
-													/>
-													<button type="button" className="small-button danger" onClick={() => deleteHealthCheckVariable(name)}>
-														Delete
-													</button>
-												</div>
-											))
-										) : (
-											<p className="muted">No variables defined.</p>
-										)}
+						{healthCheckExpanded ? (
+							currentVm.health_check ? (
+								<div className="health-check-body action-content-body">
+									<label>
+										Check Script
+										<ShellScriptEditor
+											value={currentVm.health_check.script}
+											onChange={updateHealthCheckScript}
+											placeholder="echo true"
+											minHeight="150px"
+											theme={theme}
+										/>
+									</label>
+									<label>
+										Timeout Seconds
+										<input
+											type="number"
+											min={1}
+											max={300}
+											value={currentVm.health_check.timeout_seconds}
+											onChange={(event) => updateHealthCheckTimeout(Number(event.target.value))}
+										/>
+									</label>
+									<div className="variable-editor action-variable-editor">
+										<div className="subsection-title">
+											Health Variables
+											<button type="button" className="small-button" onClick={addHealthCheckVariable}>
+												+ Variable
+											</button>
+										</div>
+										<p className="muted">Use variables in scripts with placeholders like {"{{port}}"}.</p>
+										<div className="variable-list">
+											{Object.entries(currentVm.health_check.variables).length > 0 ? (
+												Object.entries(currentVm.health_check.variables).map(([name, value]) => (
+													<div className="variable-row" key={name}>
+														<button type="button" className="variable-name" onClick={() => renameHealthCheckVariable(name)}>
+															{name}
+														</button>
+														<input
+															value={value}
+															onChange={(event) => updateHealthCheckVariableDefault(name, event.target.value)}
+															placeholder="Default value"
+														/>
+														<button type="button" className="small-button danger" onClick={() => deleteHealthCheckVariable(name)}>
+															Delete
+														</button>
+													</div>
+												))
+											) : (
+												<p className="muted">No variables defined.</p>
+											)}
+										</div>
 									</div>
 								</div>
-							</div>
-						) : (
-							<p className="muted">No health check configured.</p>
-						)}
+							) : (
+								<div className="health-check-body action-content-body">
+									<p className="muted">No health check configured.</p>
+								</div>
+							)
+						) : null}
 					</div>
 				</>
 			) : null}

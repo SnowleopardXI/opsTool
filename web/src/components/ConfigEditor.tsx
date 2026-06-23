@@ -7,6 +7,7 @@ import {
   withActionScriptId,
   withActionVariables,
 } from "../actionConfig";
+import { ShellScriptEditor } from "./ShellScriptEditor";
 import type { Selection, SharedScript, SiteConfig, VMConfig } from "../types";
 
 interface Props {
@@ -18,6 +19,7 @@ interface Props {
   onChange: (config: SiteConfig) => void;
   onSave: () => void;
   onReload: () => void;
+  theme?: "light" | "dark";
 }
 
 export function ConfigEditor({
@@ -29,6 +31,7 @@ export function ConfigEditor({
   onChange,
   onSave,
   onReload,
+  theme = "light",
 }: Props) {
   if (!config) {
     return (
@@ -345,11 +348,12 @@ export function ConfigEditor({
             ) : (
               <label className="full-width">
                 Bash Action
-                <textarea
+                <ShellScriptEditor
                   value={getActionScript(selectedAction)}
-                  onChange={(event) => updateAction(event.target.value)}
-                  rows={8}
+                  onChange={updateAction}
                   placeholder="Use {{variableName}} placeholders to inject action variables."
+                  minHeight="190px"
+                  theme={theme}
                 />
               </label>
             )}
