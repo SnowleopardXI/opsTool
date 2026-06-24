@@ -54,6 +54,7 @@ from .models import (
     RemoteFileSaveRequest,
     RemoteFileSaveResult,
     ScriptsConfig,
+    SftpDeleteRequest,
     SftpDownloadRequest,
     SftpEntry,
     SftpListRequest,
@@ -63,7 +64,7 @@ from .models import (
     VMConfig,
 )
 from .remote_files import diff_remote_text_files, diff_remote_text_with_content, read_remote_text_file, save_remote_text_file
-from .sftp import list_remote_path, open_remote_file_download, rename_remote_path, upload_remote_file
+from .sftp import delete_remote_path, list_remote_path, open_remote_file_download, rename_remote_path, upload_remote_file
 from .sftp_pool import close_sftp_pool, close_sftp_pool_connection, list_sftp_pool_connections
 from .version import get_version_info
 
@@ -796,6 +797,50 @@ def sftp_rename(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     return {"remote_path": new_path}
+
+
+@app.post(
+    "/api/sftp/delete",
+    summary="Delete one remote file or empty directory",
+    responses={
+        200: {
+            "description": "Deleted path",
+            "content": {
+                "application/json": {
+                    "example": {"remote_path": "/etc/nginx/nginx.old.conf"},
+                }
+            },
+        }
+    },
+)
+def sftp_delete(
+    request: Annotated[
+        SftpDeleteRequest,
+        Body(
+            openapi_examples={
+                "default": {
+                    "summary": "Delete remote path",
+                    "value": {
+                        "site": "demo-site",
+                        "vm": "vm-web-01",
+                        "remote_path": "/etc/nginx/nginx.old.conf",
+                    },
+                }
+            }
+        ),
+    ]
+) -> dict[str, str]:
+    require_dev_mode()
+    try:
+        deleted_path = delete_remote_path(request.site, request.vm, request.remote_path)
+    except (FileNotFoundError, KeyError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    return {"remote_path": deleted_path}
 
 
 @app.post(

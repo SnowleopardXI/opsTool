@@ -40,9 +40,11 @@ import { StreamLanguage } from "@codemirror/language";
 import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { oneDark } from "@codemirror/theme-one-dark";
 import type { Extension } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
 import { createRoot, type Root } from "react-dom/client";
 
 import {
+  deleteSftp,
   diffRemoteFileWithContent,
   diffRemoteFiles,
   downloadSftp,
@@ -84,6 +86,7 @@ const MAX_BROWSER_OPEN_BYTES = 1 * 1024 * 1024;
 const MIN_FILE_NAME_COLUMN_WIDTH = 180;
 const MAX_FILE_NAME_COLUMN_WIDTH = 560;
 const EDITOR_MIN_HEIGHT = 300;
+const VERSION_BACKUP_NAME_RE = /^(.*)\.(\d{8}_\d{6}(?:\.\d+)?)\.bak$/;
 
 type FileSortKey = "name" | "size";
 type SortDirection = "asc" | "desc";
@@ -141,6 +144,45 @@ function sortEntries(entries: SftpEntry[], sort: FileSort) {
   });
 }
 
+function parseVersionBackupName(name: string): { baseName: string; versionTag: string } | null {
+  const match = name.match(VERSION_BACKUP_NAME_RE);
+  if (!match) return null;
+  return { baseName: match[1], versionTag: match[2] };
+}
+
+function isVersionBackupEntry(entry: SftpEntry) {
+  if (entry.is_dir) return false;
+  return parseVersionBackupName(entry.name) !== null;
+}
+
+function visibleEntries(entries: SftpEntry[]) {
+  return entries.filter((entry) => !isVersionBackupEntry(entry));
+}
+
+interface TextMatchRange {
+  from: number;
+  to: number;
+}
+
+function collectTextMatches(content: string, keyword: string): TextMatchRange[] {
+  const needle = keyword.trim();
+  if (!needle) return [];
+
+  const matches: TextMatchRange[] = [];
+  const text = content.toLowerCase();
+  const search = needle.toLowerCase();
+  let fromIndex = 0;
+
+  while (fromIndex <= text.length - search.length) {
+    const index = text.indexOf(search, fromIndex);
+    if (index < 0) break;
+    matches.push({ from: index, to: index + search.length });
+    fromIndex = index + Math.max(1, search.length);
+  }
+
+  return matches;
+}
+
 function safeWindowKey(value: string | undefined) {
   return (value || "default").replace(/[^A-Za-z0-9_-]+/g, "_");
 }
@@ -188,6 +230,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
   const diffRootRef = useRef<Root | null>(null);
   const diffCloseTimerRef = useRef<number | null>(null);
   const downloadAbortControllerRef = useRef<AbortController | null>(null);
+  const openRequestSerialRef = useRef(0);
   const contextKey = `${config?.site ?? ""}/${vm ?? ""}/${service ?? ""}`;
   const previousContextKeyRef = useRef(contextKey);
 
@@ -215,6 +258,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
     setRightPath("");
     setDiff(null);
     setMessage("");
+    openRequestSerialRef.current += 1;
     downloadAbortControllerRef.current?.abort();
     downloadAbortControllerRef.current = null;
     setTransfer(null);
@@ -361,7 +405,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
       }
       * { box-sizing: border-box; }
       body { margin: 0; }
-      button, input, textarea { font: inherit; }
+      button, input, textarea, select { font: inherit; }
       button {
         background: var(--button-bg);
         border: 1px solid var(--panel-border);
@@ -498,15 +542,16 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         grid-template-columns: minmax(0, 1fr);
         min-height: 32px;
         padding: 0 8px;
+        position: relative;
       }
       .tree-file-row {
         grid-template-columns: 24px minmax(0, 1fr);
-        padding-left: calc(6px + var(--tree-level, 0) * 16px);
+        padding-left: calc(6px + var(--tree-level, 0) * 10px);
       }
       .tree-file-row:hover,
       .tree-file-row:focus-within,
       .tree-file-row.selected {
-        grid-template-columns: 24px minmax(0, 1fr) auto auto;
+        grid-template-columns: 24px minmax(0, 1fr);
       }
       .file-row:last-child { border-bottom: 0; }
       .file-row:hover { background: color-mix(in srgb, var(--primary) 8%, var(--row-bg)); }
@@ -550,7 +595,6 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
       .file-actions {
         display: none;
       }
-      .file-row:hover .file-hover-meta,
       .file-row:focus-within .file-hover-meta,
       .file-row.selected .file-hover-meta {
         display: inline-flex;
@@ -559,14 +603,23 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         justify-self: end;
         white-space: nowrap;
       }
-      .file-row:hover .file-actions,
+      .file-row.selected .file-hover-meta { display: none; }
       .file-row:focus-within .file-actions,
       .file-row.selected .file-actions {
         align-items: center;
         display: inline-flex;
         gap: 4px;
-        justify-self: end;
         pointer-events: auto;
+      }
+      .file-actions {
+        background: color-mix(in srgb, var(--row-bg) 82%, transparent);
+        border: 1px solid var(--soft-border);
+        border-radius: 6px;
+        padding: 2px;
+        position: absolute;
+        right: 8px;
+        top: 50%;
+        transform: translateY(-50%);
       }
       .tree-file-row.parent-row .file-actions { display: none !important; }
       .file-actions button { font-size: 12px; padding: 0; }
@@ -593,6 +646,47 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         flex: 1 1 auto;
         min-height: 300px;
         overflow: hidden;
+        position: relative;
+      }
+      .floating-find-panel {
+        background: var(--button-bg);
+        border: 1px solid var(--panel-border);
+        border-radius: 8px;
+        box-shadow: 0 8px 20px color-mix(in srgb, #000 18%, transparent);
+        display: grid;
+        gap: 8px;
+        left: 12px;
+        min-width: 280px;
+        padding: 8px;
+        position: absolute;
+        top: 12px;
+        width: min(360px, calc(100% - 24px));
+        z-index: 3;
+      }
+      .floating-find-header {
+        align-items: center;
+        cursor: move;
+        display: flex;
+        font-size: 12px;
+        font-weight: 700;
+        justify-content: space-between;
+      }
+      .floating-find-body {
+        align-items: center;
+        display: grid;
+        gap: 6px;
+        grid-template-columns: minmax(0, 1fr) auto auto;
+      }
+      .floating-find-count {
+        color: var(--muted);
+        font-size: 12px;
+        justify-self: end;
+        white-space: nowrap;
+      }
+      .floating-find-actions {
+        align-items: center;
+        display: inline-flex;
+        gap: 4px;
       }
       .remote-file-code-editor {
         height: 100%;
@@ -660,7 +754,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         .file-browser-address { grid-template-columns: 1fr; }
         .file-list-header, .file-row { grid-template-columns: minmax(160px, var(--file-name-column)) 64px 108px; }
         .file-list-header.compact { grid-template-columns: minmax(0, 1fr); }
-        .tree-file-row { grid-template-columns: 24px minmax(0, 1fr) auto auto; }
+        .tree-file-row { grid-template-columns: 24px minmax(0, 1fr); }
         .file-list { height: 260px; }
       }
     `;
@@ -722,6 +816,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         onCompare={compareFiles}
         onCompareBrowser={compareWithBrowser}
         onDownload={download}
+        onDelete={removeEntry}
         onOpenFile={openFile}
         onOpenDiff={() => renderDiffWindow(diff, true)}
         onRename={rename}
@@ -731,6 +826,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         onSetMessage={setMessage}
         onSetRightPath={setRightPath}
         onSetServiceUseSudo={updateServiceUseSudo}
+        onShowInfo={showEntryInfo}
         onUseCommonName={(name, basePath) => setFilePath(joinRemotePath(basePath || directoryInputPath || directoryPath || defaultPath, name))}
         onUseServicePath={() => setDirectoryInputPath(defaultPath)}
         onUpload={upload}
@@ -905,11 +1001,22 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
       return;
     }
     if (!ensureEditorWindow()) return;
+    const requestSerial = openRequestSerialRef.current + 1;
+    openRequestSerialRef.current = requestSerial;
+    setFilePath(targetPath);
+    setOpenedPath("");
+    setContent("");
+    setModifiedAt("");
+    setBackupPath("");
+    setLeftPath("");
+    setRightPath(targetPath);
+    setDirty(false);
     setLoading(true);
     setMessage("");
     setDiff(null);
     try {
       const result = await openRemoteFile(config.site, vm, targetPath);
+      if (requestSerial !== openRequestSerialRef.current) return;
       if (result.requires_confirmation && result.is_utf8 === false) {
         const promptWindow = editorWindowRef.current && !editorWindowRef.current.closed ? editorWindowRef.current : window;
         const preview = [
@@ -922,11 +1029,13 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
           .filter(Boolean)
           .join("\n\n");
         if (!promptWindow.confirm(preview)) {
+          if (requestSerial !== openRequestSerialRef.current) return;
           setMessage(`Cancelled opening ${result.path}; file is not valid UTF-8.`);
           return;
         }
 
         const forcedResult = await openRemoteFile(config.site, vm, targetPath, true);
+        if (requestSerial !== openRequestSerialRef.current) return;
         setFilePath(forcedResult.path);
         setOpenedPath(forcedResult.path);
         setContent(forcedResult.content);
@@ -948,9 +1057,12 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
       setDirty(false);
       setMessage(`Opened ${result.path} (${result.size} bytes)`);
     } catch (error) {
+      if (requestSerial !== openRequestSerialRef.current) return;
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
-      setLoading(false);
+      if (requestSerial === openRequestSerialRef.current) {
+        setLoading(false);
+      }
     }
   }
 
@@ -1059,6 +1171,59 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         setRightPath(result.remote_path);
       }
       setMessage(`Renamed to ${result.remote_path}`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function showEntryInfo(entry: SftpEntry) {
+    const typeLabel = entry.is_symlink ? "symlink" : entry.is_dir ? "folder" : "file";
+    const details = [
+      `Type: ${typeLabel}`,
+      `Path: ${entry.path}`,
+      entry.is_dir ? "" : `Size: ${formatFileSize(entry.size)} (${entry.size} bytes)`,
+      entry.modified_at ? `Modified: ${formatTimestamp(entry.modified_at)}` : "",
+      entry.is_symlink && entry.symlink_target ? `Target: ${entry.symlink_target}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const promptWindow = editorWindowRef.current && !editorWindowRef.current.closed ? editorWindowRef.current : window;
+    promptWindow.alert(details);
+    setMessage(details.replace(/\n/g, " | "));
+  }
+
+  async function removeEntry(entry: SftpEntry) {
+    if (!config || !vm) return;
+    const promptWindow = editorWindowRef.current && !editorWindowRef.current.closed ? editorWindowRef.current : window;
+    const targetLabel = entry.is_dir ? `folder ${entry.path}` : `file ${entry.path}`;
+    const hint = entry.is_dir ? "\nOnly empty folders can be deleted." : "";
+    if (!promptWindow.confirm(`Delete ${targetLabel}?${hint}`)) return;
+
+    setMessage("");
+    setLoading(true);
+    try {
+      const result = await deleteSftp(config.site, vm, entry.path);
+      const refreshed = await listSftp(config.site, vm, directoryPath || ".");
+      setEntries(refreshed);
+
+      if (openedPath === entry.path || filePath === entry.path) {
+        setFilePath("");
+        setOpenedPath("");
+        setContent("");
+        setModifiedAt("");
+        setBackupPath("");
+        setLeftPath("");
+        setRightPath("");
+        setDiff(null);
+        setDirty(false);
+      } else {
+        if (backupPath === entry.path) setBackupPath("");
+        if (leftPath === entry.path) setLeftPath("");
+        if (rightPath === entry.path) setRightPath("");
+      }
+      setMessage(`Deleted ${result.remote_path}`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
@@ -1193,6 +1358,7 @@ interface RemoteEditorWindowProps {
   onCompare: (leftPath?: string, rightPath?: string) => void;
   onCompareBrowser: (content: string, leftPath?: string) => void;
   onDownload: (entry: SftpEntry) => void;
+  onDelete: (entry: SftpEntry) => void;
   onOpenFile: (path?: string, size?: number) => void;
   onOpenDiff: () => void;
   onRename: (entry: SftpEntry) => void;
@@ -1202,6 +1368,7 @@ interface RemoteEditorWindowProps {
   onSetMessage: (message: string) => void;
   onSetRightPath: (path: string) => void;
   onSetServiceUseSudo: (value: boolean) => void;
+  onShowInfo: (entry: SftpEntry) => void;
   onUseCommonName: (name: string, basePath?: string) => void;
   onUseServicePath: () => void;
   onUpload: (file: File) => void;
@@ -1261,7 +1428,14 @@ function languageExtensions(language: EditorLanguage): Extension[] {
 }
 
 function isTreePath(path: string, parentPath: string) {
-  return path === parentPath || path.startsWith(`${parentPath.replace(/\/+$/, "")}/`);
+  const normalizedParent = (parentPath.trim() || ".").replace(/\/+$/, "") || "/";
+  if (normalizedParent === ".") {
+    return path.trim() !== "" && path !== "/";
+  }
+  if (normalizedParent === "/") {
+    return path === "/" || path.startsWith("/");
+  }
+  return path === normalizedParent || path.startsWith(`${normalizedParent}/`);
 }
 
 function RemoteEditorWindow({
@@ -1293,6 +1467,7 @@ function RemoteEditorWindow({
   onCompare,
   onCompareBrowser,
   onDownload,
+  onDelete,
   onOpenFile,
   onOpenDiff,
   onRename,
@@ -1302,6 +1477,7 @@ function RemoteEditorWindow({
   onSetMessage,
   onSetRightPath,
   onSetServiceUseSudo,
+  onShowInfo,
   onUseCommonName,
   onUseServicePath,
   onUpload,
@@ -1317,12 +1493,40 @@ function RemoteEditorWindow({
   const [treeEntriesByPath, setTreeEntriesByPath] = useState<Record<string, SftpEntry[]>>({});
   const [expandedTreePaths, setExpandedTreePaths] = useState<Record<string, boolean>>({});
   const [loadingTreePaths, setLoadingTreePaths] = useState<Record<string, boolean>>({});
+  const [selectedVersionPath, setSelectedVersionPath] = useState("");
+  const [selectedEntryPath, setSelectedEntryPath] = useState(openedPath || filePath || "");
+  const [searchPanelVisible, setSearchPanelVisible] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [activeSearchMatchIndex, setActiveSearchMatchIndex] = useState(0);
+  const [searchPanelPosition, setSearchPanelPosition] = useState({ x: 12, y: 12 });
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const editorViewRef = useRef<EditorView | null>(null);
+  const editorContentWrapRef = useRef<HTMLDivElement | null>(null);
   const treeRootPathRef = useRef(treeRootPath);
   const editorLanguage = useMemo(() => detectEditorLanguage(openedPath || filePath, draftContent), [openedPath, filePath, draftContent]);
   const editorExtensions = useMemo(() => languageExtensions(editorLanguage), [editorLanguage]);
   const editorTheme = theme === "dark" ? oneDark : undefined;
   const parentPath = parentRemotePath(directoryPath);
-  const sortedEntries = useMemo(() => sortEntries(entries, sort), [entries, sort]);
+  const visibleRootEntries = useMemo(() => visibleEntries(treeEntriesByPath[treeRootPath] ?? []), [treeEntriesByPath, treeRootPath]);
+  const sortedRootEntries = useMemo(() => sortEntries(visibleRootEntries, sort), [visibleRootEntries, sort]);
+  const versionTargetPath = (openedPath || filePath).trim();
+  const versionTargetName = versionTargetPath.split("/").filter(Boolean).pop() || "";
+  const versionTargetDirectory = versionTargetPath ? (parentRemotePath(versionTargetPath) ?? ".") : "";
+  const versionEntries = useMemo(() => {
+    if (!versionTargetDirectory || !versionTargetName) return [];
+    return (treeEntriesByPath[versionTargetDirectory] ?? [])
+      .filter((entry) => {
+        if (entry.is_dir) return false;
+        const parsed = parseVersionBackupName(entry.name);
+        return parsed?.baseName === versionTargetName;
+      })
+      .sort((left, right) => {
+        const modifiedCompare = (right.modified_at ?? 0) - (left.modified_at ?? 0);
+        if (modifiedCompare !== 0) return modifiedCompare;
+        return right.name.localeCompare(left.name, undefined, { numeric: true, sensitivity: "base" });
+      });
+  }, [treeEntriesByPath, versionTargetDirectory, versionTargetName]);
+  const searchMatches = useMemo(() => collectTextMatches(draftContent, searchQuery), [draftContent, searchQuery]);
   const fileListStyle = { "--file-name-column": `${nameColumnWidth}px` } as CSSProperties;
 
   useEffect(() => {
@@ -1341,6 +1545,43 @@ function RemoteEditorWindow({
     setExpandedTreePaths({ [rootPath]: true });
     setLoadingTreePaths({});
   }, [directoryPath, entries]);
+
+  useEffect(() => {
+    if (!openedPath && !filePath) {
+      setSelectedEntryPath("");
+      return;
+    }
+    setSelectedEntryPath(openedPath || filePath);
+  }, [openedPath, filePath]);
+
+  useEffect(() => {
+    if (versionEntries.length === 0) {
+      setSelectedVersionPath("");
+      return;
+    }
+    if (!versionEntries.some((entry) => entry.path === selectedVersionPath)) {
+      setSelectedVersionPath(versionEntries[0].path);
+    }
+  }, [versionEntries, selectedVersionPath]);
+
+  useEffect(() => {
+    if (!searchPanelVisible) return;
+    if (!searchQuery.trim() || searchMatches.length === 0) {
+      setActiveSearchMatchIndex(0);
+      return;
+    }
+    const nextIndex = Math.min(activeSearchMatchIndex, searchMatches.length - 1);
+    if (nextIndex !== activeSearchMatchIndex) {
+      setActiveSearchMatchIndex(nextIndex);
+    }
+    const match = searchMatches[nextIndex];
+    const view = editorViewRef.current;
+    if (!view) return;
+    view.dispatch({
+      selection: { anchor: match.from, head: match.to },
+      scrollIntoView: true,
+    });
+  }, [searchPanelVisible, searchQuery, searchMatches, activeSearchMatchIndex]);
 
   function sortLabel(key: FileSortKey, label: string) {
     if (sort.key !== key) return label;
@@ -1400,6 +1641,85 @@ function RemoteEditorWindow({
       return;
     }
     void loadTreeDirectory(entry);
+  }
+
+  function selectTreeEntry(entry: SftpEntry) {
+    setSelectedEntryPath(entry.path);
+    if (!entry.is_dir) {
+      onSetFilePath(entry.path);
+    }
+  }
+
+  function revealSearchMatch(index: number) {
+    if (searchMatches.length === 0) return;
+    const normalizedIndex = ((index % searchMatches.length) + searchMatches.length) % searchMatches.length;
+    setActiveSearchMatchIndex(normalizedIndex);
+    const match = searchMatches[normalizedIndex];
+    const view = editorViewRef.current;
+    if (!view) return;
+    view.dispatch({
+      selection: { anchor: match.from, head: match.to },
+      scrollIntoView: true,
+    });
+    view.focus();
+  }
+
+  function jumpSearchMatch(step: 1 | -1) {
+    if (searchMatches.length === 0) return;
+    revealSearchMatch(activeSearchMatchIndex + step);
+  }
+
+  function openSearchPanel() {
+    setSearchPanelVisible(true);
+    const view = editorViewRef.current;
+    if (view && !searchQuery.trim()) {
+      const { from, to } = view.state.selection.main;
+      if (from !== to) {
+        const selectedText = view.state.sliceDoc(from, to).trim();
+        if (selectedText && !selectedText.includes("\n")) {
+          setSearchQuery(selectedText);
+        }
+      }
+    }
+    window.setTimeout(() => {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    }, 0);
+  }
+
+  function closeSearchPanel() {
+    setSearchPanelVisible(false);
+    editorViewRef.current?.focus();
+  }
+
+  function startSearchPanelDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const startLeft = searchPanelPosition.x;
+    const startTop = searchPanelPosition.y;
+    const ownerWindow = event.currentTarget.ownerDocument.defaultView ?? window;
+
+    function onPointerMove(moveEvent: PointerEvent) {
+      const host = editorContentWrapRef.current;
+      if (!host) return;
+      const hostRect = host.getBoundingClientRect();
+      const panelWidth = Math.min(360, hostRect.width - 24);
+      const maxLeft = Math.max(12, hostRect.width - panelWidth - 12);
+      const maxTop = Math.max(12, hostRect.height - 46);
+      const nextLeft = Math.min(maxLeft, Math.max(12, startLeft + moveEvent.clientX - startX));
+      const nextTop = Math.min(maxTop, Math.max(12, startTop + moveEvent.clientY - startY));
+      setSearchPanelPosition({ x: nextLeft, y: nextTop });
+    }
+
+    function onPointerUp() {
+      ownerWindow.removeEventListener("pointermove", onPointerMove);
+      ownerWindow.removeEventListener("pointerup", onPointerUp);
+    }
+
+    ownerWindow.addEventListener("pointermove", onPointerMove);
+    ownerWindow.addEventListener("pointerup", onPointerUp, { once: true });
   }
 
   return (
@@ -1496,20 +1816,24 @@ function RemoteEditorWindow({
                   <span className="file-hover-meta">parent</span>
                 </div>
               ) : null}
-              {(treeEntriesByPath[treeRootPath]?.length ?? 0) === 0 ? <div className="empty-state">{loading ? "Loading..." : "No files loaded."}</div> : null}
+              {sortedRootEntries.length === 0 ? <div className="empty-state">{loading ? "Loading..." : "No files loaded."}</div> : null}
               <FileTreeRows
                 busy={busy}
                 downloadingPath={downloadingPath}
-                entries={sortEntries(treeEntriesByPath[treeRootPath] ?? [], sort)}
+                entries={sortedRootEntries}
                 expandedTreePaths={expandedTreePaths}
                 filePath={filePath}
                 level={0}
                 loadingTreePaths={loadingTreePaths}
                 openedPath={openedPath}
+                selectedEntryPath={selectedEntryPath}
                 treeEntriesByPath={treeEntriesByPath}
                 onDownload={onDownload}
+                onDelete={onDelete}
                 onOpenFile={onOpenFile}
                 onRename={onRename}
+                onSelectEntry={selectTreeEntry}
+                onShowInfo={onShowInfo}
                 onToggleDirectory={toggleTreeDirectory}
                 sort={sort}
               />
@@ -1534,13 +1858,83 @@ function RemoteEditorWindow({
             </p>
           ) : null}
           {backupPath ? <p className="muted">Last backup: {backupPath}</p> : null}
-          <div className="remote-editor-content-wrap" style={{ minHeight: EDITOR_MIN_HEIGHT }}>
+          <div
+            className="remote-editor-content-wrap"
+            style={{ minHeight: EDITOR_MIN_HEIGHT }}
+            ref={editorContentWrapRef}
+            onKeyDownCapture={(event) => {
+              const key = event.key.toLowerCase();
+              if ((event.metaKey || event.ctrlKey) && key === "f") {
+                event.preventDefault();
+                event.stopPropagation();
+                openSearchPanel();
+                return;
+              }
+              if (event.key === "F3") {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!searchPanelVisible) {
+                  openSearchPanel();
+                  return;
+                }
+                jumpSearchMatch(event.shiftKey ? -1 : 1);
+              }
+            }}
+          >
+            {searchPanelVisible ? (
+              <div className="floating-find-panel" style={{ left: searchPanelPosition.x, top: searchPanelPosition.y }}>
+                <div className="floating-find-header" onPointerDown={startSearchPanelDrag}>
+                  <span>Find</span>
+                  <button
+                    type="button"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={closeSearchPanel}
+                    title="Close search"
+                  >
+                    ×
+                  </button>
+                </div>
+                <div className="floating-find-body">
+                  <input
+                    ref={searchInputRef}
+                    value={searchQuery}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        jumpSearchMatch(event.shiftKey ? -1 : 1);
+                        return;
+                      }
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        closeSearchPanel();
+                      }
+                    }}
+                    placeholder="Search in file..."
+                  />
+                  <span className="floating-find-count">
+                    {searchQuery.trim() ? (searchMatches.length ? `${Math.min(activeSearchMatchIndex + 1, searchMatches.length)}/${searchMatches.length}` : "0/0") : "-"}
+                  </span>
+                  <span className="floating-find-actions">
+                    <button type="button" disabled={searchMatches.length === 0} onClick={() => jumpSearchMatch(-1)} title="Previous match">
+                      ↑
+                    </button>
+                    <button type="button" disabled={searchMatches.length === 0} onClick={() => jumpSearchMatch(1)} title="Next match">
+                      ↓
+                    </button>
+                  </span>
+                </div>
+              </div>
+            ) : null}
             <CodeMirror
               className="remote-file-code-editor"
               value={draftContent}
               height="100%"
               theme={editorTheme}
               extensions={editorExtensions}
+              onCreateEditor={(view) => {
+                editorViewRef.current = view;
+              }}
               basicSetup={{
                 lineNumbers: true,
                 highlightActiveLine: false,
@@ -1572,6 +1966,35 @@ function RemoteEditorWindow({
                 Compare Browser
               </button>
             </div>
+            {versionTargetPath ? (
+              <div className="toolbar-row">
+                <span className="field-prefix">Versions:</span>
+                <select
+                  value={selectedVersionPath}
+                  disabled={!versionEntries.length || busy}
+                  onChange={(event) => setSelectedVersionPath(event.target.value)}
+                >
+                  {versionEntries.length ? (
+                    versionEntries.map((entry) => {
+                      const parsed = parseVersionBackupName(entry.name);
+                      const versionLabel = parsed ? parsed.versionTag.replace("_", " ") : entry.name;
+                      return (
+                        <option key={entry.path} value={entry.path}>
+                          {versionLabel}
+                          {entry.modified_at ? ` (${formatTimestamp(entry.modified_at)})` : ""}
+                        </option>
+                      );
+                    })
+                  ) : (
+                    <option value="">No versions found</option>
+                  )}
+                </select>
+                <button disabled={!canUse || busy || !selectedVersionPath} onClick={() => onCompare(selectedVersionPath, versionTargetPath)}>
+                  Compare Version
+                </button>
+                <span className="muted">Latest: {versionTargetPath}</span>
+              </div>
+            ) : null}
             {diff ? (
               <div className="toolbar-row">
                 <p className="muted">
@@ -1598,11 +2021,15 @@ interface FileTreeRowsProps {
   level: number;
   loadingTreePaths: Record<string, boolean>;
   openedPath: string;
+  selectedEntryPath: string;
   treeEntriesByPath: Record<string, SftpEntry[]>;
   sort: FileSort;
   onDownload: (entry: SftpEntry) => void;
+  onDelete: (entry: SftpEntry) => void;
   onOpenFile: (path?: string, size?: number) => void;
   onRename: (entry: SftpEntry) => void;
+  onSelectEntry: (entry: SftpEntry) => void;
+  onShowInfo: (entry: SftpEntry) => void;
   onToggleDirectory: (entry: SftpEntry) => void;
 }
 
@@ -1615,19 +2042,23 @@ function FileTreeRows({
   level,
   loadingTreePaths,
   openedPath,
+  selectedEntryPath,
   treeEntriesByPath,
   sort,
   onDownload,
+  onDelete,
   onOpenFile,
   onRename,
+  onSelectEntry,
+  onShowInfo,
   onToggleDirectory,
 }: FileTreeRowsProps) {
   return (
     <>
       {entries.map((entry) => {
-        const selected = !entry.is_dir && (openedPath === entry.path || filePath === entry.path);
+        const selected = selectedEntryPath === entry.path || (!selectedEntryPath && !entry.is_dir && (openedPath === entry.path || filePath === entry.path));
         const isOpen = Boolean(expandedTreePaths[entry.path]);
-        const children = sortEntries(treeEntriesByPath[entry.path] ?? [], sort);
+        const children = sortEntries(visibleEntries(treeEntriesByPath[entry.path] ?? []), sort);
         const loadingChildren = Boolean(loadingTreePaths[entry.path]);
         const childrenLoaded = Object.prototype.hasOwnProperty.call(treeEntriesByPath, entry.path);
         return (
@@ -1646,7 +2077,11 @@ function FileTreeRows({
               <button
                 className="file-main"
                 disabled={busy}
-                onClick={() => (entry.is_dir ? onToggleDirectory(entry) : onOpenFile(entry.path, entry.size))}
+                onClick={() => (entry.is_dir ? onToggleDirectory(entry) : onSelectEntry(entry))}
+                onDoubleClick={() => {
+                  if (entry.is_dir) return;
+                  onOpenFile(entry.path, entry.size);
+                }}
                 title={entry.path}
               >
                 <span className="file-name-text">{entry.name}{entry.is_symlink ? "@" : ""}</span>
@@ -1658,28 +2093,40 @@ function FileTreeRows({
                     ? "folder"
                     : formatFileSize(entry.size)}
               </span>
-              <div className="file-actions">
-                <button
-                  aria-label={downloadingPath === entry.path ? `Downloading ${entry.name}` : `Download ${entry.name}`}
-                  className="icon-button"
-                  disabled={busy || downloadingPath === entry.path}
-                  onClick={() => onDownload(entry)}
-                  title={downloadingPath === entry.path ? "Downloading" : "Download"}
-                  type="button"
-                >
-                  {downloadingPath === entry.path ? <SpinnerIcon /> : <DownloadIcon />}
-                </button>
-                <button
-                  aria-label={`Rename ${entry.name}`}
-                  className="icon-button"
-                  disabled={busy}
-                  onClick={() => onRename(entry)}
-                  title="Rename"
-                  type="button"
-                >
-                  <RenameIcon />
-                </button>
-              </div>
+              {!entry.is_dir ? (
+                <div className="file-actions">
+                  <button
+                    aria-label={`Rename ${entry.name}`}
+                    className="icon-button"
+                    disabled={busy}
+                    onClick={() => onRename(entry)}
+                    title="Rename"
+                    type="button"
+                  >
+                    <RenameIcon />
+                  </button>
+                  <button
+                    aria-label={`View info ${entry.name}`}
+                    className="icon-button"
+                    disabled={busy}
+                    onClick={() => onShowInfo(entry)}
+                    title="Info"
+                    type="button"
+                  >
+                    <InfoIcon />
+                  </button>
+                  <button
+                    aria-label={`Delete ${entry.name}`}
+                    className="icon-button"
+                    disabled={busy}
+                    onClick={() => onDelete(entry)}
+                    title="Delete"
+                    type="button"
+                  >
+                    <DeleteIcon />
+                  </button>
+                </div>
+              ) : null}
             </div>
             {entry.is_dir && isOpen ? (
               loadingChildren ? (
@@ -1696,10 +2143,14 @@ function FileTreeRows({
                   level={level + 1}
                   loadingTreePaths={loadingTreePaths}
                   openedPath={openedPath}
+                  selectedEntryPath={selectedEntryPath}
                   treeEntriesByPath={treeEntriesByPath}
                   onDownload={onDownload}
+                  onDelete={onDelete}
                   onOpenFile={onOpenFile}
                   onRename={onRename}
+                  onSelectEntry={onSelectEntry}
+                  onShowInfo={onShowInfo}
                   onToggleDirectory={onToggleDirectory}
                   sort={sort}
                 />
@@ -1848,6 +2299,28 @@ function RenameIcon() {
     <svg aria-hidden="true" fill="none" viewBox="0 0 24 24">
       <path d="M12 20h9" />
       <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </svg>
+  );
+}
+
+function InfoIcon() {
+  return (
+    <svg aria-hidden="true" fill="none" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 10v6" />
+      <path d="M12 7h.01" />
+    </svg>
+  );
+}
+
+function DeleteIcon() {
+  return (
+    <svg aria-hidden="true" fill="none" viewBox="0 0 24 24">
+      <path d="M3 6h18" />
+      <path d="M8 6V4h8v2" />
+      <path d="M19 6l-1 14H6L5 6" />
+      <path d="M10 11v6" />
+      <path d="M14 11v6" />
     </svg>
   );
 }

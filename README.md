@@ -23,7 +23,7 @@
 - **交互终端**：支持 Service 级与 VM 级 shell
 - **远程文件编辑**：读取 UTF-8 文本、保存前自动备份、支持 sudo 写入
 - **文件差异对比**：远程文件 vs 远程文件、远程文件 vs 浏览器草稿
-- **SFTP 文件管理**：目录浏览、上传、下载、重命名
+- **SFTP 文件管理**：目录浏览、上传、下载、重命名、删除（空目录或文件）
 - **连接调试**：查看并手动关闭 SSH/SFTP 连接（Debug 面板）
 - **版本信息**：显示前后端 hash 与构建时间
 
@@ -243,6 +243,7 @@ ENV={{env}}
   - `POST /api/sftp/download`
   - `POST /api/sftp/upload`
   - `POST /api/sftp/rename`
+  - `POST /api/sftp/delete`
 - 远程文本文件：
   - `POST /api/remote-file/read`
   - `POST /api/remote-file/save`

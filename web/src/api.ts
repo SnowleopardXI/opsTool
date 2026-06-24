@@ -325,6 +325,13 @@ export function renameSftp(site: string, vm: string, remotePath: string, newName
   });
 }
 
+export function deleteSftp(site: string, vm: string, remotePath: string): Promise<{ remote_path: string }> {
+  return request<{ remote_path: string }>("/api/sftp/delete", {
+    method: "POST",
+    body: JSON.stringify({ site, vm, remote_path: remotePath }),
+  });
+}
+
 export function openRemoteFile(site: string, vm: string, remotePath: string, forceText = false): Promise<RemoteFileContent> {
   return request<RemoteFileContent>("/api/remote-file/read", {
     method: "POST",

@@ -138,6 +138,12 @@ class SftpRenameRequest(BaseModel):
     new_name: str
 
 
+class SftpDeleteRequest(BaseModel):
+    site: str
+    vm: str
+    remote_path: str
+
+
 class RemoteFileReadRequest(BaseModel):
     site: str
     vm: str

@@ -143,3 +143,21 @@ def rename_remote_path(site: str, vm_name: str, remote_path: str, new_name: str)
         sftp.rename(remote_path, new_path)
 
     return new_path
+
+
+def delete_remote_path(site: str, vm_name: str, remote_path: str) -> str:
+    path = remote_path.strip()
+    if not path:
+        raise ValueError("remote_path is required")
+
+    with lease_sftp_connection(site, vm_name) as (_, sftp):
+        attrs = sftp.lstat(path)
+        mode = attrs.st_mode or 0
+        is_symlink = stat.S_ISLNK(mode)
+        is_dir = stat.S_ISDIR(mode)
+        if is_dir and not is_symlink:
+            sftp.rmdir(path)
+        else:
+            sftp.remove(path)
+
+    return path
