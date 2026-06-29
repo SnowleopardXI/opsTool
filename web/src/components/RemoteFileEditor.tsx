@@ -724,8 +724,8 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         box-shadow: none;
       }
       .remote-file-code-editor .cm-line {
-        overflow-wrap: anywhere;
-        word-break: break-word;
+        overflow-wrap: normal;
+        word-break: normal;
       }
       .remote-file-code-editor .cm-activeLine,
       .remote-file-code-editor .cm-activeLineGutter {
@@ -1943,7 +1943,9 @@ function RemoteEditorWindow({
               }}
               onChange={(value) => {
                 setDraftContent(value);
-                onChangeContent();
+                if (!dirty) {
+                  onChangeContent();
+                }
               }}
               placeholder="Click a remote UTF-8 text file to edit it here."
             />

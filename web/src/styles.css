@@ -201,8 +201,8 @@ textarea {
 }
 
 .shell-code-editor .cm-line {
-  overflow-wrap: anywhere;
-  word-break: break-word;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 .shell-code-editor .cm-activeLine,
