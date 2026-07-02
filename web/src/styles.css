@@ -1092,6 +1092,80 @@ textarea {
   color: var(--warning);
 }
 
+.tunnel-form {
+  margin-bottom: 18px;
+}
+
+.tunnel-form .button-row {
+  margin-top: 14px;
+  margin-bottom: 0;
+}
+
+.tunnel-ports-title {
+  margin-top: 16px;
+}
+
+.tunnel-port-rows {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.tunnel-port-row {
+  align-items: center;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr) auto;
+}
+
+.tunnel-port-head {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+@media (max-width: 720px) {
+  .tunnel-port-head {
+    display: none;
+  }
+
+  .tunnel-port-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .tunnel-port-row button {
+    grid-column: 1 / -1;
+  }
+}
+
+.tunnel-table-wrap {
+  overflow-x: auto;
+}
+
+.tunnel-table {
+  border-collapse: collapse;
+  font-size: 13px;
+  width: 100%;
+}
+
+.tunnel-table th,
+.tunnel-table td {
+  border-bottom: 1px solid var(--soft-border);
+  padding: 8px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.tunnel-table th {
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.tunnel-table code {
+  background: var(--focus-bg);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
 
 .small-caption {
   font-size: 12px;

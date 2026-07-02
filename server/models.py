@@ -205,6 +205,32 @@ class RemoteFileDiffResult(BaseModel):
     diff: str
 
 
+class TunnelCreateRequest(BaseModel):
+    site: str
+    vm: str
+    remote_host: str = "127.0.0.1"
+    remote_port: int = Field(ge=1, le=65535)
+    local_port: int = Field(default=0, ge=0, le=65535, description="0 picks a free port automatically")
+    local_bind: str = "127.0.0.1"
+
+
+class TunnelInfo(BaseModel):
+    id: str
+    site: str
+    vm: str
+    user: str
+    host: str
+    port: int
+    local_bind: str
+    local_port: int
+    remote_host: str
+    remote_port: int
+    state: str
+    message: str = ""
+    active_connections: int = 0
+    created_at: str
+
+
 class SftpEntry(BaseModel):
     name: str
     path: str

@@ -136,3 +136,29 @@ export interface HealthChecksResponse {
   vms: VMHealthResult[];
   services: ServiceHealthResult[];
 }
+
+export interface TunnelInfo {
+  id: string;
+  site: string;
+  vm: string;
+  user: string;
+  host: string;
+  port: number;
+  local_bind: string;
+  local_port: number;
+  remote_host: string;
+  remote_port: number;
+  state: string;
+  message: string;
+  active_connections: number;
+  created_at: string;
+}
+
+export interface TunnelCreateRequest {
+  site: string;
+  vm: string;
+  remote_host: string;
+  remote_port: number;
+  local_port: number;
+  local_bind: string;
+}

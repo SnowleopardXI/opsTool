@@ -28,6 +28,8 @@ import type {
   ScriptsConfig,
   SftpEntry,
   SiteConfig,
+  TunnelCreateRequest,
+  TunnelInfo,
   VersionInfo,
 } from "./types";
 
@@ -205,6 +207,23 @@ export function saveScripts(config: ScriptsConfig): Promise<ScriptsConfig> {
   return request<ScriptsConfig>("/api/scripts", {
     method: "PUT",
     body: JSON.stringify(config),
+  });
+}
+
+export function listTunnels(): Promise<TunnelInfo[]> {
+  return request<TunnelInfo[]>("/api/tunnels");
+}
+
+export function createTunnel(payload: TunnelCreateRequest): Promise<TunnelInfo> {
+  return request<TunnelInfo>("/api/tunnels", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function closeTunnel(id: string): Promise<{ closed: boolean }> {
+  return request<{ closed: boolean }>(`/api/tunnels/${encodeURIComponent(id)}`, {
+    method: "DELETE",
   });
 }
 

@@ -62,6 +62,8 @@ from .models import (
     SftpRenameRequest,
     ServiceConfig,
     SiteConfig,
+    TunnelCreateRequest,
+    TunnelInfo,
     VMConfig,
 )
 from .remote_files import diff_remote_text_files, diff_remote_text_with_content, read_remote_text_file, save_remote_text_file
@@ -82,6 +84,7 @@ async def lifespan(_app: FastAPI):
     try:
         yield
     finally:
+        close_all_tunnels()
         close_sftp_pool()
 
 
@@ -303,6 +306,7 @@ def set_mode(
 ) -> dict[str, object]:
     os.environ[DEV_MODE_ENV] = "1" if dev else "0"
     if not dev:
+        close_all_tunnels()
         close_sftp_pool()
     return current_mode()
 
@@ -357,6 +361,85 @@ def debug_close_all_connections() -> dict[str, object]:
     closed_ssh = close_all_connections()
     close_sftp_pool()
     return {"closed_ssh": closed_ssh, "closed_sftp_pool": True}
+
+
+@app.get("/api/tunnels", response_model=list[TunnelInfo], summary="List active SSH tunnels")
+def get_tunnels() -> list[TunnelInfo]:
+    require_dev_mode()
+    return [TunnelInfo(**tunnel) for tunnel in list_tunnels()]
+
+
+@app.post(
+    "/api/tunnels",
+    response_model=TunnelInfo,
+    summary="Create a local-forward SSH tunnel through a configured VM",
+    responses={
+        200: {
+            "description": "Created tunnel",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "id": "3f1c...",
+                        "site": "demo-site",
+                        "vm": "vm-web-01",
+                        "user": "ubuntu",
+                        "host": "10.0.0.21",
+                        "port": 22,
+                        "local_bind": "127.0.0.1",
+                        "local_port": 15432,
+                        "remote_host": "127.0.0.1",
+                        "remote_port": 5432,
+                        "state": "active",
+                        "message": "listening on 127.0.0.1:15432",
+                        "active_connections": 0,
+                        "created_at": "2026-07-02T12:00:00Z",
+                    },
+                }
+            },
+        }
+    },
+)
+def post_tunnel(
+    request: Annotated[
+        TunnelCreateRequest,
+        Body(
+            openapi_examples={
+                "default": {
+                    "summary": "Forward a local port to a remote database",
+                    "value": {
+                        "site": "demo-site",
+                        "vm": "vm-web-01",
+                        "remote_host": "127.0.0.1",
+                        "remote_port": 5432,
+                        "local_port": 15432,
+                        "local_bind": "127.0.0.1",
+                    },
+                }
+            }
+        ),
+    ]
+) -> TunnelInfo:
+    require_dev_mode()
+    try:
+        created = create_tunnel(
+            site=request.site,
+            vm_name=request.vm,
+            remote_host=request.remote_host,
+            remote_port=request.remote_port,
+            local_port=request.local_port,
+            local_bind=request.local_bind,
+        )
+    except (FileNotFoundError, KeyError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except TunnelError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return TunnelInfo(**created)
+
+
+@app.delete("/api/tunnels/{tunnel_id}", summary="Close one active SSH tunnel")
+def delete_tunnel(tunnel_id: str) -> dict[str, bool]:
+    require_dev_mode()
+    return {"closed": close_tunnel(tunnel_id)}
 
 
 @app.get("/swagger", include_in_schema=False)
@@ -799,6 +882,52 @@ def sftp_rename(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     return {"remote_path": new_path}
+
+
+@app.post(
+    "/api/sftp/create",
+    summary="Create an empty remote file or directory",
+    responses={
+        200: {
+            "description": "Created path",
+            "content": {
+                "application/json": {
+                    "example": {"remote_path": "/etc/nginx/new.conf", "is_dir": False},
+                }
+            },
+        }
+    },
+)
+def sftp_create(
+    request: Annotated[
+        SftpCreateRequest,
+        Body(
+            openapi_examples={
+                "default": {
+                    "summary": "Create an empty file",
+                    "value": {
+                        "site": "demo-site",
+                        "vm": "vm-web-01",
+                        "parent_dir": "/etc/nginx",
+                        "name": "new.conf",
+                        "kind": "file",
+                    },
+                }
+            }
+        ),
+    ]
+) -> dict[str, object]:
+    require_dev_mode()
+    try:
+        remote_path, is_dir = create_remote_entry(request.site, request.vm, request.parent_dir, request.name, request.kind)
+    except (FileNotFoundError, KeyError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    return {"remote_path": remote_path, "is_dir": is_dir}
 
 
 @app.post(

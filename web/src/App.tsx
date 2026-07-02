@@ -44,6 +44,7 @@ import { HomeOverview } from "./components/HomeOverview";
 import { ScriptsDetail } from "./components/ScriptsDetail";
 import { ServiceDetail } from "./components/ServiceDetail";
 import { SiteDetail } from "./components/SiteDetail";
+import { TunnelsDetail } from "./components/TunnelsDetail";
 import { VmDetail } from "./components/VmDetail";
 import type { DebugConnection, DebugConnectionsResponse } from "./api";
 import type {
@@ -58,7 +59,7 @@ import type {
   VMHealthResult,
 } from "./types";
 
-type AppTabKind = "site" | "vm" | "service" | "scripts";
+type AppTabKind = "site" | "vm" | "service" | "scripts" | "tunnels";
 type ThemeMode = "light" | "dark";
 
 const LazyActionRunner = lazy(() => import("./components/ActionRunner").then((module) => ({ default: module.ActionRunner })));
@@ -98,7 +99,11 @@ function loadStoredTabs(): AppTab[] {
         tab &&
         typeof tab.key === "string" &&
         typeof tab.label === "string" &&
-        (tab.kind === "site" || tab.kind === "vm" || tab.kind === "service" || tab.kind === "scripts") &&
+        (tab.kind === "site" ||
+          tab.kind === "vm" ||
+          tab.kind === "service" ||
+          tab.kind === "scripts" ||
+          tab.kind === "tunnels") &&
         tab.selection &&
         typeof tab.selection === "object"
       );
@@ -548,6 +553,7 @@ export function App() {
 
   function getTabKey(kind: AppTabKind, nextSelection: Selection) {
     if (kind === "scripts") return "scripts";
+    if (kind === "tunnels") return "tunnels";
     if (kind === "site") return `site:${nextSelection.site}`;
     if (kind === "vm") return `vm:${nextSelection.site}/${nextSelection.vm}`;
     return `service:${nextSelection.site}/${nextSelection.vm}/${nextSelection.service}`;
@@ -555,6 +561,7 @@ export function App() {
 
   function getTabLabel(kind: AppTabKind, nextSelection: Selection) {
     if (kind === "scripts") return "Scripts";
+    if (kind === "tunnels") return "SSH Tunnels";
     if (kind === "site") return `Site: ${nextSelection.site}`;
     if (kind === "vm") return `${nextSelection.site} / ${nextSelection.vm}`;
     return `${nextSelection.site} / ${nextSelection.vm} / ${nextSelection.service}`;
@@ -613,6 +620,11 @@ export function App() {
     if (!devMode) return;
     upsertTab("scripts", {}, "Scripts");
     void refreshScripts().catch((err) => setError(err instanceof Error ? err.message : String(err)));
+  }
+
+  function openTunnelsTab() {
+    if (!devMode) return;
+    upsertTab("tunnels", {}, "SSH Tunnels");
   }
 
   function selectAction(nextSelection: Selection) {
@@ -800,6 +812,17 @@ export function App() {
       setSelection({});
       return;
     }
+    if (tab.kind === "tunnels") {
+      if (!devMode) {
+        setTabs((current) => current.filter((item) => item.kind !== "tunnels"));
+        setActiveTabKey("home");
+        setSelection(config ? { site: config.site } : {});
+        return;
+      }
+      setActiveTabKey(key);
+      setSelection({});
+      return;
+    }
     if (tab.selection.site && config?.site !== tab.selection.site) {
       const next = await ensureSiteLoaded(tab.selection.site).catch((err) => {
         setError(err instanceof Error ? err.message : String(err));
@@ -878,6 +901,10 @@ export function App() {
       );
     }
 
+    if (activeTab?.kind === "tunnels") {
+      return <TunnelsDetail devMode={devMode} />;
+    }
+
     if (activeTab?.kind === "scripts") {
       return (
         <ScriptsDetail
@@ -927,6 +954,15 @@ export function App() {
         if (restoredTab?.kind === "scripts") {
           if (!nextModeInfo.dev) {
             setTabs((current) => current.filter((tab) => tab.kind !== "scripts"));
+            setActiveTabKey("home");
+            return;
+          }
+          setSelection({});
+          return;
+        }
+        if (restoredTab?.kind === "tunnels") {
+          if (!nextModeInfo.dev) {
+            setTabs((current) => current.filter((tab) => tab.kind !== "tunnels"));
             setActiveTabKey("home");
             return;
           }
@@ -1017,7 +1053,12 @@ export function App() {
                 Scripts
               </button>
             ) : null}
-            {tabs.filter((tab) => tab.kind !== "scripts").map((tab) => (
+            {devMode ? (
+              <button className={activeTabKey === "tunnels" ? "tab-button active" : "tab-button"} onClick={openTunnelsTab}>
+                SSH Tunnels
+              </button>
+            ) : null}
+            {tabs.filter((tab) => tab.kind !== "scripts" && tab.kind !== "tunnels").map((tab) => (
               <div className={activeTabKey === tab.key ? "tab-button service-tab active" : "tab-button service-tab"} key={tab.key}>
                 <button onClick={() => void activateTab(tab.key)}>{tab.label}</button>
                 <button className="tab-close" onClick={() => closeTab(tab.key)} title="Close tab">
