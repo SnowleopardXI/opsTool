@@ -1,4 +1,35 @@
-import type { ConfigSummary, ModeInfo, SftpEntry, SiteConfig, VersionInfo } from "./types";
+/*
+ * code is far away from bugs with Hatsune Miku protecting
+ * With Miku's leek and song, bugs fade into silence.
+ *
+ * Miku Guardian in VSCode
+ *               39       39
+ *              ┏┓       ┏┓
+ *             ┏┛┻━━━━━━━┛┻┓
+ *         ♪━━━┫   ◕   ◕   ┣━━━♪
+ *             ┃     ▽     ┃
+ *             ┃  ネギ ミク ┃
+ *             ┗━┓       ┏━┛
+ *               ┃       ┗━━━━━┓
+ *               ┃  Sing Code  ┣━┓
+ *               ┃  Kill BUGs  ┏━┛
+ *               ┃  Build OK   ┃
+ *               ┗┓┓┏━━━━━━━┳┓┏┛
+ *                ┃┫┫       ┃┫┫
+ *                ┗┻┛       ┗┻┛
+ *
+ *         ♪ Miku Miku ni shite ageru ♪
+ */
+import type {
+  CombinedConfigsResponse,
+  ConfigSummary,
+  HealthChecksResponse,
+  ModeInfo,
+  ScriptsConfig,
+  SftpEntry,
+  SiteConfig,
+  VersionInfo,
+} from "./types";
 
 export interface SftpTransferProgress {
   loaded: number;
@@ -127,6 +158,25 @@ export function getConfig(site: string): Promise<SiteConfig> {
   return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}`);
 }
 
+export function getCombinedConfigs(): Promise<CombinedConfigsResponse> {
+  return request<CombinedConfigsResponse>("/api/configs/combined");
+}
+
+export function runHealthChecks(site: string): Promise<HealthChecksResponse> {
+  return request<HealthChecksResponse>(`/api/configs/${encodeURIComponent(site)}/health-checks`, {
+    method: "POST",
+  });
+}
+
+export function runVmHealthChecks(site: string, vm: string): Promise<HealthChecksResponse> {
+  return request<HealthChecksResponse>(
+    `/api/configs/${encodeURIComponent(site)}/vms/${encodeURIComponent(vm)}/health-checks`,
+    {
+      method: "POST",
+    },
+  );
+}
+
 export function saveConfig(config: SiteConfig): Promise<SiteConfig> {
   return request<SiteConfig>(`/api/configs/${encodeURIComponent(config.site)}`, {
     method: "PUT",
@@ -144,6 +194,17 @@ export function createConfig(config: SiteConfig): Promise<SiteConfig> {
 export function deleteConfig(site: string): Promise<{ status: string }> {
   return request<{ status: string }>(`/api/configs/${encodeURIComponent(site)}`, {
     method: "DELETE",
+  });
+}
+
+export function getScripts(): Promise<ScriptsConfig> {
+  return request<ScriptsConfig>("/api/scripts");
+}
+
+export function saveScripts(config: ScriptsConfig): Promise<ScriptsConfig> {
+  return request<ScriptsConfig>("/api/scripts", {
+    method: "PUT",
+    body: JSON.stringify(config),
   });
 }
 
@@ -261,6 +322,26 @@ export function renameSftp(site: string, vm: string, remotePath: string, newName
   return request<{ remote_path: string }>("/api/sftp/rename", {
     method: "POST",
     body: JSON.stringify({ site, vm, remote_path: remotePath, new_name: newName }),
+  });
+}
+
+export function deleteSftp(site: string, vm: string, remotePath: string): Promise<{ remote_path: string }> {
+  return request<{ remote_path: string }>("/api/sftp/delete", {
+    method: "POST",
+    body: JSON.stringify({ site, vm, remote_path: remotePath }),
+  });
+}
+
+export function createSftpEntry(
+  site: string,
+  vm: string,
+  parentDir: string,
+  name: string,
+  kind: "file" | "directory",
+): Promise<{ remote_path: string; is_dir: boolean }> {
+  return request<{ remote_path: string; is_dir: boolean }>("/api/sftp/create", {
+    method: "POST",
+    body: JSON.stringify({ site, vm, parent_dir: parentDir, name, kind }),
   });
 }
 

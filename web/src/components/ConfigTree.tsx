@@ -1,5 +1,28 @@
+/*
+ * code is far away from bugs with Hatsune Miku protecting
+ * With Miku's leek and song, bugs fade into silence.
+ *
+ * Miku Guardian in VSCode
+ *               39       39
+ *              ┏┓       ┏┓
+ *             ┏┛┻━━━━━━━┛┻┓
+ *         ♪━━━┫   ◕   ◕   ┣━━━♪
+ *             ┃     ▽     ┃
+ *             ┃  ネギ ミク ┃
+ *             ┗━┓       ┏━┛
+ *               ┃       ┗━━━━━┓
+ *               ┃  Sing Code  ┣━┓
+ *               ┃  Kill BUGs  ┏━┛
+ *               ┃  Build OK   ┃
+ *               ┗┓┓┏━━━━━━━┳┓┏┛
+ *                ┃┫┫       ┃┫┫
+ *                ┗┻┛       ┗┻┛
+ *
+ *         ♪ Miku Miku ni shite ageru ♪
+ */
 import { useState } from "react";
 
+import { showAlert, showConfirm, showPrompt } from "./Dialog";
 import type { ConfigSummary, Selection, SiteConfig } from "../types";
 
 interface Props {
@@ -33,9 +56,9 @@ export function ConfigTree({
     setExpanded((current) => ({ ...current, [key]: !isExpanded(key) }));
   }
 
-  function addVm() {
+  async function addVm() {
     if (!config) return;
-    const name = prompt("VM name");
+    const name = await showPrompt("VM name");
     if (!name) return;
     onChange({
       ...config,
@@ -54,12 +77,12 @@ export function ConfigTree({
     onSelect({ site: config.site, vm: name });
   }
 
-  function renameVm(vmName: string) {
+  async function renameVm(vmName: string) {
     if (!config) return;
-    const name = prompt("New VM name", vmName);
+    const name = await showPrompt("New VM name", vmName);
     if (!name || name === vmName) return;
     if (config.vms[name]) {
-      alert(`VM "${name}" already exists.`);
+      void showAlert(`VM "${name}" already exists.`);
       return;
     }
     const { [vmName]: vmToRename, ...remainingVms } = config.vms;
@@ -73,11 +96,11 @@ export function ConfigTree({
     onSelect({ site: config.site, vm: name });
   }
 
-  function addService(vmName: string) {
+  async function addService(vmName: string) {
     if (!config) return;
     const vm = config.vms[vmName];
     if (!vm) return;
-    const name = prompt("Service name");
+    const name = await showPrompt("Service name");
     if (!name) return;
     onChange({
       ...config,
@@ -95,14 +118,14 @@ export function ConfigTree({
     onSelect({ site: config.site, vm: vmName, service: name });
   }
 
-  function renameService(vmName: string, serviceName: string) {
+  async function renameService(vmName: string, serviceName: string) {
     if (!config) return;
     const vm = config.vms[vmName];
     if (!vm) return;
-    const name = prompt("New service name", serviceName);
+    const name = await showPrompt("New service name", serviceName);
     if (!name || name === serviceName) return;
     if (vm.services[name]) {
-      alert(`Service "${name}" already exists under VM "${vmName}".`);
+      void showAlert(`Service "${name}" already exists under VM "${vmName}".`);
       return;
     }
     const { [serviceName]: serviceToRename, ...remainingServices } = vm.services;
@@ -122,12 +145,12 @@ export function ConfigTree({
     onSelect({ site: config.site, vm: vmName, service: name });
   }
 
-  function addAction(vmName: string, serviceName: string) {
+  async function addAction(vmName: string, serviceName: string) {
     if (!config) return;
     const vm = config.vms[vmName];
     const service = vm?.services[serviceName];
     if (!vm || !service) return;
-    const name = prompt("Action name");
+    const name = await showPrompt("Action name");
     if (!name) return;
     onChange({
       ...config,
@@ -151,15 +174,15 @@ export function ConfigTree({
     onSelect({ site: config.site, vm: vmName, service: serviceName, action: name });
   }
 
-  function renameAction(vmName: string, serviceName: string, actionName: string) {
+  async function renameAction(vmName: string, serviceName: string, actionName: string) {
     if (!config) return;
     const vm = config.vms[vmName];
     const service = vm?.services[serviceName];
     if (!vm || !service) return;
-    const name = prompt("New action name", actionName);
+    const name = await showPrompt("New action name", actionName);
     if (!name || name === actionName) return;
     if (service.actions[name]) {
-      alert(`Action "${name}" already exists under service "${serviceName}".`);
+      void showAlert(`Action "${name}" already exists under service "${serviceName}".`);
       return;
     }
     const { [actionName]: actionToRename, ...remainingActions } = service.actions;
@@ -185,15 +208,15 @@ export function ConfigTree({
     onSelect({ site: config.site, vm: vmName, service: serviceName, action: name });
   }
 
-  function deleteVm(vmName: string) {
-    if (!config || !confirm(`Delete VM "${vmName}"?`)) return;
+  async function deleteVm(vmName: string) {
+    if (!config || !(await showConfirm(`Delete VM "${vmName}"?`, { danger: true, confirmLabel: "Delete" }))) return;
     const { [vmName]: _deleted, ...nextVms } = config.vms;
     onChange({ ...config, vms: nextVms });
     onSelect({ site: config.site });
   }
 
-  function deleteService(vmName: string, serviceName: string) {
-    if (!config || !confirm(`Delete service "${serviceName}"?`)) return;
+  async function deleteService(vmName: string, serviceName: string) {
+    if (!config || !(await showConfirm(`Delete service "${serviceName}"?`, { danger: true, confirmLabel: "Delete" }))) return;
     const vm = config.vms[vmName];
     if (!vm) return;
     const { [serviceName]: _deleted, ...nextServices } = vm.services;
@@ -207,8 +230,8 @@ export function ConfigTree({
     onSelect({ site: config.site, vm: vmName });
   }
 
-  function deleteAction(vmName: string, serviceName: string, actionName: string) {
-    if (!config || !confirm(`Delete action "${actionName}"?`)) return;
+  async function deleteAction(vmName: string, serviceName: string, actionName: string) {
+    if (!config || !(await showConfirm(`Delete action "${actionName}"?`, { danger: true, confirmLabel: "Delete" }))) return;
     const vm = config.vms[vmName];
     const service = vm?.services[serviceName];
     if (!vm || !service) return;

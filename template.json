@@ -6,10 +6,22 @@
             "user": "root",
             "password": "password",
             "key": "base64_encoded_private_key",
+            "health_check": {
+                "script": "echo true",
+                "variables": {},
+                "timeout_seconds": 10
+            },
             "services": {
                 "service1": {
                     "location": "/data/service1",
                     "use_sudo": false,
+                    "health_check": {
+                        "script": "curl -fsS http://127.0.0.1:{{port}}/health >/dev/null",
+                        "variables": {
+                            "port": "8080"
+                        },
+                        "timeout_seconds": 10
+                    },
                     "actions": {
                         "deploy": {
                             "script": "deploy --version {{version}} --env {{env}}",

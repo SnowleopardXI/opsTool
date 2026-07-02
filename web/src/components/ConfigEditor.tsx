@@ -1,24 +1,60 @@
-import { getActionScript, getActionVariables, withActionScript, withActionVariables } from "../actionConfig";
-import type { Selection, SiteConfig, VMConfig } from "../types";
+/*
+ * code is far away from bugs with Hatsune Miku protecting
+ * With Miku's leek and song, bugs fade into silence.
+ *
+ * Miku Guardian in VSCode
+ *               39       39
+ *              ┏┓       ┏┓
+ *             ┏┛┻━━━━━━━┛┻┓
+ *         ♪━━━┫   ◕   ◕   ┣━━━♪
+ *             ┃     ▽     ┃
+ *             ┃  ネギ ミク ┃
+ *             ┗━┓       ┏━┛
+ *               ┃       ┗━━━━━┓
+ *               ┃  Sing Code  ┣━┓
+ *               ┃  Kill BUGs  ┏━┛
+ *               ┃  Build OK   ┃
+ *               ┗┓┓┏━━━━━━━┳┓┏┛
+ *                ┃┫┫       ┃┫┫
+ *                ┗┻┛       ┗┻┛
+ *
+ *         ♪ Miku Miku ni shite ageru ♪
+ */
+import {
+  getActionScript,
+  getActionScriptId,
+  getActionVariables,
+  isSharedAction,
+  withActionScript,
+  withActionScriptId,
+  withActionVariables,
+} from "../actionConfig";
+import { showAlert, showPrompt } from "./Dialog";
+import { ShellScriptEditor } from "./ShellScriptEditor";
+import type { Selection, SharedScript, SiteConfig, VMConfig } from "../types";
 
 interface Props {
   config?: SiteConfig;
   selection: Selection;
+  scripts?: SharedScript[];
   dirty: boolean;
   onCreateSite: () => void;
   onChange: (config: SiteConfig) => void;
   onSave: () => void;
   onReload: () => void;
+  theme?: "light" | "dark";
 }
 
 export function ConfigEditor({
   config,
   selection,
+  scripts = [],
   dirty,
   onCreateSite,
   onChange,
   onSave,
   onReload,
+  theme = "light",
 }: Props) {
   if (!config) {
     return (
@@ -121,6 +157,56 @@ export function ConfigEditor({
     });
   }
 
+  function updateActionSource(mode: "inline" | "shared") {
+    if (!selection.vm || !selectedVm || !selection.service || !selectedService || !selection.action) return;
+    const nextAction =
+      mode === "shared"
+        ? withActionScriptId(selectedAction, getActionScriptId(selectedAction) || scripts[0]?.id || "")
+        : withActionScript(selectedAction, getActionScript(selectedAction));
+    update({
+      ...currentConfig,
+      vms: {
+        ...currentConfig.vms,
+        [selection.vm]: {
+          ...selectedVm,
+          services: {
+            ...selectedVm.services,
+            [selection.service]: {
+              ...selectedService,
+              actions: {
+                ...selectedService.actions,
+                [selection.action]: nextAction,
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  function updateActionScriptRef(scriptId: string) {
+    if (!selection.vm || !selectedVm || !selection.service || !selectedService || !selection.action) return;
+    update({
+      ...currentConfig,
+      vms: {
+        ...currentConfig.vms,
+        [selection.vm]: {
+          ...selectedVm,
+          services: {
+            ...selectedVm.services,
+            [selection.service]: {
+              ...selectedService,
+              actions: {
+                ...selectedService.actions,
+                [selection.action]: withActionScriptId(selectedAction, scriptId),
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+
   function updateActionVariables(variables: Record<string, string>) {
     if (!selection.vm || !selectedVm || !selection.service || !selectedService || !selection.action) return;
     update({
@@ -144,23 +230,23 @@ export function ConfigEditor({
     });
   }
 
-  function addActionVariable() {
-    const name = prompt("Variable name");
+  async function addActionVariable() {
+    const name = await showPrompt("Variable name");
     if (!name) return;
     const variables = getActionVariables(selectedAction);
     if (variables[name] !== undefined) {
-      alert(`Variable "${name}" already exists.`);
+      void showAlert(`Variable "${name}" already exists.`);
       return;
     }
     updateActionVariables({ ...variables, [name]: "" });
   }
 
-  function renameActionVariable(oldName: string) {
-    const newName = prompt("New variable name", oldName);
+  async function renameActionVariable(oldName: string) {
+    const newName = await showPrompt("New variable name", oldName);
     if (!newName || newName === oldName) return;
     const variables = getActionVariables(selectedAction);
     if (variables[newName] !== undefined) {
-      alert(`Variable "${newName}" already exists.`);
+      void showAlert(`Variable "${newName}" already exists.`);
       return;
     }
     const { [oldName]: value, ...remaining } = variables;
@@ -259,15 +345,42 @@ export function ConfigEditor({
           </>
         ) : null}
         {selectedService && selection.action ? (
-          <label className="full-width">
-            Bash Action
-            <textarea
-              value={getActionScript(selectedAction)}
-              onChange={(event) => updateAction(event.target.value)}
-              rows={8}
-              placeholder="Use {{variableName}} placeholders to inject action variables."
-            />
-          </label>
+          <>
+            <label>
+              Script Source
+              <select
+                value={isSharedAction(selectedAction) ? "shared" : "inline"}
+                onChange={(event) => updateActionSource(event.target.value === "shared" ? "shared" : "inline")}
+              >
+                <option value="inline">Inline</option>
+                <option value="shared">Shared Script</option>
+              </select>
+            </label>
+            {isSharedAction(selectedAction) ? (
+              <label className="full-width">
+                Shared Script
+                <select value={getActionScriptId(selectedAction)} onChange={(event) => updateActionScriptRef(event.target.value)}>
+                  <option value="">Select shared script...</option>
+                  {scripts.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name} ({item.id})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <label className="full-width">
+                Bash Action
+                <ShellScriptEditor
+                  value={getActionScript(selectedAction)}
+                  onChange={updateAction}
+                  placeholder="Use {{variableName}} placeholders to inject action variables."
+                  minHeight="190px"
+                  theme={theme}
+                />
+              </label>
+            )}
+          </>
         ) : null}
         {selectedService && selection.action ? (
           <div className="full-width variable-editor">

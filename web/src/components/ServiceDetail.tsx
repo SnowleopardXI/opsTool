@@ -1,20 +1,65 @@
+/*
+ * code is far away from bugs with Hatsune Miku protecting
+ * With Miku's leek and song, bugs fade into silence.
+ *
+ * Miku Guardian in VSCode
+ *               39       39
+ *              ┏┓       ┏┓
+ *             ┏┛┻━━━━━━━┛┻┓
+ *         ♪━━━┫   ◕   ◕   ┣━━━♪
+ *             ┃     ▽     ┃
+ *             ┃  ネギ ミク ┃
+ *             ┗━┓       ┏━┛
+ *               ┃       ┗━━━━━┓
+ *               ┃  Sing Code  ┣━┓
+ *               ┃  Kill BUGs  ┏━┛
+ *               ┃  Build OK   ┃
+ *               ┗┓┓┏━━━━━━━┳┓┏┛
+ *                ┃┫┫       ┃┫┫
+ *                ┗┻┛       ┗┻┛
+ *
+ *         ♪ Miku Miku ni shite ageru ♪
+ */
 import { useEffect, useState } from "react";
 
-import { getActionScript, getActionVariables, withActionScript, withActionVariables } from "../actionConfig";
-import type { Selection, SiteConfig } from "../types";
+import {
+  getActionScript,
+  getActionScriptId,
+  getActionVariables,
+  isSharedAction,
+  withActionScript,
+  withActionScriptId,
+  withActionVariables,
+} from "../actionConfig";
+import { showAlert, showConfirm, showPrompt } from "./Dialog";
+import { ShellScriptEditor } from "./ShellScriptEditor";
+import type { HealthCheckConfig, Selection, SharedScript, SiteConfig } from "../types";
 
 interface Props {
   config?: SiteConfig;
   selection: Selection;
+  scripts: SharedScript[];
   devMode: boolean;
   onChange: (config: SiteConfig) => void;
   onSelectAction: (selection: Selection) => void;
   onRenameService: (vmName: string, oldName: string, newName: string) => void;
   onDeleteService: (vmName: string, serviceName: string) => void;
+  theme?: "light" | "dark";
 }
 
-export function ServiceDetail({ config, selection, devMode, onChange, onSelectAction, onRenameService, onDeleteService }: Props) {
+export function ServiceDetail({
+  config,
+  selection,
+  scripts,
+  devMode,
+  onChange,
+  onSelectAction,
+  onRenameService,
+  onDeleteService,
+  theme = "light",
+}: Props) {
   const [expandedActions, setExpandedActions] = useState<Record<string, boolean>>({});
+  const [healthCheckExpanded, setHealthCheckExpanded] = useState(false);
   const selectedVm = selection.vm ? config?.vms[selection.vm] : undefined;
   const selectedService = selectedVm && selection.service ? selectedVm.services[selection.service] : undefined;
 
@@ -22,6 +67,7 @@ export function ServiceDetail({ config, selection, devMode, onChange, onSelectAc
 
   useEffect(() => {
     setExpandedActions({});
+    setHealthCheckExpanded(false);
   }, [serviceKey]);
 
   if (!config || !selection.vm || !selection.service || !selectedVm || !selectedService) {
@@ -71,6 +117,79 @@ export function ServiceDetail({ config, selection, devMode, onChange, onSelectAc
     });
   }
 
+  function updateHealthCheck(healthCheck: HealthCheckConfig | null) {
+    onChange({
+      ...currentConfig,
+      vms: {
+        ...currentConfig.vms,
+        [currentVmName]: {
+          ...currentVm,
+          services: {
+            ...currentVm.services,
+            [currentServiceName]: { ...currentService, health_check: healthCheck },
+          },
+        },
+      },
+    });
+  }
+
+  function enableHealthCheck() {
+    updateHealthCheck(currentService.health_check ?? { script: "true", variables: {}, timeout_seconds: 10 });
+    setHealthCheckExpanded(true);
+  }
+
+  function disableHealthCheck() {
+    updateHealthCheck(null);
+    setHealthCheckExpanded(false);
+  }
+
+  function updateHealthCheckScript(value: string) {
+    const currentHealthCheck = currentService.health_check ?? { script: "", variables: {}, timeout_seconds: 10 };
+    updateHealthCheck({ ...currentHealthCheck, script: value });
+  }
+
+  function updateHealthCheckTimeout(value: number) {
+    const currentHealthCheck = currentService.health_check ?? { script: "", variables: {}, timeout_seconds: 10 };
+    updateHealthCheck({ ...currentHealthCheck, timeout_seconds: Math.max(1, Math.min(300, value || 1)) });
+  }
+
+  function updateHealthCheckVariables(variables: Record<string, string>) {
+    const currentHealthCheck = currentService.health_check ?? { script: "", variables: {}, timeout_seconds: 10 };
+    updateHealthCheck({ ...currentHealthCheck, variables });
+  }
+
+  async function addHealthCheckVariable() {
+    const name = await showPrompt("Variable name");
+    if (!name) return;
+    const variables = currentService.health_check?.variables ?? {};
+    if (variables[name] !== undefined) {
+      void showAlert(`Variable "${name}" already exists.`);
+      return;
+    }
+    updateHealthCheckVariables({ ...variables, [name]: "" });
+  }
+
+  async function renameHealthCheckVariable(oldName: string) {
+    const newName = await showPrompt("New variable name", oldName);
+    if (!newName || newName === oldName) return;
+    const variables = currentService.health_check?.variables ?? {};
+    if (variables[newName] !== undefined) {
+      void showAlert(`Variable "${newName}" already exists.`);
+      return;
+    }
+    const { [oldName]: value, ...remaining } = variables;
+    updateHealthCheckVariables({ ...remaining, [newName]: value });
+  }
+
+  function updateHealthCheckVariableDefault(name: string, value: string) {
+    updateHealthCheckVariables({ ...(currentService.health_check?.variables ?? {}), [name]: value });
+  }
+
+  function deleteHealthCheckVariable(name: string) {
+    const { [name]: _deleted, ...remaining } = currentService.health_check?.variables ?? {};
+    updateHealthCheckVariables(remaining);
+  }
+
   function updateActionScript(actionName: string, value: string) {
     onChange({
       ...currentConfig,
@@ -115,23 +234,73 @@ export function ServiceDetail({ config, selection, devMode, onChange, onSelectAc
     });
   }
 
-  function addActionVariable(actionName: string) {
-    const name = prompt("Variable name");
+  function updateActionScriptMode(actionName: string, mode: "inline" | "shared") {
+    const current = currentService.actions[actionName];
+    const nextAction =
+      mode === "shared"
+        ? withActionScriptId(current, getActionScriptId(current) || scripts[0]?.id || "")
+        : withActionScript(current, getActionScript(current));
+
+    onChange({
+      ...currentConfig,
+      vms: {
+        ...currentConfig.vms,
+        [currentVmName]: {
+          ...currentVm,
+          services: {
+            ...currentVm.services,
+            [currentServiceName]: {
+              ...currentService,
+              actions: {
+                ...currentService.actions,
+                [actionName]: nextAction,
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  function updateActionScriptRef(actionName: string, scriptId: string) {
+    onChange({
+      ...currentConfig,
+      vms: {
+        ...currentConfig.vms,
+        [currentVmName]: {
+          ...currentVm,
+          services: {
+            ...currentVm.services,
+            [currentServiceName]: {
+              ...currentService,
+              actions: {
+                ...currentService.actions,
+                [actionName]: withActionScriptId(currentService.actions[actionName], scriptId),
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  async function addActionVariable(actionName: string) {
+    const name = await showPrompt("Variable name");
     if (!name) return;
     const variables = getActionVariables(currentService.actions[actionName]);
     if (variables[name] !== undefined) {
-      alert(`Variable "${name}" already exists.`);
+      void showAlert(`Variable "${name}" already exists.`);
       return;
     }
     updateActionVariables(actionName, { ...variables, [name]: "" });
   }
 
-  function renameActionVariable(actionName: string, oldName: string) {
-    const newName = prompt("New variable name", oldName);
+  async function renameActionVariable(actionName: string, oldName: string) {
+    const newName = await showPrompt("New variable name", oldName);
     if (!newName || newName === oldName) return;
     const variables = getActionVariables(currentService.actions[actionName]);
     if (variables[newName] !== undefined) {
-      alert(`Variable "${newName}" already exists.`);
+      void showAlert(`Variable "${newName}" already exists.`);
       return;
     }
     const { [oldName]: value, ...remaining } = variables;
@@ -148,12 +317,12 @@ export function ServiceDetail({ config, selection, devMode, onChange, onSelectAc
     updateActionVariables(actionName, remaining);
   }
 
-  function addAction() {
+  async function addAction() {
     if (!config || !selection.vm || !selection.service || !selectedVm || !selectedService) return;
-    const name = prompt("Action name");
+    const name = await showPrompt("Action name");
     if (!name) return;
     if (selectedService.actions[name] !== undefined) {
-      alert(`Action "${name}" already exists.`);
+      void showAlert(`Action "${name}" already exists.`);
       return;
     }
     onChange({
@@ -179,9 +348,9 @@ export function ServiceDetail({ config, selection, devMode, onChange, onSelectAc
     onSelectAction({ site: config.site, vm: selection.vm, service: selection.service, action: name });
   }
 
-  function deleteAction(actionName: string) {
+  async function deleteAction(actionName: string) {
     if (!config || !selection.vm || !selection.service || !selectedVm || !selectedService) return;
-    if (!confirm(`Delete action "${actionName}"?`)) return;
+    if (!(await showConfirm(`Delete action "${actionName}"?`, { danger: true, confirmLabel: "Delete" }))) return;
     const { [actionName]: _deleted, ...nextActions } = selectedService.actions;
     onChange({
       ...config,
@@ -201,8 +370,8 @@ export function ServiceDetail({ config, selection, devMode, onChange, onSelectAc
     }
   }
 
-  function renameService() {
-    const name = prompt("New service name", currentServiceName);
+  async function renameService() {
+    const name = await showPrompt("New service name", currentServiceName);
     if (!name || name === currentServiceName) return;
     onRenameService(currentVmName, currentServiceName, name);
   }
@@ -211,11 +380,11 @@ export function ServiceDetail({ config, selection, devMode, onChange, onSelectAc
     onDeleteService(currentVmName, currentServiceName);
   }
 
-  function renameAction(actionName: string) {
-    const name = prompt("New action name", actionName);
+  async function renameAction(actionName: string) {
+    const name = await showPrompt("New action name", actionName);
     if (!name || name === actionName) return;
     if (currentService.actions[name] !== undefined) {
-      alert(`Action "${name}" already exists.`);
+      void showAlert(`Action "${name}" already exists.`);
       return;
     }
     const { [actionName]: actionToRename, ...remainingActions } = currentService.actions;
@@ -277,28 +446,112 @@ export function ServiceDetail({ config, selection, devMode, onChange, onSelectAc
       </div>
 
       {devMode ? (
-        <div className="service-summary-grid">
-          <label>
-            Site
-            <input value={config.site} readOnly />
-          </label>
-          <label>
-            VM IP
-            <input value={selectedVm.ip} readOnly />
-          </label>
-          <label>
-            Service Location
-            <input value={selectedService.location} onChange={(event) => updateServiceLocation(event.target.value)} />
-          </label>
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={Boolean(selectedService.use_sudo)}
-              onChange={(event) => updateServiceUseSudo(event.target.checked)}
-            />
-            Use sudo for remote file saves
-          </label>
-        </div>
+        <>
+          <div className="service-summary-grid">
+            <label>
+              Site
+              <input value={config.site} readOnly />
+            </label>
+            <label>
+              VM IP
+              <input value={selectedVm.ip} readOnly />
+            </label>
+            <label>
+              Service Location
+              <input value={selectedService.location} onChange={(event) => updateServiceLocation(event.target.value)} />
+            </label>
+            <label className="checkbox-label">
+              <input
+                type="checkbox"
+                checked={Boolean(selectedService.use_sudo)}
+                onChange={(event) => updateServiceUseSudo(event.target.checked)}
+              />
+              Use sudo for remote file saves
+            </label>
+          </div>
+
+          <div className={healthCheckExpanded ? "health-check-editor action-content active" : "health-check-editor action-content"}>
+            <div className="action-content-heading">
+              <button
+                type="button"
+                className="action-summary-button"
+                onClick={() => setHealthCheckExpanded((expanded) => !expanded)}
+              >
+                <span className="action-disclosure">{healthCheckExpanded ? "▾" : "▸"}</span>
+                <span className="action-title">Health Check</span>
+                <small>{selectedService.health_check ? "Enabled" : "Not configured"}</small>
+              </button>
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={Boolean(selectedService.health_check)}
+                  onChange={(event) => (event.target.checked ? enableHealthCheck() : disableHealthCheck())}
+                />
+                Enabled
+              </label>
+            </div>
+            {healthCheckExpanded ? (
+              selectedService.health_check ? (
+                <div className="health-check-body action-content-body">
+                  <label>
+                    Check Script
+                    <ShellScriptEditor
+                      value={selectedService.health_check.script}
+                      onChange={updateHealthCheckScript}
+                      placeholder="curl -fsS http://127.0.0.1:8080/health"
+                      minHeight="150px"
+                      theme={theme}
+                    />
+                  </label>
+                  <label>
+                    Timeout Seconds
+                    <input
+                      type="number"
+                      min={1}
+                      max={300}
+                      value={selectedService.health_check.timeout_seconds}
+                      onChange={(event) => updateHealthCheckTimeout(Number(event.target.value))}
+                    />
+                  </label>
+                  <div className="variable-editor action-variable-editor">
+                    <div className="subsection-title">
+                      Health Variables
+                      <button type="button" className="small-button" onClick={addHealthCheckVariable}>
+                        + Variable
+                      </button>
+                    </div>
+                    <p className="muted">Use variables in scripts with placeholders like {"{{port}}"}.</p>
+                    <div className="variable-list">
+                      {Object.entries(selectedService.health_check.variables).length > 0 ? (
+                        Object.entries(selectedService.health_check.variables).map(([name, value]) => (
+                          <div className="variable-row" key={name}>
+                            <button type="button" className="variable-name" onClick={() => renameHealthCheckVariable(name)}>
+                              {name}
+                            </button>
+                            <input
+                              value={value}
+                              onChange={(event) => updateHealthCheckVariableDefault(name, event.target.value)}
+                              placeholder="Default value"
+                            />
+                            <button type="button" className="small-button danger" onClick={() => deleteHealthCheckVariable(name)}>
+                              Delete
+                            </button>
+                          </div>
+                        ))
+                      ) : (
+                        <p className="muted">No variables defined.</p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="health-check-body action-content-body">
+                  <p className="muted">No health check configured.</p>
+                </div>
+              )
+            ) : null}
+          </div>
+        </>
       ) : null}
 
       <div className="action-content-list">
@@ -339,12 +592,42 @@ export function ServiceDetail({ config, selection, devMode, onChange, onSelectAc
                 </div>
                 {expanded && devMode ? (
                   <div className="action-content-body">
-                    <textarea
-                      value={getActionScript(action)}
-                      onChange={(event) => updateActionScript(actionName, event.target.value)}
-                      rows={7}
-                      placeholder="Action script"
-                    />
+                    <label>
+                      Script Source
+                      <select
+                        value={isSharedAction(action) ? "shared" : "inline"}
+                        onChange={(event) =>
+                          updateActionScriptMode(actionName, event.target.value === "shared" ? "shared" : "inline")
+                        }
+                      >
+                        <option value="inline">Inline</option>
+                        <option value="shared">Shared Script</option>
+                      </select>
+                    </label>
+                    {isSharedAction(action) ? (
+                      <label>
+                        Shared Script
+                        <select
+                          value={getActionScriptId(action)}
+                          onChange={(event) => updateActionScriptRef(actionName, event.target.value)}
+                        >
+                          <option value="">Select shared script...</option>
+                          {scripts.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name} ({item.id})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : (
+                      <ShellScriptEditor
+                        value={getActionScript(action)}
+                        onChange={(value) => updateActionScript(actionName, value)}
+                        placeholder="Action script"
+                        minHeight="180px"
+                        theme={theme}
+                      />
+                    )}
                     <div className="variable-editor action-variable-editor">
                       <div className="subsection-title">
                         Action Variables
@@ -381,10 +664,14 @@ export function ServiceDetail({ config, selection, devMode, onChange, onSelectAc
                     <div className="variable-editor action-variable-editor">
                       <div className="subsection-title">Action Variables</div>
                       <div className="variable-list">
-                        {Object.keys(variables).length > 0 ? (
-                          Object.keys(variables).map((name) => (
+                        {Object.entries(variables).length > 0 ? (
+                          Object.entries(variables).map(([name, value]) => (
                             <div className="variable-row" key={name}>
                               <span className="variable-name">{name}</span>
+                              <input
+                                value={value}
+                                onChange={(event) => updateActionVariableDefault(actionName, name, event.target.value)}
+                              />
                             </div>
                           ))
                         ) : (

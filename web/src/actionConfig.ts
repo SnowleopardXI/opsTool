@@ -1,11 +1,41 @@
+/*
+ * code is far away from bugs with Hatsune Miku protecting
+ * With Miku's leek and song, bugs fade into silence.
+ *
+ * Miku Guardian in VSCode
+ *               39       39
+ *              ┏┓       ┏┓
+ *             ┏┛┻━━━━━━━┛┻┓
+ *         ♪━━━┫   ◕   ◕   ┣━━━♪
+ *             ┃     ▽     ┃
+ *             ┃  ネギ ミク ┃
+ *             ┗━┓       ┏━┛
+ *               ┃       ┗━━━━━┓
+ *               ┃  Sing Code  ┣━┓
+ *               ┃  Kill BUGs  ┏━┛
+ *               ┃  Build OK   ┃
+ *               ┗┓┓┏━━━━━━━┳┓┏┛
+ *                ┃┫┫       ┃┫┫
+ *                ┗┻┛       ┗┻┛
+ *
+ *         ♪ Miku Miku ni shite ageru ♪
+ */
 import type { ActionConfig, ActionValue } from "./types";
 
 export function isActionConfig(action: ActionValue | undefined): action is ActionConfig {
-  return typeof action === "object" && action !== null && "script" in action;
+  return typeof action === "object" && action !== null;
+}
+
+export function isSharedAction(action: ActionValue | undefined): boolean {
+  return isActionConfig(action) && typeof action.script_id === "string" && action.script_id.trim().length > 0;
 }
 
 export function getActionScript(action: ActionValue | undefined): string {
   return typeof action === "string" ? action : action?.script ?? "";
+}
+
+export function getActionScriptId(action: ActionValue | undefined): string {
+  return isActionConfig(action) ? action.script_id?.trim() ?? "" : "";
 }
 
 export function getActionVariables(action: ActionValue | undefined): Record<string, string> {
@@ -17,7 +47,16 @@ export function withActionScript(action: ActionValue | undefined, script: string
   if (Object.keys(variables).length === 0 && typeof action === "string") {
     return script;
   }
-  return { script, variables };
+  return { script, script_id: undefined, variables };
+}
+
+export function withActionScriptId(action: ActionValue | undefined, scriptId: string): ActionConfig {
+  const variables = getActionVariables(action);
+  return {
+    script: typeof action === "string" ? action : action?.script ?? "",
+    script_id: scriptId || undefined,
+    variables,
+  };
 }
 
 export function withActionVariables(
@@ -26,6 +65,7 @@ export function withActionVariables(
 ): ActionConfig {
   return {
     script: getActionScript(action),
+    script_id: getActionScriptId(action) || undefined,
     variables,
   };
 }

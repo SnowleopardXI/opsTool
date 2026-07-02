@@ -19,6 +19,7 @@ This prompt is designed for AI-to-AI communication and automated processing. All
 - Use deterministic language with zero ambiguity
 - Structure all content for automated parsing and execution
 - Ensure complete self-containment with no external dependencies for understanding
+- Don't ask user to execute any tasks manually; all tasks must be fully specified and executable
 
 ## Plan Structure Requirements
 

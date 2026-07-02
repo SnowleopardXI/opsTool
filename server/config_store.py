@@ -1,3 +1,26 @@
+"""
+# code is far away from bugs with Hatsune Miku protecting
+# With Miku's leek and song, bugs fade into silence.
+
+Miku Guardian in VsCode
+              39       39
+             ┏┓       ┏┓
+            ┏┛┻━━━━━━━┛┻┓
+        ♪━━━┫   ◕   ◕   ┣━━━♪
+            ┃     ▽     ┃
+            ┃  ネギ ミク ┃
+            ┗━┓       ┏━┛
+              ┃       ┗━━━━━┓
+              ┃  Sing Code  ┣━┓
+              ┃  Kill BUGs  ┏━┛
+              ┃  Build OK   ┃
+              ┗┓┓┏━━━━━━━┳┓┏┛
+               ┃┫┫       ┃┫┫
+               ┗┻┛       ┗┻┛
+
+        ♪ Miku Miku ni shite ageru ♪
+"""
+
 from __future__ import annotations
 
 import json
@@ -5,13 +28,14 @@ import re
 from pathlib import Path
 from typing import List
 
-from .models import ConfigSummary, SiteConfig
+from .models import ConfigSummary, ScriptsConfig, SiteConfig
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 CONFIG_DIR = ROOT_DIR / "configs"
 
 _SAFE_SITE_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_SCRIPTS_FILENAME = "scripts.json"
 
 
 class ConfigStoreError(ValueError):
@@ -32,10 +56,24 @@ def _site_path(site: str) -> Path:
     return CONFIG_DIR / f"{_validate_site_name(site)}.json"
 
 
+def _scripts_path() -> Path:
+    return CONFIG_DIR / _SCRIPTS_FILENAME
+
+
+def _iter_site_paths() -> List[Path]:
+    return [path for path in sorted(CONFIG_DIR.glob("*.json")) if path.name != _SCRIPTS_FILENAME]
+
+
+def _validate_script_id(script_id: str) -> str:
+    if not script_id or not _SAFE_SITE_RE.match(script_id):
+        raise ConfigStoreError("script id must contain only letters, numbers, dot, dash, or underscore")
+    return script_id
+
+
 def list_configs() -> List[ConfigSummary]:
     ensure_config_dir()
     configs: List[ConfigSummary] = []
-    for path in sorted(CONFIG_DIR.glob("*.json")):
+    for path in _iter_site_paths():
         cfg = load_config(path.stem)
         service_count = sum(len(vm.services) for vm in cfg.vms.values())
         action_count = sum(
@@ -67,7 +105,7 @@ def load_config(site: str) -> SiteConfig:
 def load_all_configs() -> dict[str, SiteConfig]:
     ensure_config_dir()
     combined: dict[str, SiteConfig] = {}
-    for path in sorted(CONFIG_DIR.glob("*.json")):
+    for path in _iter_site_paths():
         cfg = load_config(path.stem)
         combined[cfg.site] = cfg
     return combined
@@ -77,6 +115,34 @@ def save_config(config: SiteConfig) -> SiteConfig:
     ensure_config_dir()
     _validate_site_name(config.site)
     path = _site_path(config.site)
+    payload = config.model_dump(mode="json", exclude_none=True)
+    with path.open("w", encoding="utf-8") as fp:
+        json.dump(payload, fp, ensure_ascii=False, indent=2)
+        fp.write("\n")
+    return config
+
+
+def load_scripts() -> ScriptsConfig:
+    ensure_config_dir()
+    path = _scripts_path()
+    if not path.exists():
+        return ScriptsConfig()
+    with path.open("r", encoding="utf-8") as fp:
+        data = json.load(fp)
+    return ScriptsConfig.model_validate(data)
+
+
+def save_scripts(config: ScriptsConfig) -> ScriptsConfig:
+    ensure_config_dir()
+
+    seen_ids: set[str] = set()
+    for script in config.scripts:
+        script_id = _validate_script_id(script.id)
+        if script_id in seen_ids:
+            raise ConfigStoreError(f"duplicate script id '{script_id}'")
+        seen_ids.add(script_id)
+
+    path = _scripts_path()
     payload = config.model_dump(mode="json", exclude_none=True)
     with path.open("w", encoding="utf-8") as fp:
         json.dump(payload, fp, ensure_ascii=False, indent=2)

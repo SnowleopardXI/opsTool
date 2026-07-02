@@ -1,13 +1,58 @@
+/*
+ * code is far away from bugs with Hatsune Miku protecting
+ * With Miku's leek and song, bugs fade into silence.
+ *
+ * Miku Guardian in VSCode
+ *               39       39
+ *              ┏┓       ┏┓
+ *             ┏┛┻━━━━━━━┛┻┓
+ *         ♪━━━┫   ◕   ◕   ┣━━━♪
+ *             ┃     ▽     ┃
+ *             ┃  ネギ ミク ┃
+ *             ┗━┓       ┏━┛
+ *               ┃       ┗━━━━━┓
+ *               ┃  Sing Code  ┣━┓
+ *               ┃  Kill BUGs  ┏━┛
+ *               ┃  Build OK   ┃
+ *               ┗┓┓┏━━━━━━━┳┓┏┛
+ *                ┃┫┫       ┃┫┫
+ *                ┗┻┛       ┗┻┛
+ *
+ *         ♪ Miku Miku ni shite ageru ♪
+ */
 export interface ActionConfig {
   script: string;
+  script_id?: string;
   variables: Record<string, string>;
 }
 
 export type ActionValue = string | ActionConfig;
 
+export interface SharedScript {
+  id: string;
+  name: string;
+  body: string;
+}
+
+export interface ScriptsConfig {
+  scripts: SharedScript[];
+}
+
+export interface CombinedConfigsResponse {
+  configs: Record<string, SiteConfig>;
+  scripts: ScriptsConfig;
+}
+
+export interface HealthCheckConfig {
+  script: string;
+  variables: Record<string, string>;
+  timeout_seconds: number;
+}
+
 export interface ServiceConfig {
   location: string;
   use_sudo?: boolean;
+  health_check?: HealthCheckConfig | null;
   actions: Record<string, ActionValue>;
 }
 
@@ -17,6 +62,7 @@ export interface VMConfig {
   port: number;
   password?: string;
   key?: string;
+  health_check?: HealthCheckConfig | null;
   services: Record<string, ServiceConfig>;
 }
 
@@ -59,4 +105,34 @@ export interface SftpEntry {
   modified_at?: number;
   is_symlink?: boolean;
   symlink_target?: string;
+}
+
+export type ServiceHealthStatus = "healthy" | "unknown" | "unhealthy" | "checking";
+
+export interface ServiceHealthResult {
+  site: string;
+  vm: string;
+  service: string;
+  status: Exclude<ServiceHealthStatus, "checking">;
+  checked_at: string;
+  exit_code?: number;
+  duration_seconds?: number;
+  output: string;
+  error: string;
+}
+
+export interface VMHealthResult {
+  site: string;
+  vm: string;
+  status: Exclude<ServiceHealthStatus, "checking">;
+  checked_at: string;
+  exit_code?: number;
+  duration_seconds?: number;
+  output: string;
+  error: string;
+}
+
+export interface HealthChecksResponse {
+  vms: VMHealthResult[];
+  services: ServiceHealthResult[];
 }

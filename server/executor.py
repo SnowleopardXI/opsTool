@@ -1,3 +1,25 @@
+"""
+# code is far away from bugs with Hatsune Miku protecting
+# With Miku's leek and song, bugs fade into silence.
+
+Miku Guardian in VsCode
+              39       39
+             ┏┓       ┏┓
+            ┏┛┻━━━━━━━┛┻┓
+        ♪━━━┫   ◕   ◕   ┣━━━♪
+            ┃     ▽     ┃
+            ┃  ネギ ミク ┃
+            ┗━┓       ┏━┛
+              ┃       ┗━━━━━┓
+              ┃  Sing Code  ┣━┓
+              ┃  Kill BUGs  ┏━┛
+              ┃  Build OK   ┃
+              ┗┓┓┏━━━━━━━┳┓┏┛
+               ┃┫┫       ┃┫┫
+               ┗┻┛       ┗┻┛
+
+        ♪ Miku Miku ni shite ageru ♪
+"""
 from __future__ import annotations
 
 import asyncio
@@ -12,7 +34,7 @@ from typing import Any, Dict, Optional
 from fastapi import WebSocket, WebSocketDisconnect
 
 from .connection_debug import register_connection, unregister_connection, update_connection
-from .config_store import load_config
+from .config_store import load_config, load_scripts
 from .ssh_client import open_ssh_client
 
 
@@ -26,9 +48,20 @@ SSH_CHANNEL_REQUEST_TIMEOUT = 15
 SSH_CHANNEL_IO_TIMEOUT = 30
 
 
+def _shared_script_body(script_id: str) -> str:
+    scripts = load_scripts().scripts
+    for script in scripts:
+        if script.id == script_id:
+            return script.body
+    raise KeyError(f"shared script '{script_id}' not found")
+
+
 def _action_script(action: Any) -> str:
     if isinstance(action, str):
         return action
+    script_id = getattr(action, "script_id", None)
+    if isinstance(script_id, str) and script_id.strip():
+        return _shared_script_body(script_id.strip())
     return getattr(action, "script", "")
 
 

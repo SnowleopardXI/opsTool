@@ -154,6 +154,67 @@ textarea {
   font-family: "SFMono-Regular", Consolas, monospace;
 }
 
+.shell-code-editor-wrap {
+  background: var(--field-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.shell-code-editor {
+  min-height: inherit;
+}
+
+.shell-code-editor .cm-theme,
+.shell-code-editor .cm-editor {
+  min-height: inherit;
+}
+
+.shell-code-editor .cm-editor {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  font-size: 12px;
+}
+
+.shell-code-editor .cm-scroller {
+  font-family: "SFMono-Regular", Consolas, monospace;
+  line-height: 1.5;
+}
+
+.shell-code-editor .cm-gutters {
+  background: color-mix(in srgb, var(--button-bg) 88%, var(--soft-border));
+  border-right: 1px solid var(--panel-border);
+  color: var(--muted);
+}
+
+.shell-code-editor .cm-content {
+  padding: 10px 12px;
+}
+
+.shell-code-editor .cm-focused {
+  outline: none;
+}
+
+.shell-code-editor .cm-editor.cm-focused {
+  box-shadow: none;
+}
+
+.shell-code-editor .cm-line {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.shell-code-editor .cm-activeLine,
+.shell-code-editor .cm-activeLineGutter {
+  background: transparent;
+}
+
+.auto-resize-textarea {
+  overflow: hidden;
+  resize: none;
+}
+
 .app-shell {
   min-height: 100vh;
   padding: 24px;
@@ -325,6 +386,70 @@ textarea {
   padding: 0 4px 0 0;
 }
 
+.scripts-detail-panel .scripts-layout {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(220px, 320px) minmax(0, 1fr);
+}
+
+.scripts-list {
+  border: 1px solid var(--soft-border);
+  border-radius: 6px;
+  display: grid;
+  gap: 8px;
+  max-height: 65vh;
+  overflow: auto;
+  padding: 8px;
+}
+
+.script-item {
+  align-items: flex-start;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  text-align: left;
+}
+
+.script-item strong {
+  display: block;
+  font-size: 14px;
+}
+
+.script-item small {
+  color: var(--muted);
+}
+
+.script-item.active {
+  background: var(--focus-bg);
+  border-color: var(--focus-border);
+}
+
+.scripts-editor {
+  display: grid;
+  gap: 12px;
+}
+
+.inline-editor-row {
+  align-items: center;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+@media (max-width: 960px) {
+  .scripts-detail-panel .scripts-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .inline-editor-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 .service-tab > button {
   border: 0;
   background: transparent;
@@ -473,6 +598,66 @@ textarea {
   font-size: 12px;
 }
 
+.service-health-dot {
+  background: var(--muted);
+  border: 1px solid color-mix(in srgb, var(--muted) 70%, var(--panel-bg));
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px var(--panel-bg);
+  flex: 0 0 14px;
+  height: 14px;
+  margin: 0 11px;
+  width: 14px;
+}
+
+.service-health-dot.inline {
+  flex: 0 0 14px;
+  margin: 0;
+}
+
+.service-health-dot.healthy {
+  background: var(--success);
+  border-color: var(--success-border);
+}
+
+.service-health-dot.warning {
+  background: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 75%, var(--panel-bg));
+}
+
+.title-health-label,
+.summary-label-with-health {
+  align-items: center;
+  display: inline-flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.title-health-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service-health-dot.unhealthy {
+  background: var(--danger);
+  border-color: var(--danger-border);
+}
+
+.service-health-dot.checking {
+  animation: health-pulse 1s ease-in-out infinite;
+  background: var(--muted);
+}
+
+@keyframes health-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
 .overview-row-main {
   align-items: center;
   background: transparent;
@@ -600,6 +785,29 @@ textarea {
   margin-top: 2px;
 }
 
+.health-check-editor {
+  border: 1px solid var(--soft-border);
+  border-radius: 6px;
+  display: grid;
+  gap: 10px;
+  padding: 10px;
+}
+
+.health-check-editor > .subsection-title {
+  margin: 0;
+}
+
+.health-check-body {
+  display: grid;
+  gap: 10px;
+}
+
+.health-check-body label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+}
+
 .tab-section-title {
   border-top: 1px solid var(--soft-border);
   margin-top: 2px;
@@ -632,6 +840,13 @@ textarea {
 }
 
 .summary-main span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary-label-with-health > span:last-child {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -875,6 +1090,12 @@ textarea {
   background: color-mix(in srgb, var(--warning) 16%, transparent);
   border-color: color-mix(in srgb, var(--warning) 45%, transparent);
   color: var(--warning);
+}
+
+
+.small-caption {
+  font-size: 12px;
+  margin-top: 2px;
 }
 
 .terminal {

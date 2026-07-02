@@ -1,3 +1,25 @@
+"""
+# code is far away from bugs with Hatsune Miku protecting
+# With Miku's leek and song, bugs fade into silence.
+
+Miku Guardian in VsCode
+              39       39
+             ┏┓       ┏┓
+            ┏┛┻━━━━━━━┛┻┓
+        ♪━━━┫   ◕   ◕   ┣━━━♪
+            ┃     ▽     ┃
+            ┃  ネギ ミク ┃
+            ┗━┓       ┏━┛
+              ┃       ┗━━━━━┓
+              ┃  Sing Code  ┣━┓
+              ┃  Kill BUGs  ┏━┛
+              ┃  Build OK   ┃
+              ┗┓┓┏━━━━━━━┳┓┏┛
+               ┃┫┫       ┃┫┫
+               ┗┻┛       ┗┻┛
+
+        ♪ Miku Miku ni shite ageru ♪
+"""
 from __future__ import annotations
 
 from typing import Dict, Optional, Union
@@ -7,12 +29,30 @@ from pydantic import BaseModel, Field
 
 class ActionConfig(BaseModel):
     script: str = ""
+    script_id: Optional[str] = None
     variables: Dict[str, str] = Field(default_factory=dict)
+
+
+class SharedScript(BaseModel):
+    id: str
+    name: str
+    body: str = ""
+
+
+class ScriptsConfig(BaseModel):
+    scripts: list[SharedScript] = Field(default_factory=list)
+
+
+class HealthCheckConfig(BaseModel):
+    script: str = ""
+    variables: Dict[str, str] = Field(default_factory=dict)
+    timeout_seconds: int = Field(default=10, ge=1, le=300)
 
 
 class ServiceConfig(BaseModel):
     location: str = Field(default=".", description="Remote working directory for actions")
     use_sudo: bool = Field(default=False, description="Save remote files through sudo")
+    health_check: Optional[HealthCheckConfig] = None
     actions: Dict[str, Union[str, ActionConfig]] = Field(default_factory=dict)
 
 
@@ -22,6 +62,7 @@ class VMConfig(BaseModel):
     port: int = 22
     password: Optional[str] = None
     key: Optional[str] = None
+    health_check: Optional[HealthCheckConfig] = None
     services: Dict[str, ServiceConfig] = Field(default_factory=dict)
 
 
@@ -32,6 +73,7 @@ class SiteConfig(BaseModel):
 
 class CombinedConfigsResponse(BaseModel):
     configs: Dict[str, SiteConfig] = Field(default_factory=dict)
+    scripts: ScriptsConfig = Field(default_factory=ScriptsConfig)
 
 
 class ConfigSummary(BaseModel):
@@ -46,6 +88,34 @@ class ExecuteRequest(BaseModel):
     vm: str
     service: str
     action: str
+
+
+class ServiceHealthResult(BaseModel):
+    site: str
+    vm: str
+    service: str
+    status: str
+    checked_at: str
+    exit_code: Optional[int] = None
+    duration_seconds: Optional[int] = None
+    output: str = ""
+    error: str = ""
+
+
+class VMHealthResult(BaseModel):
+    site: str
+    vm: str
+    status: str
+    checked_at: str
+    exit_code: Optional[int] = None
+    duration_seconds: Optional[int] = None
+    output: str = ""
+    error: str = ""
+
+
+class HealthChecksResponse(BaseModel):
+    vms: list[VMHealthResult] = Field(default_factory=list)
+    services: list[ServiceHealthResult] = Field(default_factory=list)
 
 
 class SftpListRequest(BaseModel):
@@ -66,6 +136,20 @@ class SftpRenameRequest(BaseModel):
     vm: str
     remote_path: str
     new_name: str
+
+
+class SftpCreateRequest(BaseModel):
+    site: str
+    vm: str
+    parent_dir: str = "."
+    name: str
+    kind: str = "file"
+
+
+class SftpDeleteRequest(BaseModel):
+    site: str
+    vm: str
+    remote_path: str
 
 
 class RemoteFileReadRequest(BaseModel):

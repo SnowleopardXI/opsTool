@@ -1,3 +1,25 @@
+"""
+# code is far away from bugs with Hatsune Miku protecting
+# With Miku's leek and song, bugs fade into silence.
+
+Miku Guardian in VsCode
+              39       39
+             ┏┓       ┏┓
+            ┏┛┻━━━━━━━┛┻┓
+        ♪━━━┫   ◕   ◕   ┣━━━♪
+            ┃     ▽     ┃
+            ┃  ネギ ミク ┃
+            ┗━┓       ┏━┛
+              ┃       ┗━━━━━┓
+              ┃  Sing Code  ┣━┓
+              ┃  Kill BUGs  ┏━┛
+              ┃  Build OK   ┃
+              ┗┓┓┏━━━━━━━┳┓┏┛
+               ┃┫┫       ┃┫┫
+               ┗┻┛       ┗┻┛
+
+        ♪ Miku Miku ni shite ageru ♪
+"""
 from __future__ import annotations
 
 import posixpath
@@ -112,6 +134,29 @@ def upload_remote_file(
     return remote_path, size
 
 
+def create_remote_entry(site: str, vm_name: str, parent_dir: str, name: str, kind: str) -> tuple[str, bool]:
+    if kind not in ("file", "directory"):
+        raise ValueError("kind must be 'file' or 'directory'")
+    safe_name = _safe_local_name(name, name)
+    parent = parent_dir.strip() or "."
+    remote_path = _remote_join(parent, safe_name)
+
+    with lease_sftp_connection(site, vm_name) as (_, sftp):
+        try:
+            sftp.stat(remote_path)
+            raise ValueError(f"'{safe_name}' already exists")
+        except IOError:
+            pass
+
+        if kind == "directory":
+            sftp.mkdir(remote_path)
+        else:
+            with sftp.open(remote_path, "x"):
+                pass
+
+    return remote_path, kind == "directory"
+
+
 def rename_remote_path(site: str, vm_name: str, remote_path: str, new_name: str) -> str:
     safe_name = _safe_local_name(remote_path, new_name)
     parent = posixpath.dirname(remote_path)
@@ -121,3 +166,21 @@ def rename_remote_path(site: str, vm_name: str, remote_path: str, new_name: str)
         sftp.rename(remote_path, new_path)
 
     return new_path
+
+
+def delete_remote_path(site: str, vm_name: str, remote_path: str) -> str:
+    path = remote_path.strip()
+    if not path:
+        raise ValueError("remote_path is required")
+
+    with lease_sftp_connection(site, vm_name) as (_, sftp):
+        attrs = sftp.lstat(path)
+        mode = attrs.st_mode or 0
+        is_symlink = stat.S_ISLNK(mode)
+        is_dir = stat.S_ISDIR(mode)
+        if is_dir and not is_symlink:
+            sftp.rmdir(path)
+        else:
+            sftp.remove(path)
+
+    return path

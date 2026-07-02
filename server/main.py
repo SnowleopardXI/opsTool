@@ -1,3 +1,25 @@
+"""
+# code is far away from bugs with Hatsune Miku protecting
+# With Miku's leek and song, bugs fade into silence.
+
+Miku Guardian in VsCode
+              39       39
+             ┏┓       ┏┓
+            ┏┛┻━━━━━━━┛┻┓
+        ♪━━━┫   ◕   ◕   ┣━━━♪
+            ┃     ▽     ┃
+            ┃  ネギ ミク ┃
+            ┗━┓       ┏━┛
+              ┃       ┗━━━━━┓
+              ┃  Sing Code  ┣━┓
+              ┃  Kill BUGs  ┏━┛
+              ┃  Build OK   ┃
+              ┗┓┓┏━━━━━━━┳┓┏┛
+               ┃┫┫       ┃┫┫
+               ┗┻┛       ┗┻┛
+
+        ♪ Miku Miku ni shite ageru ♪
+"""
 from __future__ import annotations
 
 import asyncio
@@ -17,10 +39,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import config_store
 from .connection_debug import close_all_connections, close_connection, list_connections
 from .executor import stream_action, stream_service_shell, stream_vm_shell
+from .health_checks import run_site_health_checks, run_vm_health_checks
 from .models import (
     ActionConfig,
     CombinedConfigsResponse,
     ConfigSummary,
+    HealthChecksResponse,
+    HealthCheckConfig,
     RemoteFileContent,
     RemoteFileDiffContentRequest,
     RemoteFileDiffRequest,
@@ -28,6 +53,9 @@ from .models import (
     RemoteFileReadRequest,
     RemoteFileSaveRequest,
     RemoteFileSaveResult,
+    ScriptsConfig,
+    SftpCreateRequest,
+    SftpDeleteRequest,
     SftpDownloadRequest,
     SftpEntry,
     SftpListRequest,
@@ -37,8 +65,9 @@ from .models import (
     VMConfig,
 )
 from .remote_files import diff_remote_text_files, diff_remote_text_with_content, read_remote_text_file, save_remote_text_file
-from .sftp import list_remote_path, open_remote_file_download, rename_remote_path, upload_remote_file
+from .sftp import create_remote_entry, delete_remote_path, list_remote_path, open_remote_file_download, rename_remote_path, upload_remote_file
 from .sftp_pool import close_sftp_pool, close_sftp_pool_connection, list_sftp_pool_connections
+from .tunnel_manager import TunnelError, close_all_tunnels, close_tunnel, create_tunnel, list_tunnels
 from .version import get_version_info
 
 
@@ -46,7 +75,17 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 DIST_DIR = ROOT_DIR / "dist"
 DEV_MODE_ENV = "MAINTAIN_TOOL_DEV_MODE"
 
-app = FastAPI(title="Ops Tool")
+
+@contextlib.asynccontextmanager
+async def lifespan(_app: FastAPI):
+    config_store.ensure_config_dir()
+    try:
+        yield
+    finally:
+        close_sftp_pool()
+
+
+app = FastAPI(title="Ops Tool", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -71,10 +110,20 @@ SITE_CONFIG_EXAMPLE = {
             "user": "ubuntu",
             "port": 22,
             "password": "",
+            "health_check": {
+                "script": "echo true",
+                "variables": {},
+                "timeout_seconds": 10,
+            },
             "services": {
                 "nginx": {
                     "location": "/srv/nginx",
                     "use_sudo": True,
+                    "health_check": {
+                        "script": "systemctl is-active --quiet nginx",
+                        "variables": {},
+                        "timeout_seconds": 10,
+                    },
                     "actions": {
                         "restart": "sudo systemctl restart nginx",
                         "status": {
@@ -100,7 +149,16 @@ CONFIG_SUMMARY_LIST_EXAMPLE = [
 COMBINED_CONFIGS_EXAMPLE = {
     "configs": {
         "demo-site": SITE_CONFIG_EXAMPLE,
-    }
+    },
+    "scripts": {
+        "scripts": [
+            {
+                "id": "restart-nginx",
+                "name": "Restart nginx",
+                "body": "sudo systemctl restart nginx",
+            }
+        ]
+    },
 }
 
 
@@ -133,10 +191,24 @@ def public_config(config: SiteConfig) -> SiteConfig:
                 port=0,
                 password=None,
                 key=None,
+                health_check=HealthCheckConfig(
+                    script="",
+                    variables=dict(vm.health_check.variables),
+                    timeout_seconds=vm.health_check.timeout_seconds,
+                )
+                if vm.health_check
+                else None,
                 services={
                     service_name: ServiceConfig(
                         location="",
                         use_sudo=False,
+                        health_check=HealthCheckConfig(
+                            script="",
+                            variables=dict(service.health_check.variables),
+                            timeout_seconds=service.health_check.timeout_seconds,
+                        )
+                        if service.health_check
+                        else None,
                         actions={
                             action_name: ActionConfig(script="", variables=_action_variables(action))
                             for action_name, action in service.actions.items()
@@ -159,16 +231,6 @@ def visible_config(config: SiteConfig) -> SiteConfig:
 async def _send_ws_error(websocket: WebSocket, message: str) -> None:
     with contextlib.suppress(RuntimeError, WebSocketDisconnect):
         await websocket.send_json({"type": "error", "message": message})
-
-
-@app.on_event("startup")
-def startup() -> None:
-    config_store.ensure_config_dir()
-
-
-@app.on_event("shutdown")
-def shutdown() -> None:
-    close_sftp_pool()
 
 
 @app.get(
@@ -338,9 +400,10 @@ def list_configs() -> list[ConfigSummary]:
 )
 def get_combined_configs() -> CombinedConfigsResponse:
     configs = config_store.load_all_configs()
+    scripts = config_store.load_scripts()
     if not is_dev_mode():
         configs = {site: public_config(config) for site, config in configs.items()}
-    return CombinedConfigsResponse(configs=configs)
+    return CombinedConfigsResponse(configs=configs, scripts=scripts)
 
 
 @app.get(
@@ -358,10 +421,96 @@ def get_combined_configs() -> CombinedConfigsResponse:
         }
     },
 )
-def get_config(site: Annotated[str, ApiPath(min_length=1, description="Site name", example="demo-site")]) -> SiteConfig:
+def get_config(site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])]) -> SiteConfig:
     try:
         return visible_config(config_store.load_config(site))
     except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/scripts", response_model=ScriptsConfig, summary="Get shared action scripts")
+def get_scripts() -> ScriptsConfig:
+    try:
+        return config_store.load_scripts()
+    except config_store.ConfigStoreError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.put("/api/scripts", response_model=ScriptsConfig, summary="Replace shared action scripts")
+def put_scripts(config: ScriptsConfig) -> ScriptsConfig:
+    require_dev_mode()
+    try:
+        return config_store.save_scripts(config)
+    except config_store.ConfigStoreError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/configs/{site}/health-checks",
+    response_model=HealthChecksResponse,
+    summary="Run configured service health checks for one site",
+    responses={
+        200: {
+            "description": "Service health check results",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "vms": [
+                            {
+                                "site": "demo-site",
+                                "vm": "vm-web-01",
+                                "status": "healthy",
+                                "checked_at": "2026-06-17T00:00:00+00:00",
+                                "exit_code": 0,
+                                "duration_seconds": 1,
+                                "output": "true",
+                                "error": "",
+                            }
+                        ],
+                        "services": [
+                            {
+                                "site": "demo-site",
+                                "vm": "vm-web-01",
+                                "service": "nginx",
+                                "status": "healthy",
+                                "checked_at": "2026-06-17T00:00:00+00:00",
+                                "exit_code": 0,
+                                "duration_seconds": 1,
+                                "output": "active",
+                                "error": "",
+                            }
+                        ],
+                    },
+                }
+            },
+        }
+    },
+)
+async def run_health_checks(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])],
+) -> HealthChecksResponse:
+    try:
+        return await asyncio.to_thread(run_site_health_checks, site)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/configs/{site}/vms/{vm}/health-checks",
+    response_model=HealthChecksResponse,
+    summary="Run configured health checks for one VM and its services",
+)
+async def run_vm_health_check(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])],
+    vm: Annotated[str, ApiPath(min_length=1, description="VM name", examples=["vm-web-01"])],
+) -> HealthChecksResponse:
+    try:
+        return await asyncio.to_thread(run_vm_health_checks, site, vm)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
@@ -381,7 +530,7 @@ def get_config(site: Annotated[str, ApiPath(min_length=1, description="Site name
     },
 )
 def put_config(
-    site: Annotated[str, ApiPath(min_length=1, description="Site name", example="demo-site")],
+    site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])],
     config: Annotated[
         SiteConfig,
         Body(
@@ -452,7 +601,7 @@ def create_config(
         }
     },
 )
-def delete_config(site: Annotated[str, ApiPath(min_length=1, description="Site name", example="demo-site")]) -> dict[str, str]:
+def delete_config(site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])]) -> dict[str, str]:
     require_dev_mode()
     try:
         config_store.delete_config(site)
@@ -583,10 +732,10 @@ def sftp_download(
 )
 async def sftp_upload(
     request: Request,
-    site: Annotated[str, Query(min_length=1, description="Site name", example="demo-site")],
-    vm: Annotated[str, Query(min_length=1, description="VM name", example="vm-web-01")],
-    remote_dir: Annotated[str, Query(min_length=1, description="Target remote directory", example="/etc/nginx")],
-    filename: Annotated[str, Query(min_length=1, description="Target file name", example="nginx.conf")],
+    site: Annotated[str, Query(min_length=1, description="Site name", examples=["demo-site"])],
+    vm: Annotated[str, Query(min_length=1, description="VM name", examples=["vm-web-01"])],
+    remote_dir: Annotated[str, Query(min_length=1, description="Target remote directory", examples=["/etc/nginx"])],
+    filename: Annotated[str, Query(min_length=1, description="Target file name", examples=["nginx.conf"])],
 ) -> Dict[str, Union[int, str]]:
     require_dev_mode()
     source = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
@@ -650,6 +799,50 @@ def sftp_rename(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     return {"remote_path": new_path}
+
+
+@app.post(
+    "/api/sftp/delete",
+    summary="Delete one remote file or empty directory",
+    responses={
+        200: {
+            "description": "Deleted path",
+            "content": {
+                "application/json": {
+                    "example": {"remote_path": "/etc/nginx/nginx.old.conf"},
+                }
+            },
+        }
+    },
+)
+def sftp_delete(
+    request: Annotated[
+        SftpDeleteRequest,
+        Body(
+            openapi_examples={
+                "default": {
+                    "summary": "Delete remote path",
+                    "value": {
+                        "site": "demo-site",
+                        "vm": "vm-web-01",
+                        "remote_path": "/etc/nginx/nginx.old.conf",
+                    },
+                }
+            }
+        ),
+    ]
+) -> dict[str, str]:
+    require_dev_mode()
+    try:
+        deleted_path = delete_remote_path(request.site, request.vm, request.remote_path)
+    except (FileNotFoundError, KeyError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    return {"remote_path": deleted_path}
 
 
 @app.post(

@@ -1,28 +1,68 @@
-import { useEffect, useRef, useState } from "react";
+/*
+ * code is far away from bugs with Hatsune Miku protecting
+ * With Miku's leek and song, bugs fade into silence.
+ *
+ * Miku Guardian in VSCode
+ *               39       39
+ *              ┏┓       ┏┓
+ *             ┏┛┻━━━━━━━┛┻┓
+ *         ♪━━━┫   ◕   ◕   ┣━━━♪
+ *             ┃     ▽     ┃
+ *             ┃  ネギ ミク ┃
+ *             ┗━┓       ┏━┛
+ *               ┃       ┗━━━━━┓
+ *               ┃  Sing Code  ┣━┓
+ *               ┃  Kill BUGs  ┏━┛
+ *               ┃  Build OK   ┃
+ *               ┗┓┓┏━━━━━━━┳┓┏┛
+ *                ┃┫┫       ┃┫┫
+ *                ┗┻┛       ┗┻┛
+ *
+ *         ♪ Miku Miku ni shite ageru ♪
+ */
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 
 import {
   closeAllDebugConnections,
   closeDebugConnection,
   createConfig,
   deleteConfig,
+  getCombinedConfigs,
   getConfig,
   getDebugConnections,
   getMode,
+  getScripts,
   getVersion,
   listConfigs,
+  runHealthChecks,
+  runVmHealthChecks,
   saveConfig,
+  saveScripts,
 } from "./api";
-import { ActionRunner } from "./components/ActionRunner";
+import { showAlert, showConfirm, showPrompt } from "./components/Dialog";
 import { HomeOverview } from "./components/HomeOverview";
-import { RemoteFileEditor } from "./components/RemoteFileEditor";
+import { ScriptsDetail } from "./components/ScriptsDetail";
 import { ServiceDetail } from "./components/ServiceDetail";
 import { SiteDetail } from "./components/SiteDetail";
 import { VmDetail } from "./components/VmDetail";
 import type { DebugConnection, DebugConnectionsResponse } from "./api";
-import type { ConfigSummary, ModeInfo, Selection, SiteConfig, VersionInfo } from "./types";
+import type {
+  ConfigSummary,
+  ModeInfo,
+  ScriptsConfig,
+  Selection,
+  ServiceHealthResult,
+  ServiceHealthStatus,
+  SiteConfig,
+  VersionInfo,
+  VMHealthResult,
+} from "./types";
 
-type AppTabKind = "site" | "vm" | "service";
+type AppTabKind = "site" | "vm" | "service" | "scripts";
 type ThemeMode = "light" | "dark";
+
+const LazyActionRunner = lazy(() => import("./components/ActionRunner").then((module) => ({ default: module.ActionRunner })));
+const LazyRemoteFileEditor = lazy(() => import("./components/RemoteFileEditor").then((module) => ({ default: module.RemoteFileEditor })));
 
 const TABS_STORAGE_KEY = "maintainTool.tabs";
 const ACTIVE_TAB_STORAGE_KEY = "maintainTool.activeTabKey";
@@ -36,6 +76,9 @@ interface AppTab {
   kind: AppTabKind;
   selection: Selection;
 }
+
+type ServiceHealthDisplay = Omit<ServiceHealthResult, "status"> & { status: ServiceHealthStatus };
+type VMHealthDisplay = Omit<VMHealthResult, "status"> & { status: ServiceHealthStatus };
 
 function newSiteConfig(site: string): SiteConfig {
   return {
@@ -55,7 +98,7 @@ function loadStoredTabs(): AppTab[] {
         tab &&
         typeof tab.key === "string" &&
         typeof tab.label === "string" &&
-        (tab.kind === "site" || tab.kind === "vm" || tab.kind === "service") &&
+        (tab.kind === "site" || tab.kind === "vm" || tab.kind === "service" || tab.kind === "scripts") &&
         tab.selection &&
         typeof tab.selection === "object"
       );
@@ -90,6 +133,14 @@ function escapeHtml(value: unknown) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
+}
+
+function serviceHealthKey(site: string, vm: string, service: string) {
+  return `${site}/${vm}/${service}`;
+}
+
+function vmHealthKey(site: string, vm: string) {
+  return `${site}/${vm}`;
 }
 
 function connectionTitle(connection: DebugConnection) {
@@ -129,6 +180,11 @@ export function App() {
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState("");
   const [modeInfo, setModeInfo] = useState<ModeInfo>();
+  const [healthByVm, setHealthByVm] = useState<Record<string, VMHealthDisplay>>({});
+  const [healthByService, setHealthByService] = useState<Record<string, ServiceHealthDisplay>>({});
+  const [healthCheckingSite, setHealthCheckingSite] = useState<string | null>(null);
+  const [scriptsConfig, setScriptsConfig] = useState<ScriptsConfig>({ scripts: [] });
+  const [scriptsDirty, setScriptsDirty] = useState(false);
   const [versionInfo, setVersionInfo] = useState<VersionInfo>();
   const [versionOpen, setVersionOpen] = useState(false);
   const [versionLoading, setVersionLoading] = useState(false);
@@ -182,6 +238,117 @@ export function App() {
     return result;
   }
 
+  async function refreshScripts() {
+    const result = await getScripts();
+    setScriptsConfig(result);
+    setScriptsDirty(false);
+    return result;
+  }
+
+  function changeScripts(next: ScriptsConfig) {
+    setScriptsConfig(next);
+    setScriptsDirty(true);
+  }
+
+  async function saveCurrentScripts(): Promise<ScriptsConfig | undefined> {
+    if (!devMode) return scriptsConfig;
+    setError("");
+    try {
+      const saved = await saveScripts(scriptsConfig);
+      setScriptsConfig(saved);
+      setScriptsDirty(false);
+      return saved;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return undefined;
+    }
+  }
+
+  async function refreshServiceHealth(targetConfig = config, targetVmName?: string) {
+    if (!targetConfig) return;
+    const site = targetConfig.site;
+    const targetVms = Object.entries(targetConfig.vms).filter(([vmName]) => !targetVmName || vmName === targetVmName);
+    if (targetVmName && targetVms.length === 0) return;
+    setHealthCheckingSite(site);
+    setHealthByVm((current) => {
+      const next = { ...current };
+      targetVms.forEach(([vmName, vm]) => {
+        const key = vmHealthKey(site, vmName);
+        if (vm.health_check) {
+          next[key] = {
+            site,
+            vm: vmName,
+            status: "checking",
+            checked_at: new Date().toISOString(),
+            output: "",
+            error: "",
+          };
+        } else if (!next[key]) {
+          next[key] = {
+            site,
+            vm: vmName,
+            status: "unknown",
+            checked_at: "",
+            output: "",
+            error: "",
+          };
+        }
+      });
+      return next;
+    });
+    setHealthByService((current) => {
+      const next = { ...current };
+      targetVms.forEach(([vmName, vm]) => {
+        Object.entries(vm.services).forEach(([serviceName, service]) => {
+          const key = serviceHealthKey(site, vmName, serviceName);
+          if (service.health_check) {
+            next[key] = {
+              site,
+              vm: vmName,
+              service: serviceName,
+              status: "checking",
+              checked_at: new Date().toISOString(),
+              output: "",
+              error: "",
+            };
+          } else if (!next[key]) {
+            next[key] = {
+              site,
+              vm: vmName,
+              service: serviceName,
+              status: "unknown",
+              checked_at: "",
+              output: "",
+              error: "",
+            };
+          }
+        });
+      });
+      return next;
+    });
+    try {
+      const response = targetVmName ? await runVmHealthChecks(site, targetVmName) : await runHealthChecks(site);
+      setHealthByVm((current) => {
+        const next = { ...current };
+        response.vms.forEach((result) => {
+          next[vmHealthKey(result.site, result.vm)] = result;
+        });
+        return next;
+      });
+      setHealthByService((current) => {
+        const next = { ...current };
+        response.services.forEach((result) => {
+          next[serviceHealthKey(result.site, result.vm, result.service)] = result;
+        });
+        return next;
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setHealthCheckingSite((current) => (current === site ? null : current));
+    }
+  }
+
   async function loadSite(site: string) {
     setError("");
     try {
@@ -228,7 +395,7 @@ export function App() {
 
   async function reloadCurrentConfig() {
     if (!config?.site) return;
-    if (dirty && !confirm("You have unsaved changes. Reload from JSON and discard them?")) {
+    if (dirty && !(await showConfirm("You have unsaved changes. Reload from JSON and discard them?"))) {
       return;
     }
     await loadSite(config.site);
@@ -331,7 +498,7 @@ export function App() {
   function openConnectionDebugWindow() {
     const debugWindow = window.open("", "maintain-tool-connection-debug");
     if (!debugWindow) {
-      alert("Connection debug tab was blocked. Allow new tabs for this site and try again.");
+      void showAlert("Connection debug tab was blocked. Allow new tabs for this site and try again.");
       return;
     }
     connectionDebugWindowRef.current = debugWindow;
@@ -355,7 +522,7 @@ export function App() {
   }
 
   async function createSite() {
-    const site = prompt("Site name");
+    const site = await showPrompt("Site name");
     if (!site) return;
     setError("");
     try {
@@ -380,12 +547,14 @@ export function App() {
   }
 
   function getTabKey(kind: AppTabKind, nextSelection: Selection) {
+    if (kind === "scripts") return "scripts";
     if (kind === "site") return `site:${nextSelection.site}`;
     if (kind === "vm") return `vm:${nextSelection.site}/${nextSelection.vm}`;
     return `service:${nextSelection.site}/${nextSelection.vm}/${nextSelection.service}`;
   }
 
   function getTabLabel(kind: AppTabKind, nextSelection: Selection) {
+    if (kind === "scripts") return "Scripts";
     if (kind === "site") return `Site: ${nextSelection.site}`;
     if (kind === "vm") return `${nextSelection.site} / ${nextSelection.vm}`;
     return `${nextSelection.site} / ${nextSelection.vm} / ${nextSelection.service}`;
@@ -440,6 +609,12 @@ export function App() {
     upsertTab("service", nextSelection, `${nextSelection.site} / ${nextSelection.vm} / ${nextSelection.service}`);
   }
 
+  function openScriptsTab() {
+    if (!devMode) return;
+    upsertTab("scripts", {}, "Scripts");
+    void refreshScripts().catch((err) => setError(err instanceof Error ? err.message : String(err)));
+  }
+
   function selectAction(nextSelection: Selection) {
     if (!nextSelection.site || !nextSelection.vm || !nextSelection.service) return;
     const key = getTabKey("service", nextSelection);
@@ -461,7 +636,7 @@ export function App() {
   async function renameCurrentSite(newSite: string) {
     if (!config || !newSite || newSite === config.site) return;
     if (summaries.some((summary) => summary.site === newSite)) {
-      alert(`Site "${newSite}" already exists.`);
+      void showAlert(`Site "${newSite}" already exists.`);
       return;
     }
     const oldSite = config.site;
@@ -489,7 +664,7 @@ export function App() {
   }
 
   async function deleteCurrentSite() {
-    if (!config || !confirm(`Delete site "${config.site}"?`)) return;
+    if (!config || !(await showConfirm(`Delete site "${config.site}"?`, { danger: true, confirmLabel: "Delete" }))) return;
     const siteToDelete = config.site;
     setError("");
     try {
@@ -512,7 +687,7 @@ export function App() {
   function renameVm(oldName: string, newName: string) {
     if (!config || !newName || newName === oldName) return;
     if (config.vms[newName]) {
-      alert(`VM "${newName}" already exists.`);
+      void showAlert(`VM "${newName}" already exists.`);
       return;
     }
     const { [oldName]: vmToRename, ...remainingVms } = config.vms;
@@ -530,8 +705,8 @@ export function App() {
     setActiveTabKey(nextActiveTabKey);
   }
 
-  function deleteVm(vmName: string) {
-    if (!config || !confirm(`Delete VM "${vmName}"?`)) return;
+  async function deleteVm(vmName: string) {
+    if (!config || !(await showConfirm(`Delete VM "${vmName}"?`, { danger: true, confirmLabel: "Delete" }))) return;
     const { [vmName]: _deleted, ...nextVms } = config.vms;
     changeConfig({ ...config, vms: nextVms });
     setTabs((current) => current.filter((tab) => !(tab.selection.site === config.site && tab.selection.vm === vmName)));
@@ -545,7 +720,7 @@ export function App() {
     const vm = config?.vms[vmName];
     if (!config || !vm || !newName || newName === oldName) return;
     if (vm.services[newName]) {
-      alert(`Service "${newName}" already exists.`);
+      void showAlert(`Service "${newName}" already exists.`);
       return;
     }
     const { [oldName]: serviceToRename, ...remainingServices } = vm.services;
@@ -573,9 +748,9 @@ export function App() {
     setActiveTabKey(nextActiveTabKey);
   }
 
-  function deleteService(vmName: string, serviceName: string) {
+  async function deleteService(vmName: string, serviceName: string) {
     const vm = config?.vms[vmName];
-    if (!config || !vm || !confirm(`Delete service "${serviceName}"?`)) return;
+    if (!config || !vm || !(await showConfirm(`Delete service "${serviceName}"?`, { danger: true, confirmLabel: "Delete" }))) return;
     const { [serviceName]: _deleted, ...nextServices } = vm.services;
     changeConfig({
       ...config,
@@ -611,6 +786,20 @@ export function App() {
     }
     const tab = tabs.find((item) => item.key === key);
     if (!tab) return;
+    if (tab.kind === "scripts") {
+      if (!devMode) {
+        setTabs((current) => current.filter((item) => item.kind !== "scripts"));
+        setActiveTabKey("home");
+        setSelection(config ? { site: config.site } : {});
+        return;
+      }
+      await refreshScripts().catch((err) => {
+        setError(err instanceof Error ? err.message : String(err));
+      });
+      setActiveTabKey(key);
+      setSelection({});
+      return;
+    }
     if (tab.selection.site && config?.site !== tab.selection.site) {
       const next = await ensureSiteLoaded(tab.selection.site).catch((err) => {
         setError(err instanceof Error ? err.message : String(err));
@@ -631,12 +820,16 @@ export function App() {
           selection={selection}
           expanded={homeExpanded}
           devMode={devMode}
+          healthByVm={healthByVm}
+          healthByService={healthByService}
+          healthChecking={healthCheckingSite === config?.site}
           onCreateSite={createSite}
           onExpandSite={expandSiteOnHome}
           onToggleExpanded={toggleHomeExpanded}
           onOpenSite={openSiteTab}
           onOpenVm={openVmTab}
           onOpenService={openServiceTab}
+          onRefreshHealth={() => void refreshServiceHealth()}
         />
       );
     }
@@ -646,8 +839,12 @@ export function App() {
         <SiteDetail
           config={config}
           devMode={devMode}
+          healthByVm={healthByVm}
+          healthByService={healthByService}
+          healthChecking={healthCheckingSite === config?.site}
           onChange={changeConfig}
           onOpenVm={openVmTab}
+          onRefreshHealth={() => void refreshServiceHealth()}
           onRenameSite={renameCurrentSite}
           onDeleteSite={deleteCurrentSite}
           onRenameVm={renameVm}
@@ -663,14 +860,36 @@ export function App() {
             config={config}
             selection={activeSelection}
             devMode={devMode}
+            healthByVm={healthByVm}
+            healthByService={healthByService}
+            healthChecking={healthCheckingSite === config?.site}
             onChange={changeConfig}
+            onRefreshHealth={() => {
+              if (activeSelection.vm) void refreshServiceHealth(config, activeSelection.vm);
+            }}
             onOpenService={openServiceTab}
             onRenameVm={renameVm}
             onDeleteVm={deleteVm}
             onRenameService={renameService}
             onDeleteService={deleteService}
+            theme={theme}
           />
         </>
+      );
+    }
+
+    if (activeTab?.kind === "scripts") {
+      return (
+        <ScriptsDetail
+          scripts={scriptsConfig.scripts}
+          devMode={devMode}
+          dirty={scriptsDirty}
+          onChange={(next) => changeScripts({ scripts: next })}
+          onSave={() => {
+            void saveCurrentScripts();
+          }}
+          theme={theme}
+        />
       );
     }
 
@@ -679,39 +898,75 @@ export function App() {
         <ServiceDetail
           config={config}
           selection={activeSelection}
+          scripts={scriptsConfig.scripts}
           devMode={devMode}
           onChange={changeConfig}
           onSelectAction={selectAction}
           onRenameService={renameService}
           onDeleteService={deleteService}
+          theme={theme}
         />
-        {devMode ? <RemoteFileEditor config={config} selection={activeSelection} onChange={changeConfig} theme={theme} /> : null}
+        {devMode ? (
+          <Suspense fallback={<section className="panel"><p className="muted">Loading remote editor...</p></section>}>
+            <LazyRemoteFileEditor config={config} selection={activeSelection} onChange={changeConfig} theme={theme} />
+          </Suspense>
+        ) : null}
       </>
     );
   }
 
   useEffect(() => {
-    getMode()
-      .then(setModeInfo)
-      .catch((err) => setError(err instanceof Error ? err.message : String(err)));
-    refreshSummaries()
-      .then((items) => {
+    async function loadInitialJson() {
+      try {
+        const [nextModeInfo, items, combined] = await Promise.all([getMode(), refreshSummaries(), getCombinedConfigs()]);
+        setModeInfo(nextModeInfo);
+        setScriptsConfig(combined.scripts);
+        setScriptsDirty(false);
+
         const restoredTab = activeTabKey === "home" ? undefined : tabs.find((tab) => tab.key === activeTabKey);
-        if (restoredTab?.selection.site) {
-          return ensureSiteLoaded(restoredTab.selection.site).then(() => {
-            setSelection(restoredTab.selection);
-            return undefined;
-          });
+        if (restoredTab?.kind === "scripts") {
+          if (!nextModeInfo.dev) {
+            setTabs((current) => current.filter((tab) => tab.kind !== "scripts"));
+            setActiveTabKey("home");
+            return;
+          }
+          setSelection({});
+          return;
         }
+
+        const restoredSite = restoredTab?.selection.site;
+        if (restoredSite) {
+          const restoredConfig = combined.configs[restoredSite];
+          if (restoredConfig) {
+            setConfig(restoredConfig);
+            setSelection(restoredTab.selection);
+            setDirty(false);
+            return;
+          }
+          await ensureSiteLoaded(restoredSite);
+          setSelection(restoredTab.selection);
+          return;
+        }
+
         if (activeTabKey !== "home") {
           setActiveTabKey("home");
         }
         if (items.length > 0) {
-          return loadSite(items[0].site);
+          const firstConfig = combined.configs[items[0].site];
+          if (firstConfig) {
+            setConfig(firstConfig);
+            setSelection({ site: firstConfig.site });
+            setDirty(false);
+            return;
+          }
+          await loadSite(items[0].site);
         }
-        return undefined;
-      })
-      .catch((err) => setError(err instanceof Error ? err.message : String(err)));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    void loadInitialJson();
   }, []);
 
   return (
@@ -757,7 +1012,12 @@ export function App() {
             <button className={activeTabKey === "home" ? "tab-button active" : "tab-button"} onClick={() => void activateTab("home")}>
               Home
             </button>
-            {tabs.map((tab) => (
+            {devMode ? (
+              <button className={activeTabKey === "scripts" ? "tab-button active" : "tab-button"} onClick={openScriptsTab}>
+                Scripts
+              </button>
+            ) : null}
+            {tabs.filter((tab) => tab.kind !== "scripts").map((tab) => (
               <div className={activeTabKey === tab.key ? "tab-button service-tab active" : "tab-button service-tab"} key={tab.key}>
                 <button onClick={() => void activateTab(tab.key)}>{tab.label}</button>
                 <button className="tab-close" onClick={() => closeTab(tab.key)} title="Close tab">
@@ -769,7 +1029,9 @@ export function App() {
 
           {renderActiveTab()}
           <div className={activeTabKey === "home" ? "hidden-runner" : ""}>
-            <ActionRunner config={config} selection={activeSelection} devMode={devMode} onSaveConfig={saveCurrentConfig} />
+            <Suspense fallback={<section className="panel"><p className="muted">Loading action runner...</p></section>}>
+              <LazyActionRunner config={config} selection={activeSelection} devMode={devMode} onSaveConfig={saveCurrentConfig} />
+            </Suspense>
           </div>
         </div>
       </div>
