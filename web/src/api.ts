@@ -332,6 +332,19 @@ export function deleteSftp(site: string, vm: string, remotePath: string): Promis
   });
 }
 
+export function createSftpEntry(
+  site: string,
+  vm: string,
+  parentDir: string,
+  name: string,
+  kind: "file" | "directory",
+): Promise<{ remote_path: string; is_dir: boolean }> {
+  return request<{ remote_path: string; is_dir: boolean }>("/api/sftp/create", {
+    method: "POST",
+    body: JSON.stringify({ site, vm, parent_dir: parentDir, name, kind }),
+  });
+}
+
 export function openRemoteFile(site: string, vm: string, remotePath: string, forceText = false): Promise<RemoteFileContent> {
   return request<RemoteFileContent>("/api/remote-file/read", {
     method: "POST",

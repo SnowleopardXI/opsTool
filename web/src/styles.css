@@ -1092,6 +1092,12 @@ textarea {
   color: var(--warning);
 }
 
+
+.small-caption {
+  font-size: 12px;
+  margin-top: 2px;
+}
+
 .terminal {
   background: var(--terminal-bg);
   border-radius: 6px;

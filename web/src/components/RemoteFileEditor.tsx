@@ -26,6 +26,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import CodeMirror from "@uiw/react-codemirror";
@@ -44,6 +45,7 @@ import type { EditorView } from "@codemirror/view";
 import { createRoot, type Root } from "react-dom/client";
 
 import {
+  createSftpEntry,
   deleteSftp,
   diffRemoteFileWithContent,
   diffRemoteFiles,
@@ -551,7 +553,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
       .tree-file-row:hover,
       .tree-file-row:focus-within,
       .tree-file-row.selected {
-        grid-template-columns: 24px minmax(0, 1fr);
+        grid-template-columns: 24px minmax(0, 1fr) auto;
       }
       .file-row:last-child { border-bottom: 0; }
       .file-row:hover { background: color-mix(in srgb, var(--primary) 8%, var(--row-bg)); }
@@ -595,20 +597,21 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
       .file-actions {
         display: none;
       }
-      .file-row:focus-within .file-hover-meta,
-      .file-row.selected .file-hover-meta {
+      .file-row:hover .file-hover-meta {
         display: inline-flex;
         color: var(--muted);
         font-size: 12px;
         justify-self: end;
         white-space: nowrap;
       }
+      .file-row:focus-within .file-hover-meta,
       .file-row.selected .file-hover-meta { display: none; }
       .file-row:focus-within .file-actions,
       .file-row.selected .file-actions {
         align-items: center;
         display: inline-flex;
         gap: 4px;
+        justify-self: end;
         pointer-events: auto;
       }
       .file-actions {
@@ -616,10 +619,6 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         border: 1px solid var(--soft-border);
         border-radius: 6px;
         padding: 2px;
-        position: absolute;
-        right: 8px;
-        top: 50%;
-        transform: translateY(-50%);
       }
       .tree-file-row.parent-row .file-actions { display: none !important; }
       .file-actions button { font-size: 12px; padding: 0; }
@@ -630,6 +629,37 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         justify-content: center;
         width: 24px;
       }
+      .tree-context-menu {
+        background: var(--button-bg);
+        border: 1px solid var(--panel-border);
+        border-radius: 8px;
+        box-shadow: 0 8px 24px color-mix(in srgb, #000 22%, transparent);
+        display: grid;
+        gap: 2px;
+        min-width: 172px;
+        padding: 4px;
+        position: fixed;
+        z-index: 1000;
+      }
+      .tree-context-menu button {
+        background: transparent;
+        border: 0;
+        border-radius: 5px;
+        cursor: pointer;
+        font-size: 13px;
+        padding: 7px 10px;
+        text-align: left;
+        width: 100%;
+      }
+      .tree-context-menu button:hover:not(:disabled) {
+        background: color-mix(in srgb, var(--primary) 14%, var(--button-bg));
+      }
+      .tree-context-menu button:disabled { cursor: not-allowed; opacity: 0.5; }
+      .tree-context-menu button.danger { color: #dc3545; }
+      .tree-context-menu button.danger:hover:not(:disabled) {
+        background: color-mix(in srgb, #dc3545 14%, var(--button-bg));
+      }
+      .tree-context-sep { background: var(--soft-border); height: 1px; margin: 3px 2px; }
       .icon-button svg {
         height: 14px;
         stroke: currentColor;
@@ -658,10 +688,10 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         left: 12px;
         min-width: 280px;
         padding: 8px;
-        position: absolute;
+        position: fixed;
         top: 12px;
-        width: min(360px, calc(100% - 24px));
-        z-index: 3;
+        width: min(360px, calc(100vw - 24px));
+        z-index: 1000;
       }
       .floating-find-header {
         align-items: center;
@@ -1499,9 +1529,11 @@ function RemoteEditorWindow({
   const [searchQuery, setSearchQuery] = useState("");
   const [activeSearchMatchIndex, setActiveSearchMatchIndex] = useState(0);
   const [searchPanelPosition, setSearchPanelPosition] = useState({ x: 12, y: 12 });
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entry: SftpEntry } | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const editorViewRef = useRef<EditorView | null>(null);
   const editorContentWrapRef = useRef<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLElement | null>(null);
   const treeRootPathRef = useRef(treeRootPath);
   const editorLanguage = useMemo(() => detectEditorLanguage(openedPath || filePath, draftContent), [openedPath, filePath, draftContent]);
   const editorExtensions = useMemo(() => languageExtensions(editorLanguage), [editorLanguage]);
@@ -1582,6 +1614,61 @@ function RemoteEditorWindow({
       scrollIntoView: true,
     });
   }, [searchPanelVisible, searchQuery, searchMatches, activeSearchMatchIndex]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const doc = rootRef.current?.ownerDocument ?? document;
+    const ownerWindow = doc.defaultView ?? window;
+    function close() {
+      setContextMenu(null);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") close();
+    }
+    doc.addEventListener("mousedown", close);
+    doc.addEventListener("scroll", close, true);
+    ownerWindow.addEventListener("resize", close);
+    doc.addEventListener("keydown", onKeyDown);
+    return () => {
+      doc.removeEventListener("mousedown", close);
+      doc.removeEventListener("scroll", close, true);
+      ownerWindow.removeEventListener("resize", close);
+      doc.removeEventListener("keydown", onKeyDown);
+    };
+  }, [contextMenu]);
+
+  function openContextMenu(event: ReactMouseEvent, entry: SftpEntry) {
+    event.preventDefault();
+    event.stopPropagation();
+    setSelectedEntryPath(entry.path);
+    if (!entry.is_dir) onSetFilePath(entry.path);
+    const ownerWindow = rootRef.current?.ownerDocument.defaultView ?? window;
+    const x = Math.min(event.clientX, Math.max(8, ownerWindow.innerWidth - 200));
+    const y = Math.min(event.clientY, Math.max(8, ownerWindow.innerHeight - 260));
+    setContextMenu({ x, y, entry });
+  }
+
+  async function createEntry(parentDir: string, kind: "file" | "directory") {
+    if (!canUse || !site || !vm || busy) return;
+    const ownerWindow = rootRef.current?.ownerDocument.defaultView ?? window;
+    const name = ownerWindow.prompt(kind === "directory" ? "New folder name" : "New file name")?.trim();
+    if (!name) return;
+    const target = parentDir.trim() || ".";
+    try {
+      const result = await createSftpEntry(site, vm, target, name, kind);
+      const children = await listSftp(site, vm, target);
+      setTreeEntriesByPath((current) => ({ ...current, [target]: children }));
+      setExpandedTreePaths((current) => ({ ...current, [target]: true }));
+      onSetMessage(`Created ${result.remote_path}`);
+    } catch (error) {
+      onSetMessage(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  function runContextAction(action: () => void) {
+    setContextMenu(null);
+    action();
+  }
 
   function sortLabel(key: FileSortKey, label: string) {
     if (sort.key !== key) return label;
@@ -1671,6 +1758,9 @@ function RemoteEditorWindow({
 
   function openSearchPanel() {
     setSearchPanelVisible(true);
+    const ownerWindow = editorContentWrapRef.current?.ownerDocument.defaultView ?? window;
+    const panelWidth = Math.min(360, ownerWindow.innerWidth - 24);
+    setSearchPanelPosition({ x: Math.max(12, ownerWindow.innerWidth - panelWidth - 12), y: 12 });
     const view = editorViewRef.current;
     if (view && !searchQuery.trim()) {
       const { from, to } = view.state.selection.main;
@@ -1702,12 +1792,11 @@ function RemoteEditorWindow({
     const ownerWindow = event.currentTarget.ownerDocument.defaultView ?? window;
 
     function onPointerMove(moveEvent: PointerEvent) {
-      const host = editorContentWrapRef.current;
-      if (!host) return;
-      const hostRect = host.getBoundingClientRect();
-      const panelWidth = Math.min(360, hostRect.width - 24);
-      const maxLeft = Math.max(12, hostRect.width - panelWidth - 12);
-      const maxTop = Math.max(12, hostRect.height - 46);
+      const viewportWidth = ownerWindow.innerWidth;
+      const viewportHeight = ownerWindow.innerHeight;
+      const panelWidth = Math.min(360, viewportWidth - 24);
+      const maxLeft = Math.max(12, viewportWidth - panelWidth - 12);
+      const maxTop = Math.max(12, viewportHeight - 46);
       const nextLeft = Math.min(maxLeft, Math.max(12, startLeft + moveEvent.clientX - startX));
       const nextTop = Math.min(maxTop, Math.max(12, startTop + moveEvent.clientY - startY));
       setSearchPanelPosition({ x: nextLeft, y: nextTop });
@@ -1723,7 +1812,7 @@ function RemoteEditorWindow({
   }
 
   return (
-    <main className="remote-editor">
+    <main className="remote-editor" ref={rootRef}>
       <header className="remote-header">
         <div>
           <h1>Remote File Editor</h1>
@@ -1731,6 +1820,15 @@ function RemoteEditorWindow({
         </div>
         <span className={dirty ? "status dirty" : "status"}>{dirty ? "Modified" : openedPath ? "Opened" : "Ready"}</span>
       </header>
+      <div className="button-row">
+        <span className="field-prefix">Create in {directoryPath || "."}:</span>
+        <button disabled={!canUse || busy} onClick={() => void createEntry(directoryPath || ".", "file")}>
+          New File
+        </button>
+        <button disabled={!canUse || busy} onClick={() => void createEntry(directoryPath || ".", "directory")}>
+          New Folder
+        </button>
+      </div>
       <div className="button-row">
         <span className="field-prefix">Defaults:</span>
         <button disabled={!draftDirectoryPath || busy} onClick={() => onUseCommonName("appsettings.json", draftDirectoryPath)}>
@@ -1819,7 +1917,6 @@ function RemoteEditorWindow({
               {sortedRootEntries.length === 0 ? <div className="empty-state">{loading ? "Loading..." : "No files loaded."}</div> : null}
               <FileTreeRows
                 busy={busy}
-                downloadingPath={downloadingPath}
                 entries={sortedRootEntries}
                 expandedTreePaths={expandedTreePaths}
                 filePath={filePath}
@@ -1828,12 +1925,9 @@ function RemoteEditorWindow({
                 openedPath={openedPath}
                 selectedEntryPath={selectedEntryPath}
                 treeEntriesByPath={treeEntriesByPath}
-                onDownload={onDownload}
-                onDelete={onDelete}
                 onOpenFile={onOpenFile}
-                onRename={onRename}
+                onOpenContextMenu={openContextMenu}
                 onSelectEntry={selectTreeEntry}
-                onShowInfo={onShowInfo}
                 onToggleDirectory={toggleTreeDirectory}
                 sort={sort}
               />
@@ -2010,13 +2104,67 @@ function RemoteEditorWindow({
           </div>
         </section>
       </div>
+      {contextMenu ? (
+        <div
+          className="tree-context-menu"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onMouseDown={(event) => event.stopPropagation()}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          {contextMenu.entry.is_dir ? (
+            <>
+              <button type="button" onClick={() => runContextAction(() => toggleTreeDirectory(contextMenu.entry))}>
+                {expandedTreePaths[contextMenu.entry.path] ? "Collapse" : "Expand"}
+              </button>
+              <button type="button" onClick={() => runContextAction(() => void createEntry(contextMenu.entry.path, "file"))}>
+                New File Here
+              </button>
+              <button type="button" onClick={() => runContextAction(() => void createEntry(contextMenu.entry.path, "directory"))}>
+                New Folder Here
+              </button>
+              <div className="tree-context-sep" />
+              <button type="button" onClick={() => runContextAction(() => onRename(contextMenu.entry))}>
+                Rename
+              </button>
+              <button type="button" onClick={() => runContextAction(() => onShowInfo(contextMenu.entry))}>
+                Info
+              </button>
+              <button type="button" className="danger" onClick={() => runContextAction(() => onDelete(contextMenu.entry))}>
+                Delete
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" onClick={() => runContextAction(() => onOpenFile(contextMenu.entry.path, contextMenu.entry.size))}>
+                Open
+              </button>
+              <button
+                type="button"
+                disabled={downloadingPath === contextMenu.entry.path}
+                onClick={() => runContextAction(() => onDownload(contextMenu.entry))}
+              >
+                Download
+              </button>
+              <button type="button" onClick={() => runContextAction(() => onRename(contextMenu.entry))}>
+                Rename
+              </button>
+              <button type="button" onClick={() => runContextAction(() => onShowInfo(contextMenu.entry))}>
+                Info
+              </button>
+              <div className="tree-context-sep" />
+              <button type="button" className="danger" onClick={() => runContextAction(() => onDelete(contextMenu.entry))}>
+                Delete
+              </button>
+            </>
+          )}
+        </div>
+      ) : null}
     </main>
   );
 }
 
 interface FileTreeRowsProps {
   busy: boolean;
-  downloadingPath: string | null;
   entries: SftpEntry[];
   expandedTreePaths: Record<string, boolean>;
   filePath: string;
@@ -2026,18 +2174,14 @@ interface FileTreeRowsProps {
   selectedEntryPath: string;
   treeEntriesByPath: Record<string, SftpEntry[]>;
   sort: FileSort;
-  onDownload: (entry: SftpEntry) => void;
-  onDelete: (entry: SftpEntry) => void;
   onOpenFile: (path?: string, size?: number) => void;
-  onRename: (entry: SftpEntry) => void;
+  onOpenContextMenu: (event: ReactMouseEvent, entry: SftpEntry) => void;
   onSelectEntry: (entry: SftpEntry) => void;
-  onShowInfo: (entry: SftpEntry) => void;
   onToggleDirectory: (entry: SftpEntry) => void;
 }
 
 function FileTreeRows({
   busy,
-  downloadingPath,
   entries,
   expandedTreePaths,
   filePath,
@@ -2047,12 +2191,9 @@ function FileTreeRows({
   selectedEntryPath,
   treeEntriesByPath,
   sort,
-  onDownload,
-  onDelete,
   onOpenFile,
-  onRename,
+  onOpenContextMenu,
   onSelectEntry,
-  onShowInfo,
   onToggleDirectory,
 }: FileTreeRowsProps) {
   return (
@@ -2065,7 +2206,11 @@ function FileTreeRows({
         const childrenLoaded = Object.prototype.hasOwnProperty.call(treeEntriesByPath, entry.path);
         return (
           <div className="tree-file-node" key={entry.path}>
-            <div className={selected ? "file-row tree-file-row selected" : "file-row tree-file-row"} style={{ "--tree-level": level } as CSSProperties}>
+            <div
+              className={selected ? "file-row tree-file-row selected" : "file-row tree-file-row"}
+              style={{ "--tree-level": level } as CSSProperties}
+              onContextMenu={(event) => onOpenContextMenu(event, entry)}
+            >
               <button
                 aria-label={entry.is_dir ? (isOpen ? `Collapse ${entry.name}` : `Expand ${entry.name}`) : undefined}
                 className={entry.is_dir ? "tree-disclosure" : "tree-disclosure placeholder"}
@@ -2095,40 +2240,6 @@ function FileTreeRows({
                     ? "folder"
                     : formatFileSize(entry.size)}
               </span>
-              {!entry.is_dir ? (
-                <div className="file-actions">
-                  <button
-                    aria-label={`Rename ${entry.name}`}
-                    className="icon-button"
-                    disabled={busy}
-                    onClick={() => onRename(entry)}
-                    title="Rename"
-                    type="button"
-                  >
-                    <RenameIcon />
-                  </button>
-                  <button
-                    aria-label={`View info ${entry.name}`}
-                    className="icon-button"
-                    disabled={busy}
-                    onClick={() => onShowInfo(entry)}
-                    title="Info"
-                    type="button"
-                  >
-                    <InfoIcon />
-                  </button>
-                  <button
-                    aria-label={`Delete ${entry.name}`}
-                    className="icon-button"
-                    disabled={busy}
-                    onClick={() => onDelete(entry)}
-                    title="Delete"
-                    type="button"
-                  >
-                    <DeleteIcon />
-                  </button>
-                </div>
-              ) : null}
             </div>
             {entry.is_dir && isOpen ? (
               loadingChildren ? (
@@ -2138,7 +2249,6 @@ function FileTreeRows({
               ) : children.length ? (
                 <FileTreeRows
                   busy={busy}
-                  downloadingPath={downloadingPath}
                   entries={children}
                   expandedTreePaths={expandedTreePaths}
                   filePath={filePath}
@@ -2147,12 +2257,9 @@ function FileTreeRows({
                   openedPath={openedPath}
                   selectedEntryPath={selectedEntryPath}
                   treeEntriesByPath={treeEntriesByPath}
-                  onDownload={onDownload}
-                  onDelete={onDelete}
                   onOpenFile={onOpenFile}
-                  onRename={onRename}
+                  onOpenContextMenu={onOpenContextMenu}
                   onSelectEntry={onSelectEntry}
-                  onShowInfo={onShowInfo}
                   onToggleDirectory={onToggleDirectory}
                   sort={sort}
                 />

@@ -134,6 +134,29 @@ def upload_remote_file(
     return remote_path, size
 
 
+def create_remote_entry(site: str, vm_name: str, parent_dir: str, name: str, kind: str) -> tuple[str, bool]:
+    if kind not in ("file", "directory"):
+        raise ValueError("kind must be 'file' or 'directory'")
+    safe_name = _safe_local_name(name, name)
+    parent = parent_dir.strip() or "."
+    remote_path = _remote_join(parent, safe_name)
+
+    with lease_sftp_connection(site, vm_name) as (_, sftp):
+        try:
+            sftp.stat(remote_path)
+            raise ValueError(f"'{safe_name}' already exists")
+        except IOError:
+            pass
+
+        if kind == "directory":
+            sftp.mkdir(remote_path)
+        else:
+            with sftp.open(remote_path, "x"):
+                pass
+
+    return remote_path, kind == "directory"
+
+
 def rename_remote_path(site: str, vm_name: str, remote_path: str, new_name: str) -> str:
     safe_name = _safe_local_name(remote_path, new_name)
     parent = posixpath.dirname(remote_path)

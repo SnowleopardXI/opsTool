@@ -138,6 +138,14 @@ class SftpRenameRequest(BaseModel):
     new_name: str
 
 
+class SftpCreateRequest(BaseModel):
+    site: str
+    vm: str
+    parent_dir: str = "."
+    name: str
+    kind: str = "file"
+
+
 class SftpDeleteRequest(BaseModel):
     site: str
     vm: str
