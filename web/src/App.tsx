@@ -39,6 +39,7 @@ import {
   saveConfig,
   saveScripts,
 } from "./api";
+import { showAlert, showConfirm, showPrompt } from "./components/Dialog";
 import { HomeOverview } from "./components/HomeOverview";
 import { ScriptsDetail } from "./components/ScriptsDetail";
 import { ServiceDetail } from "./components/ServiceDetail";
@@ -394,7 +395,7 @@ export function App() {
 
   async function reloadCurrentConfig() {
     if (!config?.site) return;
-    if (dirty && !confirm("You have unsaved changes. Reload from JSON and discard them?")) {
+    if (dirty && !(await showConfirm("You have unsaved changes. Reload from JSON and discard them?"))) {
       return;
     }
     await loadSite(config.site);
@@ -497,7 +498,7 @@ export function App() {
   function openConnectionDebugWindow() {
     const debugWindow = window.open("", "maintain-tool-connection-debug");
     if (!debugWindow) {
-      alert("Connection debug tab was blocked. Allow new tabs for this site and try again.");
+      void showAlert("Connection debug tab was blocked. Allow new tabs for this site and try again.");
       return;
     }
     connectionDebugWindowRef.current = debugWindow;
@@ -521,7 +522,7 @@ export function App() {
   }
 
   async function createSite() {
-    const site = prompt("Site name");
+    const site = await showPrompt("Site name");
     if (!site) return;
     setError("");
     try {
@@ -635,7 +636,7 @@ export function App() {
   async function renameCurrentSite(newSite: string) {
     if (!config || !newSite || newSite === config.site) return;
     if (summaries.some((summary) => summary.site === newSite)) {
-      alert(`Site "${newSite}" already exists.`);
+      void showAlert(`Site "${newSite}" already exists.`);
       return;
     }
     const oldSite = config.site;
@@ -663,7 +664,7 @@ export function App() {
   }
 
   async function deleteCurrentSite() {
-    if (!config || !confirm(`Delete site "${config.site}"?`)) return;
+    if (!config || !(await showConfirm(`Delete site "${config.site}"?`, { danger: true, confirmLabel: "Delete" }))) return;
     const siteToDelete = config.site;
     setError("");
     try {
@@ -686,7 +687,7 @@ export function App() {
   function renameVm(oldName: string, newName: string) {
     if (!config || !newName || newName === oldName) return;
     if (config.vms[newName]) {
-      alert(`VM "${newName}" already exists.`);
+      void showAlert(`VM "${newName}" already exists.`);
       return;
     }
     const { [oldName]: vmToRename, ...remainingVms } = config.vms;
@@ -704,8 +705,8 @@ export function App() {
     setActiveTabKey(nextActiveTabKey);
   }
 
-  function deleteVm(vmName: string) {
-    if (!config || !confirm(`Delete VM "${vmName}"?`)) return;
+  async function deleteVm(vmName: string) {
+    if (!config || !(await showConfirm(`Delete VM "${vmName}"?`, { danger: true, confirmLabel: "Delete" }))) return;
     const { [vmName]: _deleted, ...nextVms } = config.vms;
     changeConfig({ ...config, vms: nextVms });
     setTabs((current) => current.filter((tab) => !(tab.selection.site === config.site && tab.selection.vm === vmName)));
@@ -719,7 +720,7 @@ export function App() {
     const vm = config?.vms[vmName];
     if (!config || !vm || !newName || newName === oldName) return;
     if (vm.services[newName]) {
-      alert(`Service "${newName}" already exists.`);
+      void showAlert(`Service "${newName}" already exists.`);
       return;
     }
     const { [oldName]: serviceToRename, ...remainingServices } = vm.services;
@@ -747,9 +748,9 @@ export function App() {
     setActiveTabKey(nextActiveTabKey);
   }
 
-  function deleteService(vmName: string, serviceName: string) {
+  async function deleteService(vmName: string, serviceName: string) {
     const vm = config?.vms[vmName];
-    if (!config || !vm || !confirm(`Delete service "${serviceName}"?`)) return;
+    if (!config || !vm || !(await showConfirm(`Delete service "${serviceName}"?`, { danger: true, confirmLabel: "Delete" }))) return;
     const { [serviceName]: _deleted, ...nextServices } = vm.services;
     changeConfig({
       ...config,

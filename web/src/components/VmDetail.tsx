@@ -24,6 +24,7 @@ import { useEffect, useState } from "react";
 
 import type { HealthCheckConfig, Selection, ServiceHealthResult, ServiceHealthStatus, SiteConfig, VMHealthResult } from "../types";
 import { healthTitle, summarizeVmHealth } from "../health";
+import { showAlert, showPrompt } from "./Dialog";
 import { ShellScriptEditor } from "./ShellScriptEditor";
 
 type EditableVmField = "ip" | "user" | "port" | "password" | "key";
@@ -145,23 +146,23 @@ export function VmDetail({
 		updateHealthCheck({ ...currentHealthCheck, variables });
 	}
 
-	function addHealthCheckVariable() {
-		const name = prompt("Variable name");
+	async function addHealthCheckVariable() {
+		const name = await showPrompt("Variable name");
 		if (!name) return;
 		const variables = currentVm.health_check?.variables ?? {};
 		if (variables[name] !== undefined) {
-			alert(`Variable "${name}" already exists.`);
+			void showAlert(`Variable "${name}" already exists.`);
 			return;
 		}
 		updateHealthCheckVariables({ ...variables, [name]: "" });
 	}
 
-	function renameHealthCheckVariable(oldName: string) {
-		const newName = prompt("New variable name", oldName);
+	async function renameHealthCheckVariable(oldName: string) {
+		const newName = await showPrompt("New variable name", oldName);
 		if (!newName || newName === oldName) return;
 		const variables = currentVm.health_check?.variables ?? {};
 		if (variables[newName] !== undefined) {
-			alert(`Variable "${newName}" already exists.`);
+			void showAlert(`Variable "${newName}" already exists.`);
 			return;
 		}
 		const { [oldName]: value, ...remaining } = variables;
@@ -189,11 +190,11 @@ export function VmDetail({
 		updateVm("key", btoa(binary));
 	}
 
-	function addService() {
-		const name = prompt("Service name");
+	async function addService() {
+		const name = await showPrompt("Service name");
 		if (!name) return;
 		if (currentVm.services[name]) {
-			alert(`Service "${name}" already exists.`);
+			void showAlert(`Service "${name}" already exists.`);
 			return;
 		}
 		onChange({
@@ -216,14 +217,14 @@ export function VmDetail({
 		onDeleteService(currentVmName, serviceName);
 	}
 
-	function renameVm() {
-		const name = prompt("New VM name", currentVmName);
+	async function renameVm() {
+		const name = await showPrompt("New VM name", currentVmName);
 		if (!name || name === currentVmName) return;
 		onRenameVm(currentVmName, name);
 	}
 
-	function renameService(serviceName: string) {
-		const name = prompt("New service name", serviceName);
+	async function renameService(serviceName: string) {
+		const name = await showPrompt("New service name", serviceName);
 		if (!name || name === serviceName) return;
 		onRenameService(currentVmName, serviceName, name);
 	}

@@ -31,6 +31,7 @@ import {
   withActionScriptId,
   withActionVariables,
 } from "../actionConfig";
+import { showAlert, showConfirm, showPrompt } from "./Dialog";
 import { ShellScriptEditor } from "./ShellScriptEditor";
 import type { HealthCheckConfig, Selection, SharedScript, SiteConfig } from "../types";
 
@@ -157,23 +158,23 @@ export function ServiceDetail({
     updateHealthCheck({ ...currentHealthCheck, variables });
   }
 
-  function addHealthCheckVariable() {
-    const name = prompt("Variable name");
+  async function addHealthCheckVariable() {
+    const name = await showPrompt("Variable name");
     if (!name) return;
     const variables = currentService.health_check?.variables ?? {};
     if (variables[name] !== undefined) {
-      alert(`Variable "${name}" already exists.`);
+      void showAlert(`Variable "${name}" already exists.`);
       return;
     }
     updateHealthCheckVariables({ ...variables, [name]: "" });
   }
 
-  function renameHealthCheckVariable(oldName: string) {
-    const newName = prompt("New variable name", oldName);
+  async function renameHealthCheckVariable(oldName: string) {
+    const newName = await showPrompt("New variable name", oldName);
     if (!newName || newName === oldName) return;
     const variables = currentService.health_check?.variables ?? {};
     if (variables[newName] !== undefined) {
-      alert(`Variable "${newName}" already exists.`);
+      void showAlert(`Variable "${newName}" already exists.`);
       return;
     }
     const { [oldName]: value, ...remaining } = variables;
@@ -283,23 +284,23 @@ export function ServiceDetail({
     });
   }
 
-  function addActionVariable(actionName: string) {
-    const name = prompt("Variable name");
+  async function addActionVariable(actionName: string) {
+    const name = await showPrompt("Variable name");
     if (!name) return;
     const variables = getActionVariables(currentService.actions[actionName]);
     if (variables[name] !== undefined) {
-      alert(`Variable "${name}" already exists.`);
+      void showAlert(`Variable "${name}" already exists.`);
       return;
     }
     updateActionVariables(actionName, { ...variables, [name]: "" });
   }
 
-  function renameActionVariable(actionName: string, oldName: string) {
-    const newName = prompt("New variable name", oldName);
+  async function renameActionVariable(actionName: string, oldName: string) {
+    const newName = await showPrompt("New variable name", oldName);
     if (!newName || newName === oldName) return;
     const variables = getActionVariables(currentService.actions[actionName]);
     if (variables[newName] !== undefined) {
-      alert(`Variable "${newName}" already exists.`);
+      void showAlert(`Variable "${newName}" already exists.`);
       return;
     }
     const { [oldName]: value, ...remaining } = variables;
@@ -316,12 +317,12 @@ export function ServiceDetail({
     updateActionVariables(actionName, remaining);
   }
 
-  function addAction() {
+  async function addAction() {
     if (!config || !selection.vm || !selection.service || !selectedVm || !selectedService) return;
-    const name = prompt("Action name");
+    const name = await showPrompt("Action name");
     if (!name) return;
     if (selectedService.actions[name] !== undefined) {
-      alert(`Action "${name}" already exists.`);
+      void showAlert(`Action "${name}" already exists.`);
       return;
     }
     onChange({
@@ -347,9 +348,9 @@ export function ServiceDetail({
     onSelectAction({ site: config.site, vm: selection.vm, service: selection.service, action: name });
   }
 
-  function deleteAction(actionName: string) {
+  async function deleteAction(actionName: string) {
     if (!config || !selection.vm || !selection.service || !selectedVm || !selectedService) return;
-    if (!confirm(`Delete action "${actionName}"?`)) return;
+    if (!(await showConfirm(`Delete action "${actionName}"?`, { danger: true, confirmLabel: "Delete" }))) return;
     const { [actionName]: _deleted, ...nextActions } = selectedService.actions;
     onChange({
       ...config,
@@ -369,8 +370,8 @@ export function ServiceDetail({
     }
   }
 
-  function renameService() {
-    const name = prompt("New service name", currentServiceName);
+  async function renameService() {
+    const name = await showPrompt("New service name", currentServiceName);
     if (!name || name === currentServiceName) return;
     onRenameService(currentVmName, currentServiceName, name);
   }
@@ -379,11 +380,11 @@ export function ServiceDetail({
     onDeleteService(currentVmName, currentServiceName);
   }
 
-  function renameAction(actionName: string) {
-    const name = prompt("New action name", actionName);
+  async function renameAction(actionName: string) {
+    const name = await showPrompt("New action name", actionName);
     if (!name || name === actionName) return;
     if (currentService.actions[name] !== undefined) {
-      alert(`Action "${name}" already exists.`);
+      void showAlert(`Action "${name}" already exists.`);
       return;
     }
     const { [actionName]: actionToRename, ...remainingActions } = currentService.actions;

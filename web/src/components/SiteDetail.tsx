@@ -21,6 +21,7 @@
  *         ♪ Miku Miku ni shite ageru ♪
  */
 import { summarizeVmHealth, type ServiceHealthDisplay } from "../health";
+import { showAlert, showPrompt } from "./Dialog";
 import type { Selection, ServiceHealthStatus, SiteConfig, VMHealthResult } from "../types";
 
 type VMHealthDisplay = Omit<VMHealthResult, "status"> & { status: ServiceHealthStatus };
@@ -69,11 +70,11 @@ export function SiteDetail({
     return `${site}/${vm}`;
   }
 
-  function addVm() {
-    const name = prompt("VM name");
+  async function addVm() {
+    const name = await showPrompt("VM name");
     if (!name) return;
     if (currentConfig.vms[name]) {
-      alert(`VM "${name}" already exists.`);
+      void showAlert(`VM "${name}" already exists.`);
       return;
     }
     onChange({
@@ -97,14 +98,14 @@ export function SiteDetail({
     onDeleteVm(vmName);
   }
 
-  function renameSite() {
-    const name = prompt("New site name", currentConfig.site);
+  async function renameSite() {
+    const name = await showPrompt("New site name", currentConfig.site);
     if (!name || name === currentConfig.site) return;
     onRenameSite(name);
   }
 
-  function renameVm(vmName: string) {
-    const name = prompt("New VM name", vmName);
+  async function renameVm(vmName: string) {
+    const name = await showPrompt("New VM name", vmName);
     if (!name || name === vmName) return;
     onRenameVm(vmName, name);
   }

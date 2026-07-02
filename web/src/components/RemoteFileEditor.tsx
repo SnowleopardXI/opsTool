@@ -58,6 +58,7 @@ import {
   type RemoteFileDiffResult,
   type SftpTransferProgress,
 } from "../api";
+import { showAlert, showConfirm, showPrompt } from "./Dialog";
 import type { Selection, SftpEntry, SiteConfig } from "../types";
 
 interface Props {
@@ -999,9 +1000,13 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
   }
 
   function confirmDiscardDirty() {
-    if (!dirty) return true;
+    if (!dirty) return Promise.resolve(true);
     const promptWindow = editorWindowRef.current && !editorWindowRef.current.closed ? editorWindowRef.current : window;
-    return promptWindow.confirm("Current file has unsaved changes. Discard them?");
+    return showConfirm("Current file has unsaved changes. Discard them?", {
+      confirmLabel: "Discard",
+      danger: true,
+      targetWindow: promptWindow,
+    });
   }
 
   async function browse(nextPath = directoryInputPath) {
@@ -1025,7 +1030,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
   async function openFile(path = filePath, size?: number) {
     if (!config || !vm) return;
     const targetPath = path.trim();
-    if (!targetPath || !confirmDiscardDirty()) return;
+    if (!targetPath || !(await confirmDiscardDirty())) return;
     if (size !== undefined && size > MAX_BROWSER_OPEN_BYTES) {
       setMessage(`${targetPath} is larger than 1 MB. Use Download instead of opening it in the browser.`);
       return;
@@ -1058,7 +1063,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         ]
           .filter(Boolean)
           .join("\n\n");
-        if (!promptWindow.confirm(preview)) {
+        if (!(await showConfirm(preview, { title: "Open non-UTF-8 file?", confirmLabel: "Open as text", targetWindow: promptWindow }))) {
           if (requestSerial !== openRequestSerialRef.current) return;
           setMessage(`Cancelled opening ${result.path}; file is not valid UTF-8.`);
           return;
@@ -1186,7 +1191,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
   async function rename(entry: SftpEntry) {
     if (!config || !vm) return;
     const promptWindow = editorWindowRef.current && !editorWindowRef.current.closed ? editorWindowRef.current : window;
-    const newName = promptWindow.prompt("Rename to", entry.name)?.trim();
+    const newName = (await showPrompt("Rename to", entry.name, { targetWindow: promptWindow }))?.trim();
     if (!newName || newName === entry.name) return;
 
     setMessage("");
@@ -1220,7 +1225,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
       .filter(Boolean)
       .join("\n");
     const promptWindow = editorWindowRef.current && !editorWindowRef.current.closed ? editorWindowRef.current : window;
-    promptWindow.alert(details);
+    void showAlert(details, { title: "Entry Info", targetWindow: promptWindow });
     setMessage(details.replace(/\n/g, " | "));
   }
 
@@ -1229,7 +1234,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
     const promptWindow = editorWindowRef.current && !editorWindowRef.current.closed ? editorWindowRef.current : window;
     const targetLabel = entry.is_dir ? `folder ${entry.path}` : `file ${entry.path}`;
     const hint = entry.is_dir ? "\nOnly empty folders can be deleted." : "";
-    if (!promptWindow.confirm(`Delete ${targetLabel}?${hint}`)) return;
+    if (!(await showConfirm(`Delete ${targetLabel}?${hint}`, { danger: true, confirmLabel: "Delete", targetWindow: promptWindow }))) return;
 
     setMessage("");
     setLoading(true);
@@ -1651,7 +1656,9 @@ function RemoteEditorWindow({
   async function createEntry(parentDir: string, kind: "file" | "directory") {
     if (!canUse || !site || !vm || busy) return;
     const ownerWindow = rootRef.current?.ownerDocument.defaultView ?? window;
-    const name = ownerWindow.prompt(kind === "directory" ? "New folder name" : "New file name")?.trim();
+    const name = (
+      await showPrompt(kind === "directory" ? "New folder name" : "New file name", "", { targetWindow: ownerWindow })
+    )?.trim();
     if (!name) return;
     const target = parentDir.trim() || ".";
     try {

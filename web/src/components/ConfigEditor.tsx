@@ -29,6 +29,7 @@ import {
   withActionScriptId,
   withActionVariables,
 } from "../actionConfig";
+import { showAlert, showPrompt } from "./Dialog";
 import { ShellScriptEditor } from "./ShellScriptEditor";
 import type { Selection, SharedScript, SiteConfig, VMConfig } from "../types";
 
@@ -229,23 +230,23 @@ export function ConfigEditor({
     });
   }
 
-  function addActionVariable() {
-    const name = prompt("Variable name");
+  async function addActionVariable() {
+    const name = await showPrompt("Variable name");
     if (!name) return;
     const variables = getActionVariables(selectedAction);
     if (variables[name] !== undefined) {
-      alert(`Variable "${name}" already exists.`);
+      void showAlert(`Variable "${name}" already exists.`);
       return;
     }
     updateActionVariables({ ...variables, [name]: "" });
   }
 
-  function renameActionVariable(oldName: string) {
-    const newName = prompt("New variable name", oldName);
+  async function renameActionVariable(oldName: string) {
+    const newName = await showPrompt("New variable name", oldName);
     if (!newName || newName === oldName) return;
     const variables = getActionVariables(selectedAction);
     if (variables[newName] !== undefined) {
-      alert(`Variable "${newName}" already exists.`);
+      void showAlert(`Variable "${newName}" already exists.`);
       return;
     }
     const { [oldName]: value, ...remaining } = variables;

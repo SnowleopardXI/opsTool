@@ -22,6 +22,7 @@
  */
 import { useMemo, useState } from "react";
 
+import { showAlert, showConfirm, showPrompt } from "./Dialog";
 import { ShellScriptEditor } from "./ShellScriptEditor";
 import type { SharedScript } from "../types";
 
@@ -39,35 +40,35 @@ export function ScriptsDetail({ scripts, devMode, dirty, onChange, onSave, theme
 
   const selectedScript = useMemo(() => scripts.find((item) => item.id === selectedId), [scripts, selectedId]);
 
-  function createScript() {
+  async function createScript() {
     if (!devMode) return;
-    const id = prompt("Script id");
+    const id = await showPrompt("Script id");
     if (!id) return;
     if (scripts.some((item) => item.id === id)) {
-      alert(`Script id "${id}" already exists.`);
+      void showAlert(`Script id "${id}" already exists.`);
       return;
     }
-    const name = prompt("Script name", id) || id;
+    const name = (await showPrompt("Script name", id)) || id;
     const next = [...scripts, { id, name, body: "echo hello" }];
     onChange(next);
     setSelectedId(id);
   }
 
-  function renameScriptId() {
+  async function renameScriptId() {
     if (!devMode || !selectedScript) return;
-    const nextId = prompt("New script id", selectedScript.id);
+    const nextId = await showPrompt("New script id", selectedScript.id);
     if (!nextId || nextId === selectedScript.id) return;
     if (scripts.some((item) => item.id === nextId)) {
-      alert(`Script id "${nextId}" already exists.`);
+      void showAlert(`Script id "${nextId}" already exists.`);
       return;
     }
     onChange(scripts.map((item) => (item.id === selectedScript.id ? { ...item, id: nextId } : item)));
     setSelectedId(nextId);
   }
 
-  function deleteScript() {
+  async function deleteScript() {
     if (!devMode || !selectedScript) return;
-    if (!confirm(`Delete shared script "${selectedScript.name}"?`)) return;
+    if (!(await showConfirm(`Delete shared script "${selectedScript.name}"?`, { danger: true, confirmLabel: "Delete" }))) return;
     const next = scripts.filter((item) => item.id !== selectedScript.id);
     onChange(next);
     setSelectedId(next[0]?.id ?? "");
