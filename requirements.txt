@@ -2,3 +2,4 @@ fastapi
 uvicorn[standard]
 paramiko
 pydantic
+typing_extensions

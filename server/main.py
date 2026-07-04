@@ -28,7 +28,8 @@ import json
 import os
 import tempfile
 from pathlib import Path
-from typing import Annotated, Dict, Union
+from typing import Dict, Union
+from typing_extensions import Annotated
 from urllib.parse import quote
 
 from fastapi import Body, FastAPI, HTTPException, Path as ApiPath, Query, Request, WebSocket, WebSocketDisconnect
@@ -67,7 +68,6 @@ from .models import (
 from .remote_files import diff_remote_text_files, diff_remote_text_with_content, read_remote_text_file, save_remote_text_file
 from .sftp import create_remote_entry, delete_remote_path, list_remote_path, open_remote_file_download, rename_remote_path, upload_remote_file
 from .sftp_pool import close_sftp_pool, close_sftp_pool_connection, list_sftp_pool_connections
-from .tunnel_manager import TunnelError, close_all_tunnels, close_tunnel, create_tunnel, list_tunnels
 from .version import get_version_info
 
 
