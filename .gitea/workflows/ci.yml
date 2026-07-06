@@ -42,17 +42,18 @@ jobs:
           apk update
           apk add --no-cache git curl wget busybox nodejs npm python3 py3-pip jq zip
 
-      - name: Clone repository
-        run: |
-          git clone http://172.18.0.1:59011/GlitchGuru/maintainTool project
-          cd project
+      - name: Checkout repository
+        uses: gitea/checkout@main
+        with:
+          path: project
+          fetch-depth: 0
 
       - name: Configure npm registry
         run: |
           cd project
           npm config set registry https://registry.npmmirror.com
 
-      - name: Install frontend dependencies
+      - name: Install frontend dependencies 
         run: |
           cd project
           export https_proxy=http://172.18.0.1:19132
@@ -145,10 +146,15 @@ jobs:
             
       - name: Cleanup
         if: always()
+        timeout-minutes: 3
+        continue-on-error: true
         run: |
-          rm -rf project
-          rm -rf /root/.npm
-          rm -rf /root/.local
-          npm cache clean --force || true
-          rm -rf /tmp/*
-          rm -rf /usr/local/share/.cache
+          set +e
+
+          echo "[cleanup] removing project directory..."
+          rm -rf project || true
+
+          echo "[cleanup] removing generated release zip..."
+          rm -rf /output/maintainTool/*.zip || true
+
+          echo "[cleanup] done"
