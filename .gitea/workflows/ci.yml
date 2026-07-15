@@ -86,6 +86,7 @@ jobs:
           cd project
           export https_proxy=http://172.18.0.1:19132
           npm ci
+          npm install
 
       - name: Generate version metadata
         run: |
