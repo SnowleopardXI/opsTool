@@ -27,26 +27,31 @@ import contextlib
 import json
 import os
 import tempfile
+import threading
+import time
 from pathlib import Path
-from typing import Dict, Union
+from typing import Awaitable, Dict, Union
 from typing_extensions import Annotated
 from urllib.parse import quote
 
 from fastapi import Body, FastAPI, HTTPException, Path as ApiPath, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import config_store
+from . import audit, config_store
 from .connection_debug import close_all_connections, close_connection, list_connections
-from .executor import stream_action, stream_service_shell, stream_vm_shell
+from .executor import StreamResult, stream_action, stream_service_shell, stream_vm_shell
 from .health_checks import run_site_health_checks, run_vm_health_checks
 from .models import (
     ActionConfig,
+    AuditLogEntry,
+    AuthUserResponse,
     CombinedConfigsResponse,
     ConfigSummary,
     HealthChecksResponse,
     HealthCheckConfig,
+    LoginRequest,
     RemoteFileContent,
     RemoteFileDiffContentRequest,
     RemoteFileDiffRequest,
@@ -74,33 +79,42 @@ from .version import get_version_info
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DIST_DIR = ROOT_DIR / "dist"
 DEV_MODE_ENV = "MAINTAIN_TOOL_DEV_MODE"
+WEBSOCKET_SESSION_CHECK_SECONDS = 15
+DEFAULT_FRONTEND_ORIGINS = {
+    "http://127.0.0.1:5173",
+    "http://localhost:5173",
+}
+ALLOWED_FRONTEND_ORIGINS = DEFAULT_FRONTEND_ORIGINS | {
+    origin.strip().rstrip("/")
+    for origin in os.getenv("MAINTAIN_TOOL_ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+}
 
 
 @contextlib.asynccontextmanager
 async def lifespan(_app: FastAPI):
     config_store.ensure_config_dir()
+    await audit.initialize()
     try:
         yield
     finally:
         close_sftp_pool()
+        await audit.close()
 
 
 app = FastAPI(title="Ops Tool", lifespan=lifespan)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["Content-Disposition", "Content-Length"],
-)
 
 app.mount(
     "/assets",
     StaticFiles(directory=DIST_DIR / "assets", check_dir=False),
     name="assets",
 )
+
+PUBLIC_API_PATHS = {
+    "/api/health",
+    "/api/auth/login",
+    "/api/auth/me",
+}
 
 SITE_CONFIG_EXAMPLE = {
     "site": "demo-site",
@@ -228,6 +242,144 @@ def visible_config(config: SiteConfig) -> SiteConfig:
     return public_config(config)
 
 
+def _client_ip(connection: Union[Request, WebSocket]) -> str:
+    return connection.client.host if connection.client else ""
+
+
+def _auth_user_response(user: audit.AuditUser) -> AuthUserResponse:
+    return AuthUserResponse(dc=user.ad_domain, name=user.username)
+
+
+def _set_session_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        key=audit.session_cookie_name(),
+        value=token,
+        max_age=audit.session_ttl_seconds(),
+        httponly=True,
+        secure=audit.session_cookie_secure(),
+        samesite="strict",
+        path="/",
+    )
+
+
+def _delete_session_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key=audit.session_cookie_name(),
+        httponly=True,
+        secure=audit.session_cookie_secure(),
+        samesite="strict",
+        path="/",
+    )
+
+
+class AuthenticationAuditMiddleware:
+    def __init__(self, inner_app):
+        self.app = inner_app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        request = Request(scope, receive=receive)
+        if (
+            request.method == "OPTIONS"
+            or not request.url.path.startswith("/api/")
+            or request.url.path in PUBLIC_API_PATHS
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        started_at = time.monotonic()
+        user = await audit.get_session_user(request.cookies.get(audit.session_cookie_name()))
+        if user is None:
+            await audit.record_operation(
+                user=None,
+                action="authentication.required",
+                method=request.method,
+                path=request.url.path,
+                status_code=401,
+                success=False,
+                client_ip=_client_ip(request),
+                user_agent=request.headers.get("user-agent"),
+                duration_ms=round((time.monotonic() - started_at) * 1000),
+            )
+            response = JSONResponse(status_code=401, content={"detail": "Authentication required."})
+            await response(scope, receive, send)
+            return
+
+        scope.setdefault("state", {})["audit_user"] = user
+        status_code = 500
+        response_started = False
+        response_complete = False
+        error_message = None
+
+        async def audited_send(message) -> None:
+            nonlocal status_code, response_started, response_complete, error_message
+            if message["type"] == "http.response.start":
+                status_code = int(message["status"])
+                response_started = True
+            elif message["type"] == "http.response.body" and not message.get("more_body", False):
+                response_complete = True
+            elif message["type"] == "http.response.pathsend":
+                response_complete = True
+
+            try:
+                await send(message)
+            except (Exception, asyncio.CancelledError) as exc:
+                status_code = 499
+                error_message = f"Client disconnected while sending the response: {exc}"
+                raise
+
+        try:
+            await self.app(scope, receive, audited_send)
+            if response_started and not response_complete:
+                status_code = 499
+                error_message = "Client disconnected before the response completed."
+        except asyncio.CancelledError:
+            status_code = 499
+            error_message = "Client disconnected before the response completed."
+            raise
+        except Exception as exc:
+            if status_code != 499:
+                status_code = 500
+                error_message = f"{exc.__class__.__name__}: {exc}"
+            raise
+        finally:
+            route = scope.get("route")
+            route_path = getattr(route, "path", request.url.path)
+            await audit.record_operation(
+                user=user,
+                action=f"{request.method} {route_path}",
+                method=request.method,
+                path=request.url.path,
+                status_code=status_code,
+                success=response_complete and status_code < 400,
+                client_ip=_client_ip(request),
+                user_agent=request.headers.get("user-agent"),
+                duration_ms=round((time.monotonic() - started_at) * 1000),
+                details={
+                    "route": route_path,
+                    "path_params": dict(scope.get("path_params", {})),
+                    "query": list(request.query_params.multi_items()),
+                },
+                error_message=error_message,
+            )
+
+
+app.add_middleware(AuthenticationAuditMiddleware)
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=sorted(ALLOWED_FRONTEND_ORIGINS),
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["Content-Disposition", "Content-Length"],
+)
+
+
 async def _send_ws_error(websocket: WebSocket, message: str) -> None:
     with contextlib.suppress(RuntimeError, WebSocketDisconnect):
         await websocket.send_json({"type": "error", "message": message})
@@ -249,6 +401,106 @@ async def _send_ws_error(websocket: WebSocket, message: str) -> None:
 )
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.post("/api/auth/login", response_model=AuthUserResponse, summary="Authenticate with Active Directory")
+async def login(
+    credentials: LoginRequest,
+    request: Request,
+    response: Response,
+) -> AuthUserResponse:
+    started_at = time.monotonic()
+    ad_domain = credentials.dc.strip()
+    username = credentials.name.strip()
+    if not ad_domain or not username:
+        raise HTTPException(status_code=400, detail="AD domain and username are required.")
+
+    try:
+        authenticated = await audit.authenticate_with_ad(ad_domain, username, credentials.pwd)
+    except audit.AuthenticationServiceError as exc:
+        await audit.record_operation(
+            user=None,
+            ad_domain=ad_domain,
+            username=username,
+            action="authentication.login",
+            method="POST",
+            path="/api/auth/login",
+            status_code=502,
+            success=False,
+            client_ip=_client_ip(request),
+            user_agent=request.headers.get("user-agent"),
+            duration_ms=round((time.monotonic() - started_at) * 1000),
+            error_message=str(exc),
+        )
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    if not authenticated:
+        await audit.record_operation(
+            user=None,
+            ad_domain=ad_domain,
+            username=username,
+            action="authentication.login",
+            method="POST",
+            path="/api/auth/login",
+            status_code=401,
+            success=False,
+            client_ip=_client_ip(request),
+            user_agent=request.headers.get("user-agent"),
+            duration_ms=round((time.monotonic() - started_at) * 1000),
+            error_message="Invalid AD credentials.",
+        )
+        raise HTTPException(status_code=401, detail="Invalid AD credentials.")
+
+    user, token = await audit.create_session(ad_domain, username)
+    await audit.record_operation(
+        user=user,
+        action="authentication.login",
+        method="POST",
+        path="/api/auth/login",
+        status_code=200,
+        success=True,
+        client_ip=_client_ip(request),
+        user_agent=request.headers.get("user-agent"),
+        duration_ms=round((time.monotonic() - started_at) * 1000),
+    )
+    _set_session_cookie(response, token)
+    return _auth_user_response(user)
+
+
+@app.get("/api/auth/me", response_model=AuthUserResponse, summary="Get the authenticated user")
+async def get_authenticated_user(request: Request) -> AuthUserResponse:
+    user = await audit.get_session_user(request.cookies.get(audit.session_cookie_name()))
+    if user is None:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    return _auth_user_response(user)
+
+
+@app.post("/api/auth/logout", summary="End the current authenticated session")
+async def logout(request: Request, response: Response) -> dict[str, str]:
+    await audit.revoke_session(request.cookies.get(audit.session_cookie_name()))
+    _delete_session_cookie(response)
+    return {"status": "logged_out"}
+
+
+@app.get(
+    "/api/audit/logs",
+    response_model=list[AuditLogEntry],
+    summary="List PostgreSQL operation audit logs",
+)
+async def get_audit_logs(
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    ad_domain: Annotated[Union[str, None], Query(max_length=128)] = None,
+    username: Annotated[Union[str, None], Query(max_length=256)] = None,
+) -> list[AuditLogEntry]:
+    require_dev_mode()
+    rows = await audit.list_operations(
+        limit=limit,
+        offset=offset,
+        ad_domain=ad_domain.strip() if ad_domain else None,
+        username=username.strip() if username else None,
+    )
+    return [AuditLogEntry(**row) for row in rows]
 
 
 @app.get(
@@ -1080,80 +1332,351 @@ async def remote_file_diff_content(
     return RemoteFileDiffResult(left_path=left_path, right_path=right_path, diff=diff)
 
 
+class WebSocketSessionEnded(RuntimeError):
+    pass
+
+
+def _websocket_origin_allowed(websocket: WebSocket) -> bool:
+    origin = websocket.headers.get("origin", "").rstrip("/")
+    if not origin:
+        return False
+    if origin in ALLOWED_FRONTEND_ORIGINS:
+        return True
+
+    host = websocket.headers.get("host", "")
+    if not host:
+        return False
+    forwarded_scheme = websocket.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip()
+    scheme = forwarded_scheme or ("https" if websocket.url.scheme == "wss" else "http")
+    return origin == f"{scheme}://{host}".rstrip("/")
+
+
+async def _authenticate_websocket(
+    websocket: WebSocket,
+    action: str,
+    details: dict[str, object],
+) -> Union[tuple[audit.AuditUser, str], None]:
+    if not _websocket_origin_allowed(websocket):
+        await audit.record_operation(
+            user=None,
+            action=action,
+            method="WEBSOCKET",
+            path=websocket.url.path,
+            status_code=403,
+            success=False,
+            client_ip=_client_ip(websocket),
+            user_agent=websocket.headers.get("user-agent"),
+            details=details,
+            error_message="WebSocket origin is not allowed.",
+        )
+        await websocket.close(code=4403, reason="WebSocket origin is not allowed.")
+        return None
+
+    token = websocket.cookies.get(audit.session_cookie_name())
+    user = await audit.get_session_user(token)
+    if user is not None and token is not None:
+        return user, token
+
+    await audit.record_operation(
+        user=None,
+        action=action,
+        method="WEBSOCKET",
+        path=websocket.url.path,
+        status_code=401,
+        success=False,
+        client_ip=_client_ip(websocket),
+        user_agent=websocket.headers.get("user-agent"),
+        details=details,
+        error_message="Authentication required.",
+    )
+    await websocket.close(code=4401, reason="Authentication required.")
+    return None
+
+
+async def _close_websocket(websocket: WebSocket) -> None:
+    with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+        await websocket.close()
+
+
+async def _run_websocket_with_session_guard(
+    websocket: WebSocket,
+    token: str,
+    stop_event: threading.Event,
+    operation: Awaitable[StreamResult],
+) -> StreamResult:
+    operation_task = asyncio.create_task(operation)
+
+    async def watch_session() -> None:
+        while True:
+            await asyncio.sleep(WEBSOCKET_SESSION_CHECK_SECONDS)
+            if await audit.get_session_user(token) is None:
+                return
+
+    session_task = asyncio.create_task(watch_session())
+
+    async def stop_operation(close_code: int, reason: str) -> None:
+        stop_event.set()
+        with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+            await websocket.close(code=close_code, reason=reason)
+        try:
+            await asyncio.wait_for(operation_task, timeout=5)
+        except (Exception, asyncio.CancelledError):
+            if not operation_task.done():
+                operation_task.cancel()
+            await asyncio.gather(operation_task, return_exceptions=True)
+
+    try:
+        done, _pending = await asyncio.wait(
+            {operation_task, session_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if operation_task in done:
+            return await operation_task
+
+        session_error = session_task.exception()
+        if session_error is not None:
+            await stop_operation(1011, "Session validation failed.")
+            raise session_error
+
+        await _send_ws_error(websocket, "Your session has expired. Sign in again.")
+        await stop_operation(4401, "Session expired.")
+        raise WebSocketSessionEnded("Session expired or was revoked.")
+    finally:
+        session_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await session_task
+
+
 @app.websocket("/ws/execute/{site}/{vm}/{service}/{action}")
 async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, action: str) -> None:
+    audit_details: dict[str, object] = {
+        "site": site,
+        "vm": vm,
+        "service": service,
+        "action": action,
+    }
+    authenticated = await _authenticate_websocket(websocket, "websocket.execute", audit_details)
+    if authenticated is None:
+        return
+    user, session_token = authenticated
+
+    started_at = time.monotonic()
+    status_code = 200
+    success = True
+    error_message = None
     await websocket.accept()
     try:
         raw_variables = websocket.query_params.get("variables", "{}")
         variables = json.loads(raw_variables)
         if not isinstance(variables, dict):
             variables = {}
-        await stream_action(
+        audit_details["variable_names"] = sorted(str(key) for key in variables)
+        stop_event = threading.Event()
+        result = await _run_websocket_with_session_guard(
             websocket,
-            site,
-            vm,
-            service,
-            action,
-            {str(k): str(v) for k, v in variables.items()},
-            reveal_command=is_dev_mode(),
+            session_token,
+            stop_event,
+            stream_action(
+                websocket,
+                site,
+                vm,
+                service,
+                action,
+                {str(k): str(v) for k, v in variables.items()},
+                reveal_command=is_dev_mode(),
+                stop_event=stop_event,
+            ),
         )
+        audit_details["exit_code"] = result.exit_code
+        audit_details["client_disconnected"] = result.client_disconnected
+        if result.client_disconnected and result.exit_code is None:
+            status_code = 499
+            success = False
+            error_message = "Client disconnected before the remote action completed."
+        elif not result.success:
+            status_code = 500
+            success = False
+            error_message = result.error or "Remote action failed."
+    except WebSocketSessionEnded as exc:
+        status_code = 401
+        success = False
+        error_message = str(exc)
     except WebSocketDisconnect:
-        return
+        status_code = 499
+        success = False
+        error_message = "Client disconnected."
     except json.JSONDecodeError as exc:
-        await _send_ws_error(websocket, f"Invalid variables JSON: {exc}")
+        status_code = 400
+        success = False
+        error_message = f"Invalid variables JSON: {exc}"
+        await _send_ws_error(websocket, error_message)
     except (FileNotFoundError, KeyError) as exc:
-        await _send_ws_error(websocket, str(exc))
+        status_code = 404
+        success = False
+        error_message = str(exc)
+        await _send_ws_error(websocket, error_message)
     except Exception as exc:
-        await _send_ws_error(websocket, str(exc))
+        status_code = 500
+        success = False
+        error_message = str(exc)
+        await _send_ws_error(websocket, error_message)
     finally:
-        try:
-            await websocket.close()
-        except RuntimeError:
-            pass
+        await _close_websocket(websocket)
+        await audit.record_operation(
+            user=user,
+            action="websocket.execute",
+            method="WEBSOCKET",
+            path=websocket.url.path,
+            status_code=status_code,
+            success=success,
+            client_ip=_client_ip(websocket),
+            user_agent=websocket.headers.get("user-agent"),
+            duration_ms=round((time.monotonic() - started_at) * 1000),
+            details=audit_details,
+            error_message=error_message,
+        )
 
 
 @app.websocket("/ws/shell/{site}/{vm}/{service}")
 async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> None:
+    audit_details = {"site": site, "vm": vm, "service": service}
+    authenticated = await _authenticate_websocket(websocket, "websocket.service_shell", audit_details)
+    if authenticated is None:
+        return
+    user, session_token = authenticated
+
+    started_at = time.monotonic()
+    status_code = 200
+    success = True
+    error_message = None
     await websocket.accept()
-    if not is_dev_mode():
-        await _send_ws_error(websocket, "SSH shell is only available in dev mode.")
-        await websocket.close()
-        return
     try:
-        await stream_service_shell(websocket, site, vm, service)
+        if not is_dev_mode():
+            status_code = 403
+            success = False
+            error_message = "SSH shell is only available in dev mode."
+            await _send_ws_error(websocket, error_message)
+        else:
+            stop_event = threading.Event()
+            result = await _run_websocket_with_session_guard(
+                websocket,
+                session_token,
+                stop_event,
+                stream_service_shell(websocket, site, vm, service, stop_event=stop_event),
+            )
+            audit_details["client_disconnected"] = result.client_disconnected
+            if result.client_disconnected:
+                status_code = 499
+                success = False
+                error_message = "Client disconnected from the remote shell."
+            elif not result.success:
+                status_code = 500
+                success = False
+                error_message = result.error or "Remote shell failed."
+    except WebSocketSessionEnded as exc:
+        status_code = 401
+        success = False
+        error_message = str(exc)
     except WebSocketDisconnect:
-        return
+        status_code = 499
+        success = False
+        error_message = "Client disconnected."
     except (FileNotFoundError, KeyError) as exc:
-        await _send_ws_error(websocket, str(exc))
+        status_code = 404
+        success = False
+        error_message = str(exc)
+        await _send_ws_error(websocket, error_message)
     except Exception as exc:
-        await _send_ws_error(websocket, str(exc))
+        status_code = 500
+        success = False
+        error_message = str(exc)
+        await _send_ws_error(websocket, error_message)
     finally:
-        try:
-            await websocket.close()
-        except RuntimeError:
-            pass
+        await _close_websocket(websocket)
+        await audit.record_operation(
+            user=user,
+            action="websocket.service_shell",
+            method="WEBSOCKET",
+            path=websocket.url.path,
+            status_code=status_code,
+            success=success,
+            client_ip=_client_ip(websocket),
+            user_agent=websocket.headers.get("user-agent"),
+            duration_ms=round((time.monotonic() - started_at) * 1000),
+            details=audit_details,
+            error_message=error_message,
+        )
 
 
 @app.websocket("/ws/shell/{site}/{vm}")
 async def vm_shell_ws(websocket: WebSocket, site: str, vm: str) -> None:
+    audit_details = {"site": site, "vm": vm}
+    authenticated = await _authenticate_websocket(websocket, "websocket.vm_shell", audit_details)
+    if authenticated is None:
+        return
+    user, session_token = authenticated
+
+    started_at = time.monotonic()
+    status_code = 200
+    success = True
+    error_message = None
     await websocket.accept()
-    if not is_dev_mode():
-        await _send_ws_error(websocket, "SSH shell is only available in dev mode.")
-        await websocket.close()
-        return
     try:
-        await stream_vm_shell(websocket, site, vm)
+        if not is_dev_mode():
+            status_code = 403
+            success = False
+            error_message = "SSH shell is only available in dev mode."
+            await _send_ws_error(websocket, error_message)
+        else:
+            stop_event = threading.Event()
+            result = await _run_websocket_with_session_guard(
+                websocket,
+                session_token,
+                stop_event,
+                stream_vm_shell(websocket, site, vm, stop_event=stop_event),
+            )
+            audit_details["client_disconnected"] = result.client_disconnected
+            if result.client_disconnected:
+                status_code = 499
+                success = False
+                error_message = "Client disconnected from the remote shell."
+            elif not result.success:
+                status_code = 500
+                success = False
+                error_message = result.error or "Remote shell failed."
+    except WebSocketSessionEnded as exc:
+        status_code = 401
+        success = False
+        error_message = str(exc)
     except WebSocketDisconnect:
-        return
+        status_code = 499
+        success = False
+        error_message = "Client disconnected."
     except (FileNotFoundError, KeyError) as exc:
-        await _send_ws_error(websocket, str(exc))
+        status_code = 404
+        success = False
+        error_message = str(exc)
+        await _send_ws_error(websocket, error_message)
     except Exception as exc:
-        await _send_ws_error(websocket, str(exc))
+        status_code = 500
+        success = False
+        error_message = str(exc)
+        await _send_ws_error(websocket, error_message)
     finally:
-        try:
-            await websocket.close()
-        except RuntimeError:
-            pass
+        await _close_websocket(websocket)
+        await audit.record_operation(
+            user=user,
+            action="websocket.vm_shell",
+            method="WEBSOCKET",
+            path=websocket.url.path,
+            status_code=status_code,
+            success=success,
+            client_ip=_client_ip(websocket),
+            user_agent=websocket.headers.get("user-agent"),
+            duration_ms=round((time.monotonic() - started_at) * 1000),
+            details=audit_details,
+            error_message=error_message,
+        )
 
 
 @app.get("/", include_in_schema=False)

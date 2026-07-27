@@ -22,9 +22,59 @@ Miku Guardian in VsCode
 """
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Dict, Optional, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class PostgresConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    host: str = Field(min_length=1)
+    port: int = Field(default=5432, ge=1, le=65535)
+    database: str = Field(min_length=1)
+    user: str = Field(min_length=1)
+    password: str = ""
+    ssl: bool = False
+    min_pool_size: int = Field(default=1, ge=1)
+    max_pool_size: int = Field(default=10, ge=1)
+    command_timeout_seconds: float = Field(default=15, gt=0)
+
+    @model_validator(mode="after")
+    def validate_pool_sizes(self) -> "PostgresConfig":
+        if self.min_pool_size > self.max_pool_size:
+            raise ValueError("min_pool_size must not exceed max_pool_size")
+        return self
+
+
+class LoginRequest(BaseModel):
+    dc: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=256)
+    pwd: str = Field(min_length=1, max_length=1024)
+
+
+class AuthUserResponse(BaseModel):
+    dc: str
+    name: str
+
+
+class AuditLogEntry(BaseModel):
+    id: int
+    user_id: Optional[int] = None
+    ad_domain: Optional[str] = None
+    username: Optional[str] = None
+    action: str
+    method: Optional[str] = None
+    path: str
+    status_code: int
+    success: bool
+    client_ip: Optional[str] = None
+    user_agent: Optional[str] = None
+    duration_ms: Optional[int] = None
+    details: Dict[str, object] = Field(default_factory=dict)
+    error_message: Optional[str] = None
+    created_at: datetime
 
 
 class ActionConfig(BaseModel):

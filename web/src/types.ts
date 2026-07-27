@@ -20,6 +20,11 @@
  *
  *         ♪ Miku Miku ni shite ageru ♪
  */
+export interface AuthUser {
+  dc: string;
+  name: string;
+}
+
 export interface ActionConfig {
   script: string;
   script_id?: string;

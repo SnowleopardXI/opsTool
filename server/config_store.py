@@ -28,7 +28,7 @@ import re
 from pathlib import Path
 from typing import List
 
-from .models import ConfigSummary, ScriptsConfig, SiteConfig
+from .models import ConfigSummary, PostgresConfig, ScriptsConfig, SiteConfig
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -36,6 +36,14 @@ CONFIG_DIR = ROOT_DIR / "configs"
 
 _SAFE_SITE_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 _SCRIPTS_FILENAME = "scripts.json"
+_POSTGRES_FILENAME = "postgres.json"
+_POSTGRES_EXAMPLE_FILENAME = "postgres.example.json"
+_RESERVED_FILENAMES = {
+    _SCRIPTS_FILENAME,
+    _POSTGRES_FILENAME,
+    _POSTGRES_EXAMPLE_FILENAME,
+}
+_RESERVED_SITE_NAMES = {Path(filename).stem for filename in _RESERVED_FILENAMES}
 
 
 class ConfigStoreError(ValueError):
@@ -49,6 +57,8 @@ def ensure_config_dir() -> None:
 def _validate_site_name(site: str) -> str:
     if not site or not _SAFE_SITE_RE.match(site):
         raise ConfigStoreError("site must contain only letters, numbers, dot, dash, or underscore")
+    if site in _RESERVED_SITE_NAMES:
+        raise ConfigStoreError(f"site name '{site}' is reserved")
     return site
 
 
@@ -60,8 +70,12 @@ def _scripts_path() -> Path:
     return CONFIG_DIR / _SCRIPTS_FILENAME
 
 
+def _postgres_path() -> Path:
+    return CONFIG_DIR / _POSTGRES_FILENAME
+
+
 def _iter_site_paths() -> List[Path]:
-    return [path for path in sorted(CONFIG_DIR.glob("*.json")) if path.name != _SCRIPTS_FILENAME]
+    return [path for path in sorted(CONFIG_DIR.glob("*.json")) if path.name not in _RESERVED_FILENAMES]
 
 
 def _validate_script_id(script_id: str) -> str:
@@ -148,6 +162,19 @@ def save_scripts(config: ScriptsConfig) -> ScriptsConfig:
         json.dump(payload, fp, ensure_ascii=False, indent=2)
         fp.write("\n")
     return config
+
+
+def load_postgres_config() -> PostgresConfig:
+    ensure_config_dir()
+    path = _postgres_path()
+    if not path.exists():
+        raise FileNotFoundError(
+            f"PostgreSQL config does not exist: {path}. "
+            f"Copy {_POSTGRES_EXAMPLE_FILENAME} to {_POSTGRES_FILENAME} and update its values."
+        )
+    with path.open("r", encoding="utf-8") as fp:
+        data = json.load(fp)
+    return PostgresConfig.model_validate(data)
 
 
 def delete_config(site: str) -> None:

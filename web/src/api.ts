@@ -21,6 +21,7 @@
  *         ♪ Miku Miku ni shite ageru ♪
  */
 import type {
+  AuthUser,
   CombinedConfigsResponse,
   ConfigSummary,
   HealthChecksResponse,
@@ -82,24 +83,58 @@ export interface DebugConnectionsResponse {
 }
 
 const isViteDevServer = window.location.port === "5173";
-const API_BASE = isViteDevServer ? "http://127.0.0.1:8000" : window.location.origin;
+const devBackendHost = window.location.hostname === "localhost" ? "localhost" : "127.0.0.1";
+const API_BASE = isViteDevServer ? `http://${devBackendHost}:8000` : window.location.origin;
 const WS_BASE = isViteDevServer
-  ? "ws://127.0.0.1:8000"
+  ? `ws://${devBackendHost}:8000`
   : `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}`;
+export const AUTH_REQUIRED_EVENT = "maintain-tool:auth-required";
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+function notifyAuthenticationRequired(path: string, status: number) {
+  if (status === 401 && path !== "/api/auth/login" && path !== "/api/auth/me") {
+    window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
+  }
+}
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
       ...options?.headers,
     },
-    ...options,
   });
   if (!response.ok) {
+    notifyAuthenticationRequired(path, response.status);
     const payload = await response.json().catch(() => undefined);
-    throw new Error(payload?.detail ?? response.statusText);
+    throw new ApiError(payload?.detail ?? response.statusText, response.status);
   }
   return response.json() as Promise<T>;
+}
+
+function authenticatedWebSocket(url: string): WebSocket {
+  const socket = new WebSocket(url);
+  socket.addEventListener("close", (event) => {
+    if (event.code === 4401 || event.code === 1006) {
+      void getCurrentUser().catch((err) => {
+        if (err instanceof ApiError && err.status === 401) {
+          window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
+        }
+      });
+    }
+  });
+  return socket;
 }
 
 function fallbackFileName(remotePath: string): string {
@@ -128,6 +163,23 @@ function progressFromBytes(loaded: number, total?: number): SftpTransferProgress
 
 export function listConfigs(): Promise<ConfigSummary[]> {
   return request<ConfigSummary[]>("/api/configs");
+}
+
+export function getCurrentUser(): Promise<AuthUser> {
+  return request<AuthUser>("/api/auth/me");
+}
+
+export function login(dc: string, name: string, pwd: string): Promise<AuthUser> {
+  return request<AuthUser>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ dc, name, pwd }),
+  });
+}
+
+export function logout(): Promise<{ status: string }> {
+  return request<{ status: string }>("/api/auth/logout", {
+    method: "POST",
+  });
 }
 
 export function getVersion(): Promise<VersionInfo> {
@@ -224,6 +276,7 @@ export async function downloadSftp(
   signal?: AbortSignal,
 ): Promise<{ filename: string; size: number }> {
   const response = await fetch(`${API_BASE}/api/sftp/download`, {
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
     },
@@ -233,8 +286,9 @@ export async function downloadSftp(
   });
 
   if (!response.ok) {
+    notifyAuthenticationRequired("/api/sftp/download", response.status);
     const payload = await response.json().catch(() => undefined);
-    throw new Error(payload?.detail ?? response.statusText);
+    throw new ApiError(payload?.detail ?? response.statusText, response.status);
   }
 
   const total = Number(response.headers.get("Content-Length")) || undefined;
@@ -291,6 +345,7 @@ export function uploadSftp(
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
     request.open("POST", `${API_BASE}/api/sftp/upload?${params.toString()}`);
+    request.withCredentials = true;
     request.setRequestHeader("Content-Type", file.type || "application/octet-stream");
 
     request.upload.onprogress = (event) => {
@@ -299,11 +354,12 @@ export function uploadSftp(
 
     request.onload = () => {
       if (request.status < 200 || request.status >= 300) {
+        notifyAuthenticationRequired("/api/sftp/upload", request.status);
         try {
           const payload = JSON.parse(request.responseText);
-          reject(new Error(payload?.detail ?? request.statusText));
+          reject(new ApiError(payload?.detail ?? request.statusText, request.status));
         } catch {
-          reject(new Error(request.statusText));
+          reject(new ApiError(request.statusText, request.status));
         }
         return;
       }
@@ -398,15 +454,15 @@ export function executionSocket(
     params.set("variables", JSON.stringify(variables));
   }
   const query = params.toString();
-  return new WebSocket(`${WS_BASE}/ws/execute/${parts}${query ? `?${query}` : ""}`);
+  return authenticatedWebSocket(`${WS_BASE}/ws/execute/${parts}${query ? `?${query}` : ""}`);
 }
 
 export function serviceShellSocket(site: string, vm: string, service: string): WebSocket {
   const parts = [site, vm, service].map(encodeURIComponent).join("/");
-  return new WebSocket(`${WS_BASE}/ws/shell/${parts}`);
+  return authenticatedWebSocket(`${WS_BASE}/ws/shell/${parts}`);
 }
 
 export function vmShellSocket(site: string, vm: string): WebSocket {
   const parts = [site, vm].map(encodeURIComponent).join("/");
-  return new WebSocket(`${WS_BASE}/ws/shell/${parts}`);
+  return authenticatedWebSocket(`${WS_BASE}/ws/shell/${parts}`);
 }

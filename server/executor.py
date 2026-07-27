@@ -29,6 +29,7 @@ import re
 import shlex
 import threading
 import time
+from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -46,6 +47,14 @@ DEFAULT_PTY_HEIGHT = 48
 SSH_CHANNEL_OPEN_TIMEOUT = 10
 SSH_CHANNEL_REQUEST_TIMEOUT = 15
 SSH_CHANNEL_IO_TIMEOUT = 30
+
+
+@dataclass
+class StreamResult:
+    success: bool
+    exit_code: Optional[int] = None
+    error: str = ""
+    client_disconnected: bool = False
 
 
 def _shared_script_body(script_id: str) -> str:
@@ -114,7 +123,8 @@ async def stream_action(
     action_name: str,
     variables: Optional[Dict[str, str]] = None,
     reveal_command: bool = True,
-) -> None:
+    stop_event: Optional[threading.Event] = None,
+) -> StreamResult:
     config = load_config(site)
     vm = config.vms[vm_name]
     service = vm.services[service_name]
@@ -128,7 +138,8 @@ async def stream_action(
     input_queue: thread_queue.Queue[str] = thread_queue.Queue()
     resize_queue: thread_queue.Queue[tuple[int, int]] = thread_queue.Queue()
     interrupt_event = threading.Event()
-    force_stop_event = threading.Event()
+    force_stop_event = stop_event or threading.Event()
+    client_disconnected_event = threading.Event()
     channel_ref: dict[str, Any] = {"channel": None, "client": None}
 
     def close_debug_connection() -> None:
@@ -163,9 +174,10 @@ async def stream_action(
         update_connection(debug_connection_id, message=message)
         publish({"type": "meta", "message": message if reveal_command else "updating SSH connection"})
 
-    def run_remote_command() -> None:
+    def run_remote_command() -> StreamResult:
         client = None
         channel = None
+        exit_code = None
         try:
             if reveal_command:
                 publish({"type": "command", "location": location, "script": script, "use_sudo": False})
@@ -178,7 +190,7 @@ async def stream_action(
 
             if force_stop_event.is_set():
                 publish({"type": "meta", "message": "connection closed before command started"})
-                return
+                return StreamResult(success=False, error="Action stopped before the command started.")
 
             transport = client.get_transport()
             if transport is None:
@@ -204,7 +216,7 @@ async def stream_action(
                 if force_stop_event.is_set():
                     publish({"type": "meta", "message": "force stopping SSH channel"})
                     channel.close()
-                    break
+                    return StreamResult(success=False, error="Action was stopped before completion.")
                 while True:
                     try:
                         data = input_queue.get_nowait()
@@ -238,13 +250,20 @@ async def stream_action(
                         publish({"type": "stdout", "data": channel.recv(4096).decode(errors="replace")})
                     while channel.recv_stderr_ready():
                         publish({"type": "stderr", "data": channel.recv_stderr(4096).decode(errors="replace")})
-                    publish({"type": "exit", "code": channel.recv_exit_status()})
+                    exit_code = channel.recv_exit_status()
+                    publish({"type": "exit", "code": exit_code})
                     break
                 if not emitted:
                     time.sleep(0.1)
+            return StreamResult(
+                success=exit_code == 0,
+                exit_code=exit_code,
+                error="" if exit_code == 0 else f"Remote command exited with code {exit_code}.",
+            )
         except Exception as exc:
             update_connection(debug_connection_id, state="error", message=str(exc))
             publish({"type": "error", "message": str(exc)})
+            return StreamResult(success=False, error=str(exc))
         finally:
             if channel is not None and not channel.closed:
                 channel.close()
@@ -274,6 +293,7 @@ async def stream_action(
                     if isinstance(cols, int) and isinstance(rows, int) and cols > 0 and rows > 0:
                         resize_queue.put((cols, rows))
         except (WebSocketDisconnect, RuntimeError):
+            client_disconnected_event.set()
             force_stop_event.set()
 
     receiver_task = asyncio.create_task(receive_control_messages())
@@ -283,6 +303,7 @@ async def stream_action(
             try:
                 await websocket.send_json(message)
             except (WebSocketDisconnect, RuntimeError):
+                client_disconnected_event.set()
                 force_stop_event.set()
                 break
             if message.get("type") == "done":
@@ -291,23 +312,36 @@ async def stream_action(
         receiver_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await receiver_task
-        await task
+        result = await task
+    result.client_disconnected = client_disconnected_event.is_set()
+    return result
 
 
-async def stream_service_shell(websocket: WebSocket, site: str, vm_name: str, service_name: str) -> None:
+async def stream_service_shell(
+    websocket: WebSocket,
+    site: str,
+    vm_name: str,
+    service_name: str,
+    stop_event: Optional[threading.Event] = None,
+) -> StreamResult:
     config = load_config(site)
     vm = config.vms[vm_name]
     service = vm.services[service_name]
     location = service.location or "."
 
-    await _stream_shell(websocket, vm, location, site, vm_name, service_name)
+    return await _stream_shell(websocket, vm, location, site, vm_name, service_name, stop_event)
 
 
-async def stream_vm_shell(websocket: WebSocket, site: str, vm_name: str) -> None:
+async def stream_vm_shell(
+    websocket: WebSocket,
+    site: str,
+    vm_name: str,
+    stop_event: Optional[threading.Event] = None,
+) -> StreamResult:
     config = load_config(site)
     vm = config.vms[vm_name]
 
-    await _stream_shell(websocket, vm, None, site, vm_name, None)
+    return await _stream_shell(websocket, vm, None, site, vm_name, None, stop_event)
 
 
 async def _stream_shell(
@@ -317,7 +351,8 @@ async def _stream_shell(
     site: str,
     vm_name: str,
     service_name: Optional[str],
-) -> None:
+    stop_event: Optional[threading.Event],
+) -> StreamResult:
     shell_location = location or ""
 
     loop = asyncio.get_running_loop()
@@ -325,7 +360,8 @@ async def _stream_shell(
     input_queue: thread_queue.Queue[str] = thread_queue.Queue()
     resize_queue: thread_queue.Queue[tuple[int, int]] = thread_queue.Queue()
     interrupt_event = threading.Event()
-    force_stop_event = threading.Event()
+    force_stop_event = stop_event or threading.Event()
+    client_disconnected_event = threading.Event()
     channel_ref: dict[str, Any] = {"channel": None, "client": None}
 
     def close_debug_connection() -> None:
@@ -359,9 +395,10 @@ async def _stream_shell(
         update_connection(debug_connection_id, message=message)
         publish({"type": "meta", "message": message})
 
-    def run_remote_shell() -> None:
+    def run_remote_shell() -> StreamResult:
         client = None
         channel = None
+        shell_started = False
         try:
             publish({"type": "meta", "message": f"connecting to {vm.user}@{vm.ip}:{vm.port}"})
             client = open_ssh_client(vm, publish_connect_progress)
@@ -369,7 +406,7 @@ async def _stream_shell(
 
             if force_stop_event.is_set():
                 publish({"type": "meta", "message": "connection closed before shell started"})
-                return
+                return StreamResult(success=False, error="Shell stopped before the connection was ready.")
 
             transport = client.get_transport()
             if transport is None:
@@ -383,6 +420,7 @@ async def _stream_shell(
             channel.get_pty(width=DEFAULT_PTY_WIDTH, height=DEFAULT_PTY_HEIGHT)
             publish({"type": "meta", "message": "invoking interactive shell"})
             channel.invoke_shell()
+            shell_started = True
             channel.settimeout(SSH_CHANNEL_IO_TIMEOUT)
             update_connection(debug_connection_id, state="running", message="shell running")
             if shell_location:
@@ -427,9 +465,14 @@ async def _stream_shell(
                     break
                 if not emitted:
                     time.sleep(0.1)
+            return StreamResult(
+                success=shell_started,
+                error="" if shell_started else "Shell ended before it was ready.",
+            )
         except Exception as exc:
             update_connection(debug_connection_id, state="error", message=str(exc))
             publish({"type": "error", "message": str(exc)})
+            return StreamResult(success=False, error=str(exc))
         finally:
             if channel is not None and not channel.closed:
                 channel.close()
@@ -459,6 +502,7 @@ async def _stream_shell(
                     if isinstance(cols, int) and isinstance(rows, int) and cols > 0 and rows > 0:
                         resize_queue.put((cols, rows))
         except (WebSocketDisconnect, RuntimeError):
+            client_disconnected_event.set()
             force_stop_event.set()
 
     receiver_task = asyncio.create_task(receive_control_messages())
@@ -468,6 +512,7 @@ async def _stream_shell(
             try:
                 await websocket.send_json(message)
             except (WebSocketDisconnect, RuntimeError):
+                client_disconnected_event.set()
                 force_stop_event.set()
                 break
             if message.get("type") == "done":
@@ -476,4 +521,6 @@ async def _stream_shell(
         receiver_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await receiver_task
-        await task
+        result = await task
+    result.client_disconnected = client_disconnected_event.is_set()
+    return result

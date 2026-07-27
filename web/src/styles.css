@@ -257,6 +257,59 @@ textarea {
   min-width: 72px;
 }
 
+.current-user {
+  color: var(--muted);
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 13px;
+}
+
+.auth-shell {
+  align-items: center;
+  display: flex;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 24px;
+}
+
+.auth-card {
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  box-shadow: 0 12px 36px var(--shadow);
+  display: grid;
+  gap: 20px;
+  padding: 24px;
+  width: min(100%, 420px);
+}
+
+.auth-title {
+  align-items: flex-start;
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+}
+
+.auth-title h1 {
+  font-size: 24px;
+  margin: 0 0 6px;
+}
+
+.auth-title p {
+  color: var(--muted);
+  margin: 0;
+}
+
+.auth-form {
+  display: grid;
+  gap: 14px;
+}
+
+.auth-form label {
+  display: grid;
+  font-size: 14px;
+  gap: 6px;
+}
+
 .workspace {
   display: grid;
   gap: 16px;

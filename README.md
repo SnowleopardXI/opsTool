@@ -26,6 +26,7 @@
 - **SFTP 文件管理**：目录浏览、上传、下载、重命名、删除（空目录或文件）
 - **连接调试**：查看并手动关闭 SSH/SFTP 连接（Debug 面板）
 - **版本信息**：显示前后端 hash 与构建时间
+- **AD 登录与审计**：通过外部 AD API 校验账号，使用 PostgreSQL 保存用户、会话摘要和操作日志
 
 ---
 
@@ -34,6 +35,8 @@
 ### 后端
 - Python + FastAPI
 - Paramiko（SSH/SFTP）
+- PostgreSQL + asyncpg（用户、会话和审计日志）
+- HTTPX（调用外部 AD 认证 API）
 - Uvicorn（服务运行）
 
 ### 前端
@@ -60,7 +63,8 @@ maintainTool/
 │  ├─ sftp_pool.py          # SFTP 连接池
 │  └─ version.py            # 版本信息读取
 ├─ web/src/                 # React 前端源码
-├─ configs/                 # 运行时站点配置（自动创建）
+├─ configs/                 # 站点、脚本与 PostgreSQL 配置
+│  └─ postgres.example.json # PostgreSQL 配置模板
 ├─ dist/                    # 前端构建产物
 ├─ template.json            # 配置模板示例
 ├─ requirements.txt         # Python 依赖
@@ -91,7 +95,51 @@ npm install
 npm run build:web
 ```
 
-## 5.3 启动服务
+## 5.3 配置认证与 PostgreSQL
+
+服务启动时会自动创建 `maintain_tool_users`、`maintain_tool_sessions` 和
+`maintain_tool_operation_logs` 表。运行数据库账号需要当前 schema 的建表和读写权限。
+
+先复制 PostgreSQL 配置模板：
+
+```bash
+cp configs/postgres.example.json configs/postgres.json
+```
+
+编辑 `configs/postgres.json`：
+
+```json
+{
+  "host": "127.0.0.1",
+  "port": 5432,
+  "database": "maintain_tool",
+  "user": "maintain_tool",
+  "password": "change-me",
+  "ssl": false,
+  "min_pool_size": 1,
+  "max_pool_size": 10,
+  "command_timeout_seconds": 15
+}
+```
+
+`configs/postgres.json` 已加入 `.gitignore`，不会提交数据库密码。该文件是保留配置，
+不会作为站点 JSON 出现在配置列表中。
+
+AD 认证和会话参数继续通过环境变量配置：
+
+```bash
+export MAINTAIN_TOOL_AD_AUTH_URL='https://ad-dc-1.lab/auth/token'
+export MAINTAIN_TOOL_AD_VERIFY_SSL='true'
+export MAINTAIN_TOOL_SESSION_TTL_HOURS='12'
+export MAINTAIN_TOOL_SESSION_COOKIE_SECURE='true'
+export MAINTAIN_TOOL_ALLOWED_ORIGINS='https://ops.example.com'
+```
+
+登录时后端向 AD API 发送表单字段 `dc`、`name`、`pwd` 和固定值
+`action=auth`。只有非空的 2xx 响应才视为认证成功。PostgreSQL 不保存密码或 AD API
+返回的令牌，只保存 AD 域、用户名和本地会话令牌的 SHA-256 摘要。
+
+## 5.4 启动服务
 
 默认启动为标准模式：前端只展示 `site / vm / service / action` 名称和 action 变量；配置编辑、普通 SSH shell、文件管理和连接调试不可用。
 
@@ -232,6 +280,11 @@ ENV={{env}}
   - `GET /api/mode`
   - `PUT /api/mode`
 - 版本信息：`GET /api/version`
+- 认证：
+  - `POST /api/auth/login`
+  - `GET /api/auth/me`
+  - `POST /api/auth/logout`
+- 审计日志（仅 dev 模式）：`GET /api/audit/logs`
 - 配置管理：
   - `GET /api/configs`
   - `GET /api/configs/{site}`
@@ -258,6 +311,11 @@ ENV={{env}}
 ### WebSocket
 
 - 执行动作：`/ws/execute/{site}/{vm}/{service}/{action}`
+
+除健康检查和登录相关接口外，所有 `/api/*` 与 WebSocket 连接都要求有效登录会话。
+HTTP 请求会记录请求方法、路由、状态码、客户端地址、耗时和用户信息；动作执行与
+交互终端还会记录 site、VM、service、action 等目标信息，但不会记录密码、AD 令牌、
+动作变量值或远程文件内容。
 - Service shell：`/ws/shell/{site}/{vm}/{service}`
 - VM shell：`/ws/shell/{site}/{vm}`
 

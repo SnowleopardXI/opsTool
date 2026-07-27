@@ -20,20 +20,24 @@
  *
  *         ♪ Miku Miku ni shite ageru ♪
  */
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { type FormEvent, Suspense, lazy, useEffect, useRef, useState } from "react";
 
 import {
+  AUTH_REQUIRED_EVENT,
   closeAllDebugConnections,
   closeDebugConnection,
   createConfig,
   deleteConfig,
   getCombinedConfigs,
   getConfig,
+  getCurrentUser,
   getDebugConnections,
   getMode,
   getScripts,
   getVersion,
+  login as authenticate,
   listConfigs,
+  logout as endSession,
   runHealthChecks,
   runVmHealthChecks,
   saveConfig,
@@ -47,6 +51,7 @@ import { SiteDetail } from "./components/SiteDetail";
 import { VmDetail } from "./components/VmDetail";
 import type { DebugConnection, DebugConnectionsResponse } from "./api";
 import type {
+  AuthUser,
   ConfigSummary,
   ModeInfo,
   ScriptsConfig,
@@ -170,6 +175,13 @@ function renderConnectionRows(source: "ssh" | "sftp", connections: DebugConnecti
 }
 
 export function App() {
+  const [authUser, setAuthUser] = useState<AuthUser | null>();
+  const [loginDc, setLoginDc] = useState("");
+  const [loginName, setLoginName] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [appLoading, setAppLoading] = useState(true);
   const [summaries, setSummaries] = useState<ConfigSummary[]>([]);
   const [config, setConfig] = useState<SiteConfig>();
   const [selection, setSelection] = useState<Selection>({});
@@ -231,6 +243,55 @@ export function App() {
       }
     };
   }, []);
+
+  useEffect(() => {
+    function handleAuthenticationRequired() {
+      setAuthUser(null);
+      setAppLoading(false);
+      setLoginPassword("");
+      setLoginError("Your session has expired. Sign in again.");
+    }
+
+    window.addEventListener(AUTH_REQUIRED_EVENT, handleAuthenticationRequired);
+    void getCurrentUser()
+      .then((user) => setAuthUser(user))
+      .catch(() => {
+        setAuthUser(null);
+        setAppLoading(false);
+      });
+
+    return () => window.removeEventListener(AUTH_REQUIRED_EVENT, handleAuthenticationRequired);
+  }, []);
+
+  async function submitLogin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setLoginLoading(true);
+    setLoginError("");
+    try {
+      const user = await authenticate(loginDc.trim(), loginName.trim(), loginPassword);
+      setLoginPassword("");
+      setAppLoading(true);
+      setAuthUser(user);
+    } catch (err) {
+      setLoginPassword("");
+      setLoginError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoginLoading(false);
+    }
+  }
+
+  async function logout() {
+    setError("");
+    try {
+      await endSession();
+      setAuthUser(null);
+      setAppLoading(false);
+      setLoginPassword("");
+      setLoginError("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
 
   async function refreshSummaries() {
     const result = await listConfigs();
@@ -916,7 +977,10 @@ export function App() {
   }
 
   useEffect(() => {
+    if (!authUser) return;
+
     async function loadInitialJson() {
+      setAppLoading(true);
       try {
         const [nextModeInfo, items, combined] = await Promise.all([getMode(), refreshSummaries(), getCombinedConfigs()]);
         setModeInfo(nextModeInfo);
@@ -963,11 +1027,84 @@ export function App() {
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setAppLoading(false);
       }
     }
 
     void loadInitialJson();
-  }, []);
+  }, [authUser]);
+
+  if (authUser === undefined || (authUser && appLoading)) {
+    return (
+      <main className="auth-shell">
+        <section className="auth-card">
+          <h1>Ops Tool</h1>
+          <p className="muted">Loading...</p>
+        </section>
+      </main>
+    );
+  }
+
+  if (authUser === null) {
+    return (
+      <main className="auth-shell">
+        <section className="auth-card">
+          <div className="auth-title">
+            <div>
+              <h1>Ops Tool</h1>
+              <p>Sign in with your Active Directory account.</p>
+            </div>
+            <button
+              type="button"
+              className="theme-toggle"
+              onClick={() => setTheme((current) => (current === "dark" ? "light" : "dark"))}
+            >
+              {theme === "dark" ? "Light" : "Dark"}
+            </button>
+          </div>
+          {loginError ? <div className="error-banner compact">{loginError}</div> : null}
+          <form className="auth-form" onSubmit={submitLogin}>
+            <label>
+              AD domain
+              <input
+                autoComplete="organization"
+                autoFocus
+                value={loginDc}
+                onChange={(event) => setLoginDc(event.target.value)}
+                disabled={loginLoading}
+                required
+              />
+            </label>
+            <label>
+              Username
+              <input
+                autoComplete="username"
+                value={loginName}
+                onChange={(event) => setLoginName(event.target.value)}
+                disabled={loginLoading}
+                required
+              />
+            </label>
+            <label>
+              Password
+              <input
+                autoComplete="current-password"
+                type="password"
+                value={loginPassword}
+                onChange={(event) => setLoginPassword(event.target.value)}
+                disabled={loginLoading}
+                required
+              />
+            </label>
+            <button className="primary" type="submit" disabled={loginLoading}>
+              {loginLoading ? "Signing in..." : "Sign in"}
+            </button>
+          </form>
+        </section>
+      </main>
+    );
+  }
 
   return (
     <main className="app-shell">
@@ -977,6 +1114,7 @@ export function App() {
           <p>{devMode ? "Maintain JSON configs, run SSH actions, and manage remote files." : "Run configured actions in standard mode."}</p>
         </div>
         <div className="header-actions">
+          <span className="current-user">{authUser.dc}\{authUser.name}</span>
           <button
             type="button"
             className="theme-toggle"
@@ -986,6 +1124,9 @@ export function App() {
           </button>
           <button type="button" onClick={() => void openVersionDialog()}>
             Version
+          </button>
+          <button type="button" onClick={() => void logout()}>
+            Sign out
           </button>
           {devMode ? (
             <>
