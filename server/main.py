@@ -26,6 +26,7 @@ import asyncio
 import contextlib
 import json
 import os
+import posixpath
 import tempfile
 import threading
 import time
@@ -45,6 +46,7 @@ from .executor import StreamResult, stream_action, stream_service_shell, stream_
 from .health_checks import run_site_health_checks, run_vm_health_checks
 from .models import (
     ActionConfig,
+    AdUserProfile,
     AuditLogEntry,
     AuthUserResponse,
     CombinedConfigsResponse,
@@ -68,6 +70,9 @@ from .models import (
     SftpRenameRequest,
     ServiceConfig,
     SiteConfig,
+    UserCreateRequest,
+    UserResponse,
+    UserUpdateRequest,
     VMConfig,
 )
 from .remote_files import diff_remote_text_files, diff_remote_text_with_content, read_remote_text_file, save_remote_text_file
@@ -78,7 +83,6 @@ from .version import get_version_info
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DIST_DIR = ROOT_DIR / "dist"
-DEV_MODE_ENV = "MAINTAIN_TOOL_DEV_MODE"
 WEBSOCKET_SESSION_CHECK_SECONDS = 15
 DEFAULT_FRONTEND_ORIGINS = {
     "http://127.0.0.1:5173",
@@ -176,17 +180,25 @@ COMBINED_CONFIGS_EXAMPLE = {
 }
 
 
-def is_dev_mode() -> bool:
-    return os.getenv(DEV_MODE_ENV) == "1"
+def _request_user(request: Request) -> audit.AuditUser:
+    user = getattr(request.state, "audit_user", None)
+    if not isinstance(user, audit.AuditUser):
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    return user
 
 
-def current_mode() -> dict[str, object]:
-    return {"dev": is_dev_mode(), "mode": "dev" if is_dev_mode() else "standard"}
+def require_dev_user(request: Request) -> audit.AuditUser:
+    user = _request_user(request)
+    if not user.is_dev:
+        raise HTTPException(status_code=403, detail="This feature requires dev permission.")
+    return user
 
 
-def require_dev_mode() -> None:
-    if not is_dev_mode():
-        raise HTTPException(status_code=403, detail="This feature is only available in dev mode.")
+def require_local_admin(request: Request) -> audit.AuditUser:
+    user = _request_user(request)
+    if not user.is_local_admin or user.ad_domain.casefold() != audit.LOCAL_DOMAIN:
+        raise HTTPException(status_code=403, detail="Only the local administrator can manage users.")
+    return user
 
 
 def _action_variables(action: object) -> dict[str, str]:
@@ -236,8 +248,8 @@ def public_config(config: SiteConfig) -> SiteConfig:
     )
 
 
-def visible_config(config: SiteConfig) -> SiteConfig:
-    if is_dev_mode():
+def visible_config(config: SiteConfig, user: audit.AuditUser) -> SiteConfig:
+    if user.is_dev:
         return config
     return public_config(config)
 
@@ -247,7 +259,14 @@ def _client_ip(connection: Union[Request, WebSocket]) -> str:
 
 
 def _auth_user_response(user: audit.AuditUser) -> AuthUserResponse:
-    return AuthUserResponse(dc=user.ad_domain, name=user.username)
+    return AuthUserResponse(
+        id=user.id,
+        dc=user.ad_domain,
+        name=user.username,
+        display_name=user.display_name,
+        is_dev=user.is_dev,
+        is_local_admin=user.is_local_admin,
+    )
 
 
 def _set_session_cookie(response: Response, token: str) -> None:
@@ -270,6 +289,35 @@ def _delete_session_cookie(response: Response) -> None:
         samesite="strict",
         path="/",
     )
+
+
+def _resource_type_for_path(path: str) -> str:
+    if path.startswith("/api/auth/"):
+        return "authentication"
+    if path.startswith("/api/users"):
+        return "user"
+    if path.startswith("/api/sftp/") or path.startswith("/api/remote-file/"):
+        return "remote_file"
+    if path.startswith("/api/configs"):
+        return "config"
+    if path.startswith("/api/scripts"):
+        return "script"
+    if path.startswith("/api/debug/connections"):
+        return "connection"
+    if path.startswith("/api/audit/"):
+        return "audit"
+    return "request"
+
+
+def _set_audit_target(request: Request, **values: object) -> audit.AuditTarget:
+    target = getattr(request.state, "audit_target", None)
+    if not isinstance(target, audit.AuditTarget):
+        target = audit.AuditTarget(resource_type=_resource_type_for_path(request.url.path))
+        request.state.audit_target = target
+    for name, value in values.items():
+        if value is not None:
+            setattr(target, name, value)
+    return target
 
 
 class AuthenticationAuditMiddleware:
@@ -298,17 +346,21 @@ class AuthenticationAuditMiddleware:
                 action="authentication.required",
                 method=request.method,
                 path=request.url.path,
+                route=request.url.path,
                 status_code=401,
                 success=False,
                 client_ip=_client_ip(request),
                 user_agent=request.headers.get("user-agent"),
                 duration_ms=round((time.monotonic() - started_at) * 1000),
+                target=audit.AuditTarget(resource_type=_resource_type_for_path(request.url.path)),
             )
             response = JSONResponse(status_code=401, content={"detail": "Authentication required."})
             await response(scope, receive, send)
             return
 
-        scope.setdefault("state", {})["audit_user"] = user
+        state = scope.setdefault("state", {})
+        state["audit_user"] = user
+        state["audit_target"] = audit.AuditTarget(resource_type=_resource_type_for_path(request.url.path))
         status_code = 500
         response_started = False
         response_complete = False
@@ -348,21 +400,33 @@ class AuthenticationAuditMiddleware:
         finally:
             route = scope.get("route")
             route_path = getattr(route, "path", request.url.path)
+            target = state["audit_target"]
+            path_params = scope.get("path_params", {})
+            if target.site is None and path_params.get("site") is not None:
+                target.site = str(path_params["site"])
+            if target.vm is None and path_params.get("vm") is not None:
+                target.vm = str(path_params["vm"])
+            if target.service is None and path_params.get("service") is not None:
+                target.service = str(path_params["service"])
+            if target.target_action is None and path_params.get("action") is not None:
+                target.target_action = str(path_params["action"])
+            if target.connection_id is None and path_params.get("connection_id") is not None:
+                target.connection_id = str(path_params["connection_id"])
+            if target.target_user_id is None and path_params.get("user_id") is not None:
+                with contextlib.suppress(TypeError, ValueError):
+                    target.target_user_id = int(path_params["user_id"])
             await audit.record_operation(
                 user=user,
                 action=f"{request.method} {route_path}",
                 method=request.method,
                 path=request.url.path,
+                route=route_path,
                 status_code=status_code,
                 success=response_complete and status_code < 400,
                 client_ip=_client_ip(request),
                 user_agent=request.headers.get("user-agent"),
                 duration_ms=round((time.monotonic() - started_at) * 1000),
-                details={
-                    "route": route_path,
-                    "path_params": dict(scope.get("path_params", {})),
-                    "query": list(request.query_params.multi_items()),
-                },
+                target=target,
                 error_message=error_message,
             )
 
@@ -403,7 +467,7 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/api/auth/login", response_model=AuthUserResponse, summary="Authenticate with Active Directory")
+@app.post("/api/auth/login", response_model=AuthUserResponse, summary="Authenticate with local or Active Directory credentials")
 async def login(
     credentials: LoginRequest,
     request: Request,
@@ -416,7 +480,7 @@ async def login(
         raise HTTPException(status_code=400, detail="AD domain and username are required.")
 
     try:
-        authenticated = await audit.authenticate_with_ad(ad_domain, username, credentials.pwd)
+        user = await audit.authenticate_user(ad_domain, username, credentials.pwd)
     except audit.AuthenticationServiceError as exc:
         await audit.record_operation(
             user=None,
@@ -425,16 +489,18 @@ async def login(
             action="authentication.login",
             method="POST",
             path="/api/auth/login",
+            route="/api/auth/login",
             status_code=502,
             success=False,
             client_ip=_client_ip(request),
             user_agent=request.headers.get("user-agent"),
             duration_ms=round((time.monotonic() - started_at) * 1000),
+            target=audit.AuditTarget(resource_type="authentication"),
             error_message=str(exc),
         )
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
-    if not authenticated:
+    if user is None:
         await audit.record_operation(
             user=None,
             ad_domain=ad_domain,
@@ -442,26 +508,30 @@ async def login(
             action="authentication.login",
             method="POST",
             path="/api/auth/login",
+            route="/api/auth/login",
             status_code=401,
             success=False,
             client_ip=_client_ip(request),
             user_agent=request.headers.get("user-agent"),
             duration_ms=round((time.monotonic() - started_at) * 1000),
-            error_message="Invalid AD credentials.",
+            target=audit.AuditTarget(resource_type="authentication"),
+            error_message="Invalid credentials or account is not authorized.",
         )
-        raise HTTPException(status_code=401, detail="Invalid AD credentials.")
+        raise HTTPException(status_code=401, detail="Invalid credentials or account is not authorized.")
 
-    user, token = await audit.create_session(ad_domain, username)
+    user, token = await audit.create_session(user)
     await audit.record_operation(
         user=user,
         action="authentication.login",
         method="POST",
         path="/api/auth/login",
+        route="/api/auth/login",
         status_code=200,
         success=True,
         client_ip=_client_ip(request),
         user_agent=request.headers.get("user-agent"),
         duration_ms=round((time.monotonic() - started_at) * 1000),
+        target=audit.AuditTarget(resource_type="authentication"),
     )
     _set_session_cookie(response, token)
     return _auth_user_response(user)
@@ -482,81 +552,177 @@ async def logout(request: Request, response: Response) -> dict[str, str]:
     return {"status": "logged_out"}
 
 
+@app.get("/api/users", response_model=list[UserResponse], summary="List managed users")
+async def get_users(request: Request) -> list[UserResponse]:
+    require_local_admin(request)
+    return [UserResponse(**user) for user in await audit.list_users()]
+
+
+@app.get("/api/users/ad-profile", response_model=AdUserProfile, summary="Look up an Active Directory user")
+async def get_user_ad_profile(
+    request: Request,
+    dc: Annotated[str, Query(min_length=1, max_length=128)],
+    name: Annotated[str, Query(min_length=1, max_length=256)],
+) -> AdUserProfile:
+    require_local_admin(request)
+    ad_domain = dc.strip()
+    username = name.strip()
+    if not ad_domain or not username:
+        raise HTTPException(status_code=400, detail="AD domain and username are required.")
+    if ad_domain.casefold() == audit.LOCAL_DOMAIN:
+        raise HTTPException(status_code=400, detail="The local domain does not use Active Directory.")
+    _set_audit_target(
+        request,
+        resource_type="user",
+        target_domain=ad_domain,
+        target_username=username,
+    )
+    try:
+        return AdUserProfile(**await audit.get_ad_user_profile(ad_domain, username))
+    except audit.DirectoryUserNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except audit.AuthenticationServiceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/users/{user_id}", response_model=UserResponse, summary="Get one managed user")
+async def get_managed_user(user_id: int, request: Request) -> UserResponse:
+    require_local_admin(request)
+    user = await audit.get_user(user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    _set_audit_target(
+        request,
+        resource_type="user",
+        target_user_id=user_id,
+        target_domain=user["dc"],
+        target_username=user["name"],
+    )
+    return UserResponse(**user)
+
+
+@app.post("/api/users", response_model=UserResponse, status_code=201, summary="Authorize an Active Directory user")
+async def create_managed_user(payload: UserCreateRequest, request: Request) -> UserResponse:
+    require_local_admin(request)
+    ad_domain = payload.dc.strip()
+    username = payload.name.strip()
+    if not ad_domain or not username:
+        raise HTTPException(status_code=400, detail="AD domain and username are required.")
+    if ad_domain.casefold() == audit.LOCAL_DOMAIN:
+        raise HTTPException(status_code=400, detail="The local domain is reserved for the bootstrap administrator.")
+    _set_audit_target(
+        request,
+        resource_type="user",
+        target_domain=ad_domain,
+        target_username=username,
+    )
+    try:
+        profile = await audit.get_ad_user_profile(ad_domain, username)
+        created = await audit.create_ad_user(profile, payload.is_dev)
+        _set_audit_target(
+            request,
+            target_user_id=created["id"],
+            target_domain=created["dc"],
+            target_username=created["name"],
+        )
+        return UserResponse(**created)
+    except audit.DirectoryUserNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except audit.UserAlreadyExistsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except audit.AuthenticationServiceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.put("/api/users/{user_id}", response_model=UserResponse, summary="Update a managed user")
+async def update_managed_user(
+    user_id: int,
+    payload: UserUpdateRequest,
+    request: Request,
+) -> UserResponse:
+    require_local_admin(request)
+    _set_audit_target(request, resource_type="user", target_user_id=user_id)
+    try:
+        user = await audit.update_user(
+            user_id,
+            is_dev=payload.is_dev,
+            enabled=payload.enabled,
+            password=payload.password,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    _set_audit_target(request, target_domain=user["dc"], target_username=user["name"])
+    return UserResponse(**user)
+
+
+@app.post("/api/users/{user_id}/refresh", response_model=UserResponse, summary="Refresh an Active Directory user profile")
+async def refresh_managed_user(user_id: int, request: Request) -> UserResponse:
+    require_local_admin(request)
+    _set_audit_target(request, resource_type="user", target_user_id=user_id)
+    try:
+        user = await audit.refresh_ad_user(user_id)
+    except audit.DirectoryUserNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except audit.AuthenticationServiceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    _set_audit_target(request, target_domain=user["dc"], target_username=user["name"])
+    return UserResponse(**user)
+
+
+@app.delete("/api/users/{user_id}", summary="Delete a managed user")
+async def delete_managed_user(user_id: int, request: Request) -> dict[str, str]:
+    require_local_admin(request)
+    _set_audit_target(request, resource_type="user", target_user_id=user_id)
+    user = await audit.get_user(user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    _set_audit_target(
+        request,
+        target_domain=user["dc"],
+        target_username=user["name"],
+    )
+    if user["is_local_admin"]:
+        raise HTTPException(status_code=400, detail="The local administrator cannot be deleted.")
+    await audit.delete_user(user_id)
+    return {"status": "deleted"}
+
+
 @app.get(
     "/api/audit/logs",
     response_model=list[AuditLogEntry],
     summary="List PostgreSQL operation audit logs",
 )
 async def get_audit_logs(
+    request: Request,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
     ad_domain: Annotated[Union[str, None], Query(max_length=128)] = None,
     username: Annotated[Union[str, None], Query(max_length=256)] = None,
+    file_path: Annotated[Union[str, None], Query(max_length=4000)] = None,
+    resource_type: Annotated[Union[str, None], Query(max_length=100)] = None,
 ) -> list[AuditLogEntry]:
-    require_dev_mode()
+    require_dev_user(request)
     rows = await audit.list_operations(
         limit=limit,
         offset=offset,
         ad_domain=ad_domain.strip() if ad_domain else None,
         username=username.strip() if username else None,
+        file_path=file_path.strip() if file_path else None,
+        resource_type=resource_type.strip() if resource_type else None,
     )
     return [AuditLogEntry(**row) for row in rows]
 
 
-@app.get(
-    "/api/mode",
-    summary="Get runtime feature mode",
-    responses={
-        200: {
-            "description": "Current runtime mode",
-            "content": {
-                "application/json": {
-                    "example": {"dev": False, "mode": "standard"},
-                }
-            },
-        }
-    },
-)
-def get_mode() -> dict[str, object]:
-    return current_mode()
-
-
-@app.put(
-    "/api/mode",
-    summary="Switch runtime feature mode",
-    responses={
-        200: {
-            "description": "Current runtime mode after switching",
-            "content": {
-                "application/json": {
-                    "example": {"dev": True, "mode": "dev"},
-                }
-            },
-        }
-    },
-)
-def set_mode(
-    dev: Annotated[
-        bool,
-        Query(
-            description="true enables dev mode; false switches back to standard mode.",
-            examples={
-                "dev": {
-                    "summary": "Enable dev mode",
-                    "value": True,
-                },
-                "standard": {
-                    "summary": "Enable standard mode",
-                    "value": False,
-                },
-            },
-        ),
-    ]
-) -> dict[str, object]:
-    os.environ[DEV_MODE_ENV] = "1" if dev else "0"
-    if not dev:
-        close_sftp_pool()
-    return current_mode()
+@app.get("/api/mode", summary="Get the authenticated user's feature mode")
+def get_mode(request: Request) -> dict[str, object]:
+    user = _request_user(request)
+    return {"dev": user.is_dev, "mode": "dev" if user.is_dev else "standard"}
 
 
 @app.get(
@@ -583,8 +749,8 @@ def version() -> dict[str, str]:
 
 
 @app.get("/api/debug/connections", summary="List active SSH and pooled SFTP connections")
-def debug_connections() -> dict[str, list[dict[str, object]]]:
-    require_dev_mode()
+def debug_connections(request: Request) -> dict[str, list[dict[str, object]]]:
+    require_dev_user(request)
     return {
         "ssh": list_connections(),
         "sftp": list_sftp_pool_connections(),
@@ -592,20 +758,20 @@ def debug_connections() -> dict[str, list[dict[str, object]]]:
 
 
 @app.post("/api/debug/connections/ssh/{connection_id}/close", summary="Close one active SSH/action connection")
-def debug_close_ssh_connection(connection_id: str) -> dict[str, object]:
-    require_dev_mode()
+def debug_close_ssh_connection(connection_id: str, request: Request) -> dict[str, object]:
+    require_dev_user(request)
     return {"closed": close_connection(connection_id)}
 
 
 @app.post("/api/debug/connections/sftp/{connection_id}/close", summary="Close one pooled SFTP connection")
-def debug_close_sftp_connection(connection_id: str) -> dict[str, object]:
-    require_dev_mode()
+def debug_close_sftp_connection(connection_id: str, request: Request) -> dict[str, object]:
+    require_dev_user(request)
     return {"closed": close_sftp_pool_connection(connection_id)}
 
 
 @app.post("/api/debug/connections/close-all", summary="Close all debug-managed SSH and SFTP connections")
-def debug_close_all_connections() -> dict[str, object]:
-    require_dev_mode()
+def debug_close_all_connections(request: Request) -> dict[str, object]:
+    require_dev_user(request)
     closed_ssh = close_all_connections()
     close_sftp_pool()
     return {"closed_ssh": closed_ssh, "closed_sftp_pool": True}
@@ -650,11 +816,12 @@ def list_configs() -> list[ConfigSummary]:
         }
     },
 )
-def get_combined_configs() -> CombinedConfigsResponse:
+def get_combined_configs(request: Request) -> CombinedConfigsResponse:
     configs = config_store.load_all_configs()
     scripts = config_store.load_scripts()
-    if not is_dev_mode():
+    if not _request_user(request).is_dev:
         configs = {site: public_config(config) for site, config in configs.items()}
+        scripts = ScriptsConfig()
     return CombinedConfigsResponse(configs=configs, scripts=scripts)
 
 
@@ -673,15 +840,21 @@ def get_combined_configs() -> CombinedConfigsResponse:
         }
     },
 )
-def get_config(site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])]) -> SiteConfig:
+def get_config(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])],
+    request: Request,
+) -> SiteConfig:
+    _set_audit_target(request, resource_type="config", site=site, file_path=f"configs/{site}.json")
     try:
-        return visible_config(config_store.load_config(site))
+        return visible_config(config_store.load_config(site), _request_user(request))
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.get("/api/scripts", response_model=ScriptsConfig, summary="Get shared action scripts")
-def get_scripts() -> ScriptsConfig:
+def get_scripts(request: Request) -> ScriptsConfig:
+    _set_audit_target(request, resource_type="script", file_path="configs/scripts.json")
+    require_dev_user(request)
     try:
         return config_store.load_scripts()
     except config_store.ConfigStoreError as exc:
@@ -689,8 +862,9 @@ def get_scripts() -> ScriptsConfig:
 
 
 @app.put("/api/scripts", response_model=ScriptsConfig, summary="Replace shared action scripts")
-def put_scripts(config: ScriptsConfig) -> ScriptsConfig:
-    require_dev_mode()
+def put_scripts(config: ScriptsConfig, request: Request) -> ScriptsConfig:
+    _set_audit_target(request, resource_type="script", file_path="configs/scripts.json")
+    require_dev_user(request)
     try:
         return config_store.save_scripts(config)
     except config_store.ConfigStoreError as exc:
@@ -794,8 +968,10 @@ def put_config(
             }
         ),
     ],
+    request: Request,
 ) -> SiteConfig:
-    require_dev_mode()
+    _set_audit_target(request, resource_type="config", site=site, file_path=f"configs/{site}.json")
+    require_dev_user(request)
     if site != config.site:
         raise HTTPException(status_code=400, detail="path site must match config.site")
     try:
@@ -830,9 +1006,16 @@ def create_config(
                 }
             }
         ),
-    ]
+    ],
+    request: Request,
 ) -> SiteConfig:
-    require_dev_mode()
+    _set_audit_target(
+        request,
+        resource_type="config",
+        site=config.site,
+        file_path=f"configs/{config.site}.json",
+    )
+    require_dev_user(request)
     try:
         return config_store.save_config(config)
     except config_store.ConfigStoreError as exc:
@@ -853,8 +1036,12 @@ def create_config(
         }
     },
 )
-def delete_config(site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])]) -> dict[str, str]:
-    require_dev_mode()
+def delete_config(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])],
+    request: Request,
+) -> dict[str, str]:
+    _set_audit_target(request, resource_type="config", site=site, file_path=f"configs/{site}.json")
+    require_dev_user(request)
     try:
         config_store.delete_config(site)
     except FileNotFoundError as exc:
@@ -903,9 +1090,17 @@ async def sftp_list(
                 }
             }
         ),
-    ]
+    ],
+    http_request: Request,
 ) -> list[SftpEntry]:
-    require_dev_mode()
+    _set_audit_target(
+        http_request,
+        resource_type="remote_directory",
+        site=request.site,
+        vm=request.vm,
+        file_path=request.path,
+    )
+    require_dev_user(http_request)
     try:
         return await asyncio.to_thread(list_remote_path, request.site, request.vm, request.path)
     except (FileNotFoundError, KeyError) as exc:
@@ -944,16 +1139,25 @@ def sftp_download(
                 }
             }
         ),
-    ]
+    ],
+    http_request: Request,
 ) -> StreamingResponse:
-    require_dev_mode()
+    _set_audit_target(
+        http_request,
+        resource_type="remote_file",
+        site=request.site,
+        vm=request.vm,
+        file_path=request.remote_path,
+    )
+    require_dev_user(http_request)
     try:
-        filename, size, chunks = open_remote_file_download(
+        normalized_path, filename, size, chunks = open_remote_file_download(
             request.site,
             request.vm,
             request.remote_path,
             request.local_name,
         )
+        _set_audit_target(http_request, file_path=normalized_path)
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -989,13 +1193,22 @@ async def sftp_upload(
     remote_dir: Annotated[str, Query(min_length=1, description="Target remote directory", examples=["/etc/nginx"])],
     filename: Annotated[str, Query(min_length=1, description="Target file name", examples=["nginx.conf"])],
 ) -> Dict[str, Union[int, str]]:
-    require_dev_mode()
+    requested_path = posixpath.join(remote_dir.rstrip("/") or "/", filename)
+    _set_audit_target(
+        request,
+        resource_type="remote_file",
+        site=site,
+        vm=vm,
+        file_path=requested_path,
+    )
+    require_dev_user(request)
     source = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
     try:
         async for chunk in request.stream():
             source.write(chunk)
         source.seek(0)
         remote_path, size = await asyncio.to_thread(upload_remote_file, site, vm, remote_dir, filename, source)
+        _set_audit_target(request, file_path=remote_path)
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -1006,6 +1219,39 @@ async def sftp_upload(
         source.close()
 
     return {"remote_path": remote_path, "size": size}
+
+
+@app.post("/api/sftp/create", summary="Create one remote file or directory")
+async def sftp_create(
+    payload: SftpCreateRequest,
+    request: Request,
+) -> dict[str, Union[bool, str]]:
+    requested_path = posixpath.join(payload.parent_dir.rstrip("/") or "/", payload.name)
+    _set_audit_target(
+        request,
+        resource_type="remote_directory" if payload.kind == "directory" else "remote_file",
+        site=payload.site,
+        vm=payload.vm,
+        file_path=requested_path,
+    )
+    require_dev_user(request)
+    try:
+        remote_path, is_dir = await asyncio.to_thread(
+            create_remote_entry,
+            payload.site,
+            payload.vm,
+            payload.parent_dir,
+            payload.name,
+            payload.kind,
+        )
+        _set_audit_target(request, file_path=remote_path)
+    except (FileNotFoundError, KeyError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"remote_path": remote_path, "is_dir": is_dir}
 
 
 @app.post(
@@ -1038,11 +1284,22 @@ def sftp_rename(
                 }
             }
         ),
-    ]
+    ],
+    http_request: Request,
 ) -> dict[str, str]:
-    require_dev_mode()
+    requested_new_path = posixpath.join(posixpath.dirname(request.remote_path), request.new_name)
+    _set_audit_target(
+        http_request,
+        resource_type="remote_file",
+        site=request.site,
+        vm=request.vm,
+        file_path=request.remote_path,
+        secondary_file_path=requested_new_path,
+    )
+    require_dev_user(http_request)
     try:
         new_path = rename_remote_path(request.site, request.vm, request.remote_path, request.new_name)
+        _set_audit_target(http_request, secondary_file_path=new_path)
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -1082,11 +1339,20 @@ def sftp_delete(
                 }
             }
         ),
-    ]
+    ],
+    http_request: Request,
 ) -> dict[str, str]:
-    require_dev_mode()
+    _set_audit_target(
+        http_request,
+        resource_type="remote_file",
+        site=request.site,
+        vm=request.vm,
+        file_path=request.remote_path,
+    )
+    require_dev_user(http_request)
     try:
         deleted_path = delete_remote_path(request.site, request.vm, request.remote_path)
+        _set_audit_target(http_request, file_path=deleted_path)
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -1134,9 +1400,17 @@ async def remote_file_read(
                 }
             }
         ),
-    ]
+    ],
+    http_request: Request,
 ) -> RemoteFileContent:
-    require_dev_mode()
+    _set_audit_target(
+        http_request,
+        resource_type="remote_file",
+        site=request.site,
+        vm=request.vm,
+        file_path=request.remote_path,
+    )
+    require_dev_user(http_request)
     try:
         path, content, size, modified_at, is_utf8, requires_confirmation, preview_bytes_hex, preview_text = await asyncio.to_thread(
             read_remote_text_file,
@@ -1145,6 +1419,7 @@ async def remote_file_read(
             request.remote_path,
             request.force_text,
         )
+        _set_audit_target(http_request, file_path=path)
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -1199,9 +1474,17 @@ async def remote_file_save(
                 }
             }
         ),
-    ]
+    ],
+    http_request: Request,
 ) -> RemoteFileSaveResult:
-    require_dev_mode()
+    _set_audit_target(
+        http_request,
+        resource_type="remote_file",
+        site=request.site,
+        vm=request.vm,
+        file_path=request.remote_path,
+    )
+    require_dev_user(http_request)
     try:
         path, backup_path, size = await asyncio.to_thread(
             save_remote_text_file,
@@ -1211,6 +1494,7 @@ async def remote_file_save(
             request.content,
             request.use_sudo,
         )
+        _set_audit_target(http_request, file_path=path, secondary_file_path=backup_path)
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -1255,9 +1539,18 @@ async def remote_file_diff(
                 }
             }
         ),
-    ]
+    ],
+    http_request: Request,
 ) -> RemoteFileDiffResult:
-    require_dev_mode()
+    _set_audit_target(
+        http_request,
+        resource_type="remote_file",
+        site=request.site,
+        vm=request.vm,
+        file_path=request.left_path,
+        secondary_file_path=request.right_path,
+    )
+    require_dev_user(http_request)
     try:
         left_path, right_path, diff = await asyncio.to_thread(
             diff_remote_text_files,
@@ -1266,6 +1559,7 @@ async def remote_file_diff(
             request.left_path,
             request.right_path,
         )
+        _set_audit_target(http_request, file_path=left_path, secondary_file_path=right_path)
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -1311,9 +1605,17 @@ async def remote_file_diff_content(
                 }
             }
         ),
-    ]
+    ],
+    http_request: Request,
 ) -> RemoteFileDiffResult:
-    require_dev_mode()
+    _set_audit_target(
+        http_request,
+        resource_type="remote_file",
+        site=request.site,
+        vm=request.vm,
+        file_path=request.left_path,
+    )
+    require_dev_user(http_request)
     try:
         left_path, right_path, diff = await asyncio.to_thread(
             diff_remote_text_with_content,
@@ -1323,6 +1625,7 @@ async def remote_file_diff_content(
             request.right_label,
             request.content,
         )
+        _set_audit_target(http_request, file_path=left_path)
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -1354,7 +1657,7 @@ def _websocket_origin_allowed(websocket: WebSocket) -> bool:
 async def _authenticate_websocket(
     websocket: WebSocket,
     action: str,
-    details: dict[str, object],
+    target: audit.AuditTarget,
 ) -> Union[tuple[audit.AuditUser, str], None]:
     if not _websocket_origin_allowed(websocket):
         await audit.record_operation(
@@ -1362,11 +1665,12 @@ async def _authenticate_websocket(
             action=action,
             method="WEBSOCKET",
             path=websocket.url.path,
+            route=websocket.url.path,
             status_code=403,
             success=False,
             client_ip=_client_ip(websocket),
             user_agent=websocket.headers.get("user-agent"),
-            details=details,
+            target=target,
             error_message="WebSocket origin is not allowed.",
         )
         await websocket.close(code=4403, reason="WebSocket origin is not allowed.")
@@ -1382,11 +1686,12 @@ async def _authenticate_websocket(
         action=action,
         method="WEBSOCKET",
         path=websocket.url.path,
+        route=websocket.url.path,
         status_code=401,
         success=False,
         client_ip=_client_ip(websocket),
         user_agent=websocket.headers.get("user-agent"),
-        details=details,
+        target=target,
         error_message="Authentication required.",
     )
     await websocket.close(code=4401, reason="Authentication required.")
@@ -1449,13 +1754,14 @@ async def _run_websocket_with_session_guard(
 
 @app.websocket("/ws/execute/{site}/{vm}/{service}/{action}")
 async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, action: str) -> None:
-    audit_details: dict[str, object] = {
-        "site": site,
-        "vm": vm,
-        "service": service,
-        "action": action,
-    }
-    authenticated = await _authenticate_websocket(websocket, "websocket.execute", audit_details)
+    audit_target = audit.AuditTarget(
+        resource_type="action",
+        site=site,
+        vm=vm,
+        service=service,
+        target_action=action,
+    )
+    authenticated = await _authenticate_websocket(websocket, "websocket.execute", audit_target)
     if authenticated is None:
         return
     user, session_token = authenticated
@@ -1470,7 +1776,7 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
         variables = json.loads(raw_variables)
         if not isinstance(variables, dict):
             variables = {}
-        audit_details["variable_names"] = sorted(str(key) for key in variables)
+        audit_target.variable_names = sorted(str(key) for key in variables)
         stop_event = threading.Event()
         result = await _run_websocket_with_session_guard(
             websocket,
@@ -1483,12 +1789,12 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
                 service,
                 action,
                 {str(k): str(v) for k, v in variables.items()},
-                reveal_command=is_dev_mode(),
+                reveal_command=user.is_dev,
                 stop_event=stop_event,
             ),
         )
-        audit_details["exit_code"] = result.exit_code
-        audit_details["client_disconnected"] = result.client_disconnected
+        audit_target.exit_code = result.exit_code
+        audit_target.client_disconnected = result.client_disconnected
         if result.client_disconnected and result.exit_code is None:
             status_code = 499
             success = False
@@ -1527,20 +1833,21 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
             action="websocket.execute",
             method="WEBSOCKET",
             path=websocket.url.path,
+            route="/ws/execute/{site}/{vm}/{service}/{action}",
             status_code=status_code,
             success=success,
             client_ip=_client_ip(websocket),
             user_agent=websocket.headers.get("user-agent"),
             duration_ms=round((time.monotonic() - started_at) * 1000),
-            details=audit_details,
+            target=audit_target,
             error_message=error_message,
         )
 
 
 @app.websocket("/ws/shell/{site}/{vm}/{service}")
 async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> None:
-    audit_details = {"site": site, "vm": vm, "service": service}
-    authenticated = await _authenticate_websocket(websocket, "websocket.service_shell", audit_details)
+    audit_target = audit.AuditTarget(resource_type="shell", site=site, vm=vm, service=service)
+    authenticated = await _authenticate_websocket(websocket, "websocket.service_shell", audit_target)
     if authenticated is None:
         return
     user, session_token = authenticated
@@ -1551,10 +1858,10 @@ async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> No
     error_message = None
     await websocket.accept()
     try:
-        if not is_dev_mode():
+        if not user.is_dev:
             status_code = 403
             success = False
-            error_message = "SSH shell is only available in dev mode."
+            error_message = "SSH shell requires dev permission."
             await _send_ws_error(websocket, error_message)
         else:
             stop_event = threading.Event()
@@ -1564,7 +1871,7 @@ async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> No
                 stop_event,
                 stream_service_shell(websocket, site, vm, service, stop_event=stop_event),
             )
-            audit_details["client_disconnected"] = result.client_disconnected
+            audit_target.client_disconnected = result.client_disconnected
             if result.client_disconnected:
                 status_code = 499
                 success = False
@@ -1598,20 +1905,21 @@ async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> No
             action="websocket.service_shell",
             method="WEBSOCKET",
             path=websocket.url.path,
+            route="/ws/shell/{site}/{vm}/{service}",
             status_code=status_code,
             success=success,
             client_ip=_client_ip(websocket),
             user_agent=websocket.headers.get("user-agent"),
             duration_ms=round((time.monotonic() - started_at) * 1000),
-            details=audit_details,
+            target=audit_target,
             error_message=error_message,
         )
 
 
 @app.websocket("/ws/shell/{site}/{vm}")
 async def vm_shell_ws(websocket: WebSocket, site: str, vm: str) -> None:
-    audit_details = {"site": site, "vm": vm}
-    authenticated = await _authenticate_websocket(websocket, "websocket.vm_shell", audit_details)
+    audit_target = audit.AuditTarget(resource_type="shell", site=site, vm=vm)
+    authenticated = await _authenticate_websocket(websocket, "websocket.vm_shell", audit_target)
     if authenticated is None:
         return
     user, session_token = authenticated
@@ -1622,10 +1930,10 @@ async def vm_shell_ws(websocket: WebSocket, site: str, vm: str) -> None:
     error_message = None
     await websocket.accept()
     try:
-        if not is_dev_mode():
+        if not user.is_dev:
             status_code = 403
             success = False
-            error_message = "SSH shell is only available in dev mode."
+            error_message = "SSH shell requires dev permission."
             await _send_ws_error(websocket, error_message)
         else:
             stop_event = threading.Event()
@@ -1635,7 +1943,7 @@ async def vm_shell_ws(websocket: WebSocket, site: str, vm: str) -> None:
                 stop_event,
                 stream_vm_shell(websocket, site, vm, stop_event=stop_event),
             )
-            audit_details["client_disconnected"] = result.client_disconnected
+            audit_target.client_disconnected = result.client_disconnected
             if result.client_disconnected:
                 status_code = 499
                 success = False
@@ -1669,12 +1977,13 @@ async def vm_shell_ws(websocket: WebSocket, site: str, vm: str) -> None:
             action="websocket.vm_shell",
             method="WEBSOCKET",
             path=websocket.url.path,
+            route="/ws/shell/{site}/{vm}",
             status_code=status_code,
             success=success,
             client_ip=_client_ip(websocket),
             user_agent=websocket.headers.get("user-agent"),
             duration_ms=round((time.monotonic() - started_at) * 1000),
-            details=audit_details,
+            target=audit_target,
             error_message=error_message,
         )
 

@@ -32,7 +32,6 @@ import {
   getConfig,
   getCurrentUser,
   getDebugConnections,
-  getMode,
   getScripts,
   getVersion,
   login as authenticate,
@@ -48,12 +47,12 @@ import { HomeOverview } from "./components/HomeOverview";
 import { ScriptsDetail } from "./components/ScriptsDetail";
 import { ServiceDetail } from "./components/ServiceDetail";
 import { SiteDetail } from "./components/SiteDetail";
+import { UserManagement } from "./components/UserManagement";
 import { VmDetail } from "./components/VmDetail";
 import type { DebugConnection, DebugConnectionsResponse } from "./api";
 import type {
   AuthUser,
   ConfigSummary,
-  ModeInfo,
   ScriptsConfig,
   Selection,
   ServiceHealthResult,
@@ -176,7 +175,7 @@ function renderConnectionRows(source: "ssh" | "sftp", connections: DebugConnecti
 
 export function App() {
   const [authUser, setAuthUser] = useState<AuthUser | null>();
-  const [loginDc, setLoginDc] = useState("");
+  const [loginDc, setLoginDc] = useState("local");
   const [loginName, setLoginName] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState("");
@@ -191,7 +190,6 @@ export function App() {
   const [theme, setTheme] = useState<ThemeMode>(loadStoredTheme);
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState("");
-  const [modeInfo, setModeInfo] = useState<ModeInfo>();
   const [healthByVm, setHealthByVm] = useState<Record<string, VMHealthDisplay>>({});
   const [healthByService, setHealthByService] = useState<Record<string, ServiceHealthDisplay>>({});
   const [healthCheckingSite, setHealthCheckingSite] = useState<string | null>(null);
@@ -206,7 +204,7 @@ export function App() {
 
   const activeTab = tabs.find((tab) => tab.key === activeTabKey);
   const activeSelection: Selection = activeTab?.selection ?? selection;
-  const devMode = modeInfo?.dev ?? false;
+  const devMode = authUser?.is_dev ?? false;
   const displayedFrontendHash = FRONTEND_HASH || versionInfo?.frontend_hash || "dev";
   const displayedBuildTime = FRONTEND_BUILD_TIME || versionInfo?.build_time || "unknown";
 
@@ -676,6 +674,12 @@ export function App() {
     void refreshScripts().catch((err) => setError(err instanceof Error ? err.message : String(err)));
   }
 
+  function openUsersPage() {
+    if (!authUser?.is_local_admin) return;
+    setActiveTabKey("users");
+    setSelection({});
+  }
+
   function selectAction(nextSelection: Selection) {
     if (!nextSelection.site || !nextSelection.vm || !nextSelection.service) return;
     const key = getTabKey("service", nextSelection);
@@ -873,6 +877,10 @@ export function App() {
   }
 
   function renderActiveTab() {
+    if (activeTabKey === "users" && authUser?.is_local_admin) {
+      return <UserManagement />;
+    }
+
     if (activeTabKey === "home") {
       return (
         <HomeOverview
@@ -978,18 +986,23 @@ export function App() {
 
   useEffect(() => {
     if (!authUser) return;
+    const currentUser = authUser;
 
     async function loadInitialJson() {
       setAppLoading(true);
       try {
-        const [nextModeInfo, items, combined] = await Promise.all([getMode(), refreshSummaries(), getCombinedConfigs()]);
-        setModeInfo(nextModeInfo);
+        const [items, combined] = await Promise.all([refreshSummaries(), getCombinedConfigs()]);
         setScriptsConfig(combined.scripts);
         setScriptsDirty(false);
 
+        if (activeTabKey === "users" && currentUser.is_local_admin) {
+          setSelection({});
+          return;
+        }
+
         const restoredTab = activeTabKey === "home" ? undefined : tabs.find((tab) => tab.key === activeTabKey);
         if (restoredTab?.kind === "scripts") {
-          if (!nextModeInfo.dev) {
+          if (!currentUser.is_dev) {
             setTabs((current) => current.filter((tab) => tab.kind !== "scripts"));
             setActiveTabKey("home");
             return;
@@ -1053,7 +1066,7 @@ export function App() {
           <div className="auth-title">
             <div>
               <h1>Ops Tool</h1>
-              <p>Sign in with your Active Directory account.</p>
+              <p>Sign in with your local or Active Directory account.</p>
             </div>
             <button
               type="button"
@@ -1066,7 +1079,7 @@ export function App() {
           {loginError ? <div className="error-banner compact">{loginError}</div> : null}
           <form className="auth-form" onSubmit={submitLogin}>
             <label>
-              AD domain
+              Domain
               <input
                 autoComplete="organization"
                 autoFocus
@@ -1114,7 +1127,9 @@ export function App() {
           <p>{devMode ? "Maintain JSON configs, run SSH actions, and manage remote files." : "Run configured actions in standard mode."}</p>
         </div>
         <div className="header-actions">
-          <span className="current-user">{authUser.dc}\{authUser.name}</span>
+          <span className="current-user">
+            {authUser.display_name || `${authUser.dc}\\${authUser.name}`} · {devMode ? "dev" : "non-dev"}
+          </span>
           <button
             type="button"
             className="theme-toggle"
@@ -1128,6 +1143,11 @@ export function App() {
           <button type="button" onClick={() => void logout()}>
             Sign out
           </button>
+          {authUser.is_local_admin ? (
+            <button type="button" onClick={openUsersPage}>
+              Users
+            </button>
+          ) : null}
           {devMode ? (
             <>
               <button type="button" onClick={openConnectionDebugWindow}>
@@ -1153,6 +1173,11 @@ export function App() {
             <button className={activeTabKey === "home" ? "tab-button active" : "tab-button"} onClick={() => void activateTab("home")}>
               Home
             </button>
+            {authUser.is_local_admin ? (
+              <button className={activeTabKey === "users" ? "tab-button active" : "tab-button"} onClick={openUsersPage}>
+                Users
+              </button>
+            ) : null}
             {devMode ? (
               <button className={activeTabKey === "scripts" ? "tab-button active" : "tab-button"} onClick={openScriptsTab}>
                 Scripts
@@ -1169,7 +1194,7 @@ export function App() {
           </div>
 
           {renderActiveTab()}
-          <div className={activeTabKey === "home" ? "hidden-runner" : ""}>
+          <div className={activeTabKey === "home" || activeTabKey === "users" ? "hidden-runner" : ""}>
             <Suspense fallback={<section className="panel"><p className="muted">Loading action runner...</p></section>}>
               <LazyActionRunner config={config} selection={activeSelection} devMode={devMode} onSaveConfig={saveCurrentConfig} />
             </Suspense>

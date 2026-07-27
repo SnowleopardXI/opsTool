@@ -118,42 +118,42 @@ cp configs/postgres.example.json configs/postgres.json
   "ssl": false,
   "min_pool_size": 1,
   "max_pool_size": 10,
-  "command_timeout_seconds": 15
+  "command_timeout_seconds": 15,
+  "local_admin": {
+    "username": "admin",
+    "password": "replace-with-a-strong-password",
+    "display_name": "Local Administrator"
+  }
 }
 ```
 
 `configs/postgres.json` 已加入 `.gitignore`，不会提交数据库密码。该文件是保留配置，
-不会作为站点 JSON 出现在配置列表中。
+不会作为站点 JSON 出现在配置列表中。首次启动会创建 `local` 域管理员并将密码保存为
+PBKDF2-SHA256 哈希；后续修改配置文件中的初始密码不会覆盖数据库密码。管理员创建成功后可将
+配置中的 `local_admin.password` 清空，并通过用户管理页面修改数据库中的管理员密码。
 
 AD 认证和会话参数继续通过环境变量配置：
 
 ```bash
 export MAINTAIN_TOOL_AD_AUTH_URL='https://ad-dc-1.lab/auth/token'
+export MAINTAIN_TOOL_AD_USER_URL='https://ad-dc-1.lab/auth/getaduser/'
 export MAINTAIN_TOOL_AD_VERIFY_SSL='true'
 export MAINTAIN_TOOL_SESSION_TTL_HOURS='12'
 export MAINTAIN_TOOL_SESSION_COOKIE_SECURE='true'
 export MAINTAIN_TOOL_ALLOWED_ORIGINS='https://ops.example.com'
 ```
 
-登录时后端向 AD API 发送表单字段 `dc`、`name`、`pwd` 和固定值
-`action=auth`。只有非空的 2xx 响应才视为认证成功。PostgreSQL 不保存密码或 AD API
-返回的令牌，只保存 AD 域、用户名和本地会话令牌的 SHA-256 摘要。
+`local` 域由 PostgreSQL 中的密码哈希完成认证。其他域登录时，后端向 AD API 发送
+表单字段 `dc`、`name`、`pwd` 和固定值 `action=auth`；只有已由 local 管理员添加且
+启用的 AD 用户才能登录。PostgreSQL 不保存 AD 密码或 AD API 返回的令牌。
 
 ## 5.4 启动服务
-
-默认启动为标准模式：前端只展示 `site / vm / service / action` 名称和 action 变量；配置编辑、普通 SSH shell、文件管理和连接调试不可用。
 
 ```bash
 python run.py
 ```
 
-需要完整配置编辑、普通 SSH shell、文件管理和调试功能时使用 dev 模式：
-
-```bash
-python run.py --dev
-```
-
-启动时命令行会打印当前初始模式，并提示可在 Swagger 中查看或切换运行模式。
+功能由当前用户的 dev/non-dev 权限决定，不再使用启动参数切换全局模式。
 
 访问：
 
@@ -171,7 +171,7 @@ http://127.0.0.1:8000
 
 ```bash
 # 终端1：后端
-python run.py --dev
+python run.py
 
 # 终端2：前端开发服务器
 npm run dev:web
@@ -185,29 +185,14 @@ http://127.0.0.1:5173
 
 ---
 
-## 6.1 运行模式
+## 6.1 用户权限
 
-工具有两种运行模式：
+- **local 管理员**：本地密码登录、始终拥有 dev 权限，并独占用户增删改查页面。
+- **dev 用户**：可编辑配置和脚本、使用 SSH shell、远程文件管理、连接调试和审计接口。
+- **non-dev 用户**：只能查看脱敏后的站点结构、运行已配置动作和执行健康检查。
 
-- **标准模式（默认）**：只展示 `site`、`vm`、`service`、`action` 名称；action 变量可在运行前填写；普通 SSH shell、远程文件管理、配置编辑和连接调试禁用。
-- **dev 模式（`--dev`）**：恢复完整功能，包括 JSON 配置编辑、普通 SSH shell、远程文件管理、连接调试和完整配置展示。
-
-后端启动参数决定初始模式：
-
-```bash
-python run.py        # 标准模式
-python run.py --dev  # dev 模式
-```
-
-Swagger 提供模式查看和运行时切换：
-
-- 打开 `http://127.0.0.1:8000/swagger`
-- `GET /api/mode` 查看当前模式
-- `PUT /api/mode?dev=true` 或 `PUT /api/mode?dev=false` 切换模式。Swagger 会把 `dev` 显示为 true/false 布尔参数，不需要手写 JSON。
-
-Swagger 在标准模式下仍展示全部接口；dev-only 接口会保留在文档里，但直接调用时会返回 403，直到切换到 dev 模式。
-
-> Swagger 切换的是当前进程的运行模式；重启后仍以命令行参数作为初始模式。
+AD 用户必须由 local 管理员通过用户页面添加。创建时后端调用
+`GET /auth/getaduser/?dc=...&name=...` 获取显示名、部门、公司和邮箱等资料。
 
 ---
 
@@ -276,14 +261,19 @@ ENV={{env}}
 ### HTTP API（部分）
 
 - 健康检查：`GET /api/health`
-- 运行模式：
-  - `GET /api/mode`
-  - `PUT /api/mode`
+- 当前用户权限模式：`GET /api/mode`
 - 版本信息：`GET /api/version`
 - 认证：
   - `POST /api/auth/login`
   - `GET /api/auth/me`
   - `POST /api/auth/logout`
+- 用户管理（仅 local 管理员）：
+  - `GET /api/users`
+  - `GET /api/users/ad-profile`
+  - `POST /api/users`
+  - `PUT /api/users/{user_id}`
+  - `POST /api/users/{user_id}/refresh`
+  - `DELETE /api/users/{user_id}`
 - 审计日志（仅 dev 模式）：`GET /api/audit/logs`
 - 配置管理：
   - `GET /api/configs`
@@ -315,7 +305,9 @@ ENV={{env}}
 除健康检查和登录相关接口外，所有 `/api/*` 与 WebSocket 连接都要求有效登录会话。
 HTTP 请求会记录请求方法、路由、状态码、客户端地址、耗时和用户信息；动作执行与
 交互终端还会记录 site、VM、service、action 等目标信息，但不会记录密码、AD 令牌、
-动作变量值或远程文件内容。
+动作变量值或远程文件内容。文件相关操作会分别记录 `file_path` 和
+`secondary_file_path`（例如重命名目标、diff 右侧文件或自动备份文件）。审计目标均使用
+独立 PostgreSQL 列保存，不使用 JSONB 明细列。
 - Service shell：`/ws/shell/{site}/{vm}/{service}`
 - VM shell：`/ws/shell/{site}/{vm}`
 

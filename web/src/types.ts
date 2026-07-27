@@ -21,8 +21,40 @@
  *         ♪ Miku Miku ni shite ageru ♪
  */
 export interface AuthUser {
+  id: number;
   dc: string;
   name: string;
+  display_name: string;
+  is_dev: boolean;
+  is_local_admin: boolean;
+}
+
+export interface AdUserProfile {
+  sAMAccountName: string;
+  displayName: string;
+  department: string;
+  company: string;
+  mail: string;
+  mailNickname: string;
+  dc: string;
+}
+
+export interface ManagedUser {
+  id: number;
+  dc: string;
+  name: string;
+  display_name: string;
+  department: string;
+  company: string;
+  mail: string;
+  mail_nickname: string;
+  is_dev: boolean;
+  is_local_admin: boolean;
+  enabled: boolean;
+  provisioned: boolean;
+  created_at: string;
+  updated_at: string;
+  last_login_at?: string | null;
 }
 
 export interface ActionConfig {
@@ -88,11 +120,6 @@ export interface VersionInfo {
   frontend_hash: string;
   backend_hash: string;
   build_time: string;
-}
-
-export interface ModeInfo {
-  dev: boolean;
-  mode: "dev" | "standard";
 }
 
 export interface Selection {

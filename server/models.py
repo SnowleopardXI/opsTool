@@ -28,6 +28,14 @@ from typing import Dict, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+class LocalAdminConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(default="admin", min_length=1, max_length=256)
+    password: str = Field(default="", max_length=1024)
+    display_name: str = Field(default="Local Administrator", min_length=1, max_length=256)
+
+
 class PostgresConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -40,6 +48,7 @@ class PostgresConfig(BaseModel):
     min_pool_size: int = Field(default=1, ge=1)
     max_pool_size: int = Field(default=10, ge=1)
     command_timeout_seconds: float = Field(default=15, gt=0)
+    local_admin: LocalAdminConfig
 
     @model_validator(mode="after")
     def validate_pool_sizes(self) -> "PostgresConfig":
@@ -55,8 +64,58 @@ class LoginRequest(BaseModel):
 
 
 class AuthUserResponse(BaseModel):
+    id: int
     dc: str
     name: str
+    display_name: str
+    is_dev: bool
+    is_local_admin: bool
+
+
+class AdUserProfile(BaseModel):
+    sAMAccountName: str
+    displayName: str = ""
+    department: str = ""
+    company: str = ""
+    mail: str = ""
+    mailNickname: str = ""
+    dc: str
+
+
+class UserCreateRequest(BaseModel):
+    dc: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=256)
+    is_dev: bool = False
+
+
+class UserUpdateRequest(BaseModel):
+    is_dev: Optional[bool] = None
+    enabled: Optional[bool] = None
+    password: Optional[str] = Field(default=None, min_length=8, max_length=1024)
+
+    @model_validator(mode="after")
+    def require_update(self) -> "UserUpdateRequest":
+        if self.is_dev is None and self.enabled is None and self.password is None:
+            raise ValueError("at least one user field must be provided")
+        return self
+
+
+class UserResponse(BaseModel):
+    id: int
+    dc: str
+    name: str
+    display_name: str
+    department: str
+    company: str
+    mail: str
+    mail_nickname: str
+    is_dev: bool
+    is_local_admin: bool
+    enabled: bool
+    provisioned: bool
+    created_at: datetime
+    updated_at: datetime
+    last_login_at: Optional[datetime] = None
 
 
 class AuditLogEntry(BaseModel):
@@ -67,12 +126,26 @@ class AuditLogEntry(BaseModel):
     action: str
     method: Optional[str] = None
     path: str
+    route: Optional[str] = None
+    resource_type: Optional[str] = None
+    site: Optional[str] = None
+    vm: Optional[str] = None
+    service: Optional[str] = None
+    target_action: Optional[str] = None
+    file_path: Optional[str] = None
+    secondary_file_path: Optional[str] = None
+    target_user_id: Optional[int] = None
+    target_domain: Optional[str] = None
+    target_username: Optional[str] = None
+    connection_id: Optional[str] = None
+    variable_names: list[str] = Field(default_factory=list)
+    exit_code: Optional[int] = None
+    client_disconnected: Optional[bool] = None
     status_code: int
     success: bool
     client_ip: Optional[str] = None
     user_agent: Optional[str] = None
     duration_ms: Optional[int] = None
-    details: Dict[str, object] = Field(default_factory=dict)
     error_message: Optional[str] = None
     created_at: datetime
 

@@ -83,16 +83,20 @@ def open_remote_file_download(
     vm_name: str,
     remote_path: str,
     local_name: Optional[str],
-) -> tuple[str, int, Iterator[bytes]]:
-    filename = _safe_local_name(remote_path, local_name)
+) -> tuple[str, str, int, Iterator[bytes]]:
+    path = remote_path.strip()
+    if not path:
+        raise ValueError("remote_path is required")
+    normalized_path = posixpath.normpath(path)
+    filename = _safe_local_name(normalized_path, local_name)
 
     lease = lease_sftp_connection(site, vm_name)
     _, sftp = lease.__enter__()
     try:
-        attrs = sftp.stat(remote_path)
+        attrs = sftp.stat(normalized_path)
         if attrs.st_mode is not None and stat.S_ISDIR(attrs.st_mode):
             raise ValueError("remote_path must be a file")
-        remote_file = sftp.open(remote_path, "rb")
+        remote_file = sftp.open(normalized_path, "rb")
     except Exception:
         lease.__exit__(None, None, None)
         raise
@@ -108,7 +112,7 @@ def open_remote_file_download(
             remote_file.close()
             lease.__exit__(None, None, None)
 
-    return filename, attrs.st_size or 0, chunks()
+    return normalized_path, filename, attrs.st_size or 0, chunks()
 
 
 def upload_remote_file(
@@ -172,6 +176,7 @@ def delete_remote_path(site: str, vm_name: str, remote_path: str) -> str:
     path = remote_path.strip()
     if not path:
         raise ValueError("remote_path is required")
+    path = posixpath.normpath(path)
 
     with lease_sftp_connection(site, vm_name) as (_, sftp):
         attrs = sftp.lstat(path)

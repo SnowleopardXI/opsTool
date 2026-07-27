@@ -21,11 +21,12 @@
  *         ♪ Miku Miku ni shite ageru ♪
  */
 import type {
+  AdUserProfile,
   AuthUser,
   CombinedConfigsResponse,
   ConfigSummary,
   HealthChecksResponse,
-  ModeInfo,
+  ManagedUser,
   ScriptsConfig,
   SftpEntry,
   SiteConfig,
@@ -186,12 +187,46 @@ export function getVersion(): Promise<VersionInfo> {
   return request<VersionInfo>("/api/version");
 }
 
-export function getMode(): Promise<ModeInfo> {
-  return request<ModeInfo>("/api/mode");
-}
-
 export function getDebugConnections(): Promise<DebugConnectionsResponse> {
   return request<DebugConnectionsResponse>("/api/debug/connections");
+}
+
+export function listUsers(): Promise<ManagedUser[]> {
+  return request<ManagedUser[]>("/api/users");
+}
+
+export function getAdUserProfile(dc: string, name: string): Promise<AdUserProfile> {
+  const params = new URLSearchParams({ dc, name });
+  return request<AdUserProfile>(`/api/users/ad-profile?${params.toString()}`);
+}
+
+export function createUser(dc: string, name: string, isDev: boolean): Promise<ManagedUser> {
+  return request<ManagedUser>("/api/users", {
+    method: "POST",
+    body: JSON.stringify({ dc, name, is_dev: isDev }),
+  });
+}
+
+export function updateUser(
+  userId: number,
+  updates: { is_dev?: boolean; enabled?: boolean; password?: string },
+): Promise<ManagedUser> {
+  return request<ManagedUser>(`/api/users/${userId}`, {
+    method: "PUT",
+    body: JSON.stringify(updates),
+  });
+}
+
+export function refreshUser(userId: number): Promise<ManagedUser> {
+  return request<ManagedUser>(`/api/users/${userId}/refresh`, {
+    method: "POST",
+  });
+}
+
+export function deleteUser(userId: number): Promise<{ status: string }> {
+  return request<{ status: string }>(`/api/users/${userId}`, {
+    method: "DELETE",
+  });
 }
 
 export function closeDebugConnection(source: "ssh" | "sftp", id: string): Promise<{ closed: boolean }> {
