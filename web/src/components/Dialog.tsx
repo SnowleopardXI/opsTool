@@ -50,6 +50,9 @@ const DEFAULT_TITLES: Record<DialogKind, string> = {
 // Styles are embedded so dialogs also work inside the detached editor/diff
 // browser tabs, which do not load the main stylesheet.
 const DIALOG_CSS = `
+:root {
+  --dialog-focus-ring: var(--focus-ring, var(--focus-border, #0d6efd));
+}
 .mt-dialog-backdrop {
   align-items: center;
   background: rgba(0, 0, 0, 0.45);
@@ -99,6 +102,13 @@ const DIALOG_CSS = `
   background: #dc3545;
   border-color: #dc3545;
   color: #ffffff;
+}
+.mt-dialog :where(button, input):focus {
+  outline: none;
+}
+.mt-dialog :where(button, input):focus-visible:not(:disabled) {
+  outline: 3px solid color-mix(in srgb, var(--dialog-focus-ring) 78%, transparent);
+  outline-offset: 2px;
 }
 `;
 

@@ -25,6 +25,7 @@ import { useEffect, useState } from "react";
 import type { HealthCheckConfig, Selection, ServiceHealthResult, ServiceHealthStatus, SiteConfig, VMHealthResult } from "../types";
 import { healthTitle, summarizeVmHealth } from "../health";
 import { showAlert, showPrompt } from "./Dialog";
+import { Pill } from "./Pill";
 import { ShellScriptEditor } from "./ShellScriptEditor";
 
 type EditableVmField = "ip" | "user" | "port" | "password" | "key";
@@ -65,6 +66,7 @@ export function VmDetail({
 	theme = "light",
 }: Props) {
 	const [healthCheckExpanded, setHealthCheckExpanded] = useState(false);
+	const [keyUploading, setKeyUploading] = useState(false);
 	const selectedVm = selection.vm ? config?.vms[selection.vm] : undefined;
 	const vmKey = `${config?.site ?? ""}/${selection.vm ?? ""}`;
 
@@ -180,14 +182,19 @@ export function VmDetail({
 
 	async function uploadVmKey(file: File | undefined) {
 		if (!file) return;
-		const buffer = await file.arrayBuffer();
-		const bytes = new Uint8Array(buffer);
-		let binary = "";
-		const chunkSize = 0x8000;
-		for (let index = 0; index < bytes.length; index += chunkSize) {
-			binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
+		setKeyUploading(true);
+		try {
+			const buffer = await file.arrayBuffer();
+			const bytes = new Uint8Array(buffer);
+			let binary = "";
+			const chunkSize = 0x8000;
+			for (let index = 0; index < bytes.length; index += chunkSize) {
+				binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
+			}
+			updateVm("key", btoa(binary));
+		} finally {
+			setKeyUploading(false);
 		}
-		updateVm("key", btoa(binary));
 	}
 
 	async function addService() {
@@ -289,17 +296,18 @@ export function VmDetail({
 						<label className="full-width">
 							SSH Key
 							<div className="key-upload-row">
-								<span className={currentVm.key ? "key-status configured" : "key-status"}>
-									{currentVm.key ? "Configured" : "Not Configured"}
-								</span>
+								<Pill announce loading={keyUploading} tone={keyUploading ? "info" : currentVm.key ? "success" : "neutral"}>
+									{keyUploading ? "Reading key…" : currentVm.key ? "Configured" : "Not Configured"}
+								</Pill>
 								<input
+									disabled={keyUploading}
 									type="file"
 									onChange={(event) => {
 										void uploadVmKey(event.target.files?.[0]);
 										event.target.value = "";
 									}}
 								/>
-								<button type="button" onClick={() => updateVm("key", "")} disabled={!currentVm.key}>
+								<button type="button" onClick={() => updateVm("key", "")} disabled={!currentVm.key || keyUploading}>
 									Clear Key
 								</button>
 							</div>

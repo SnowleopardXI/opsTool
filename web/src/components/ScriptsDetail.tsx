@@ -24,6 +24,7 @@ import { useMemo, useState } from "react";
 
 import { showAlert, showConfirm, showPrompt } from "./Dialog";
 import { ShellScriptEditor } from "./ShellScriptEditor";
+import { Pill } from "./Pill";
 import type { SharedScript } from "../types";
 
 interface Props {
@@ -84,7 +85,9 @@ export function ScriptsDetail({ scripts, devMode, dirty, onChange, onSave, theme
       <div className="panel-title">
         Shared Scripts
         <div className="title-actions">
-          <span className={dirty ? "status dirty" : "status"}>{dirty ? "Unsaved" : "Saved"}</span>
+          <Pill announce tone={dirty ? "warning" : "success"}>
+            {dirty ? "Unsaved" : "Saved"}
+          </Pill>
           {devMode ? (
             <>
               <button type="button" className="small-button" onClick={createScript}>

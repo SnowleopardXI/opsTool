@@ -20,6 +20,8 @@
  *
  *         ♪ Miku Miku ni shite ageru ♪
  */
+import { useState } from "react";
+
 import {
   getActionScript,
   getActionScriptId,
@@ -30,6 +32,7 @@ import {
   withActionVariables,
 } from "../actionConfig";
 import { showAlert, showPrompt } from "./Dialog";
+import { Pill } from "./Pill";
 import { ShellScriptEditor } from "./ShellScriptEditor";
 import type { Selection, SharedScript, SiteConfig, VMConfig } from "../types";
 
@@ -56,6 +59,8 @@ export function ConfigEditor({
   onReload,
   theme = "light",
 }: Props) {
+  const [keyUploading, setKeyUploading] = useState(false);
+
   if (!config) {
     return (
       <section className="panel">
@@ -90,14 +95,19 @@ export function ConfigEditor({
 
   async function uploadVmKey(file: File | undefined) {
     if (!file) return;
-    const buffer = await file.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
-    let binary = "";
-    const chunkSize = 0x8000;
-    for (let index = 0; index < bytes.length; index += chunkSize) {
-      binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
+    setKeyUploading(true);
+    try {
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      let binary = "";
+      const chunkSize = 0x8000;
+      for (let index = 0; index < bytes.length; index += chunkSize) {
+        binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
+      }
+      updateVm("key", btoa(binary));
+    } finally {
+      setKeyUploading(false);
     }
-    updateVm("key", btoa(binary));
   }
 
   function updateServiceLocation(value: string) {
@@ -267,7 +277,9 @@ export function ConfigEditor({
     <section className="panel">
       <div className="panel-title">
         Config
-        <span className={dirty ? "status dirty" : "status"}>{dirty ? "Unsaved" : "Saved"}</span>
+        <Pill announce tone={dirty ? "warning" : "success"}>
+          {dirty ? "Unsaved" : "Saved"}
+        </Pill>
       </div>
       <div className="button-row">
         <button onClick={onCreateSite}>New Site</button>
@@ -311,17 +323,18 @@ export function ConfigEditor({
             <label className="full-width">
               SSH Key
               <div className="key-upload-row">
-                <span className={selectedVm.key ? "key-status configured" : "key-status"}>
-                  {selectedVm.key ? "Configured" : "Not Configured"}
-                </span>
+                <Pill announce loading={keyUploading} tone={keyUploading ? "info" : selectedVm.key ? "success" : "neutral"}>
+                  {keyUploading ? "Reading key…" : selectedVm.key ? "Configured" : "Not Configured"}
+                </Pill>
                 <input
+                  disabled={keyUploading}
                   type="file"
                   onChange={(event) => {
                     void uploadVmKey(event.target.files?.[0]);
                     event.target.value = "";
                   }}
                 />
-                <button type="button" onClick={() => updateVm("key", "")} disabled={!selectedVm.key}>
+                <button type="button" onClick={() => updateVm("key", "")} disabled={!selectedVm.key || keyUploading}>
                   Clear Key
                 </button>
               </div>

@@ -26,6 +26,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -41,7 +42,7 @@ import { StreamLanguage } from "@codemirror/language";
 import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { oneDark } from "@codemirror/theme-one-dark";
 import type { Extension } from "@codemirror/state";
-import type { EditorView } from "@codemirror/view";
+import { Decoration, EditorView } from "@codemirror/view";
 import { createRoot, type Root } from "react-dom/client";
 
 import {
@@ -59,6 +60,7 @@ import {
   type SftpTransferProgress,
 } from "../api";
 import { showAlert, showConfirm, showPrompt } from "./Dialog";
+import { Pill } from "./Pill";
 import type { Selection, SftpEntry, SiteConfig } from "../types";
 
 interface Props {
@@ -376,6 +378,8 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         --app-bg: #f8f9fa;
         --button-bg: #ffffff;
         --field-bg: #ffffff;
+        --focus-border: #86b7fe;
+        --focus-ring: #0d6efd;
         --message: #0d6efd;
         --muted: #6c757d;
         --panel-border: #dee2e6;
@@ -393,6 +397,8 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
           --app-bg: #212529;
           --button-bg: #2b3035;
           --field-bg: #212529;
+          --focus-border: #6ea8fe;
+          --focus-ring: #6ea8fe;
           --message: #6ea8fe;
           --muted: #adb5bd;
           --panel-border: #495057;
@@ -417,16 +423,36 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         cursor: pointer;
         padding: 6px 12px;
       }
+      button:hover:not(:disabled) {
+        background: color-mix(in srgb, var(--primary) 8%, var(--button-bg));
+        border-color: var(--muted);
+      }
       button:disabled { cursor: not-allowed; opacity: 0.5; }
       button.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
-      input, textarea {
+      button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--primary) 88%, var(--text)); }
+      input, textarea, select {
         background: var(--field-bg);
         border: 1px solid var(--panel-border);
         border-radius: 6px;
         color: var(--text);
         padding: 6px 12px;
+      }
+      input, textarea {
         width: 100%;
       }
+      :where(button, input, textarea, select, [tabindex]):focus { outline: none; }
+      :where(button, input, textarea, select, [tabindex]):focus-visible:not(:disabled) {
+        outline: 3px solid color-mix(in srgb, var(--focus-ring) 78%, transparent);
+        outline-offset: 2px;
+      }
+      @media (forced-colors: active) {
+        :where(button, input, textarea, select, [tabindex]):focus-visible:not(:disabled) {
+          outline: 2px solid Highlight;
+        }
+      }
+      :where(input, textarea, select):hover:not(:disabled) { border-color: var(--muted); }
+      :where(input, textarea, select):focus { border-color: var(--focus-border); }
+      :where(input, textarea, select):disabled { cursor: not-allowed; opacity: 0.5; }
       textarea { font-family: "SFMono-Regular", Consolas, monospace; }
       .remote-editor {
         display: grid;
@@ -447,8 +473,39 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
       .remote-header h1 { font-size: 20px; margin: 0 0 4px; }
       .muted { color: var(--muted); margin: 0; }
       .message { color: var(--message); margin: 0; }
-      .status { color: var(--success); font-size: 12px; font-weight: 700; }
-      .status.dirty { color: var(--warning); }
+      .pill {
+        align-items: center;
+        background: color-mix(in srgb, var(--muted) 10%, transparent);
+        border: 1px solid color-mix(in srgb, var(--muted) 38%, transparent);
+        border-radius: 999px;
+        color: var(--muted);
+        display: inline-flex;
+        flex: 0 1 auto;
+        font-size: 12px;
+        font-weight: 600;
+        gap: 6px;
+        line-height: 1.25;
+        max-width: min(100%, 20rem);
+        min-width: 0;
+        padding: 4px 9px;
+        white-space: nowrap;
+      }
+      .pill-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .pill-success {
+        background: color-mix(in srgb, var(--success) 14%, transparent);
+        border-color: color-mix(in srgb, var(--success) 42%, transparent);
+        color: var(--success);
+      }
+      .pill-warning {
+        background: color-mix(in srgb, var(--warning) 14%, transparent);
+        border-color: color-mix(in srgb, var(--warning) 42%, transparent);
+        color: var(--warning);
+      }
+      .pill-info {
+        background: color-mix(in srgb, var(--message) 13%, transparent);
+        border-color: color-mix(in srgb, var(--message) 40%, transparent);
+        color: var(--message);
+      }
       .path-row, .button-row, .toolbar-row { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; }
       .field-prefix { color: var(--muted); font-size: 12px; font-weight: 700; white-space: nowrap; }
       .path-row input { min-width: 260px; width: auto; flex: 1; }
@@ -459,10 +516,39 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         flex: 1 1 520px;
         min-width: 360px;
       }
-      .progress-wrap { display: grid; gap: 6px; }
-      .progress-meta { align-items: center; color: var(--muted); display: flex; font-size: 13px; gap: 8px; justify-content: space-between; }
-      .progress-bar { background: var(--soft-border); border-radius: 999px; height: 10px; overflow: hidden; }
-      .progress-fill { background: var(--primary); height: 100%; transition: width 120ms ease; }
+      .transfer-progress { display: grid; gap: 6px; min-width: 0; }
+      .transfer-progress-meta {
+        align-items: center;
+        color: var(--muted);
+        display: flex;
+        font-size: 13px;
+        gap: 12px;
+        justify-content: space-between;
+        min-width: 0;
+      }
+      .transfer-progress-label {
+        color: var(--text);
+        flex: 1 1 auto;
+        font-weight: 600;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .transfer-progress-detail {
+        flex: 0 1 auto;
+        max-width: 55%;
+        overflow: hidden;
+        text-align: right;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .transfer-progress-bar {
+        accent-color: var(--primary);
+        display: block;
+        height: 10px;
+        width: 100%;
+      }
       .editor-grid {
         align-items: start;
         display: grid;
@@ -637,29 +723,42 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         box-shadow: 0 8px 24px color-mix(in srgb, #000 22%, transparent);
         display: grid;
         gap: 2px;
-        min-width: 172px;
+        max-height: calc(100vh - 16px);
+        max-width: min(280px, calc(100vw - 16px));
+        min-width: min(172px, calc(100vw - 16px));
+        overflow-x: hidden;
+        overflow-y: auto;
         padding: 4px;
         position: fixed;
         z-index: 1000;
       }
       .tree-context-menu button {
+        align-items: center;
         background: transparent;
         border: 0;
         border-radius: 5px;
+        color: var(--text);
         cursor: pointer;
+        display: flex;
         font-size: 13px;
+        min-width: 0;
         padding: 7px 10px;
         text-align: left;
         width: 100%;
       }
-      .tree-context-menu button:hover:not(:disabled) {
+      .tree-context-menu button:hover:not(:disabled),
+      .tree-context-menu button:focus-visible:not(:disabled) {
         background: color-mix(in srgb, var(--primary) 14%, var(--button-bg));
+        outline-offset: -3px;
       }
-      .tree-context-menu button:disabled { cursor: not-allowed; opacity: 0.5; }
+      .tree-context-menu button:disabled { cursor: default; opacity: 0.45; }
       .tree-context-menu button.danger { color: #dc3545; }
-      .tree-context-menu button.danger:hover:not(:disabled) {
+      .tree-context-menu button.danger:hover:not(:disabled),
+      .tree-context-menu button.danger:focus-visible:not(:disabled) {
         background: color-mix(in srgb, #dc3545 14%, var(--button-bg));
+        outline-color: color-mix(in srgb, #dc3545 55%, transparent);
       }
+      .tree-context-menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .tree-context-sep { background: var(--soft-border); height: 1px; margin: 3px 2px; }
       .icon-button svg {
         height: 14px;
@@ -748,11 +847,15 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
       .remote-file-code-editor .cm-lineNumbers .cm-gutterElement {
         padding-top: 0;
       }
-      .remote-file-code-editor .cm-focused {
-        outline: none;
-      }
       .remote-file-code-editor .cm-editor.cm-focused {
         box-shadow: none;
+      }
+      .remote-file-code-editor:has(.cm-content:focus-visible) {
+        outline: 3px solid color-mix(in srgb, var(--focus-ring) 78%, transparent);
+        outline-offset: 2px;
+      }
+      .remote-file-code-editor .cm-content:focus {
+        outline: none;
       }
       .remote-file-code-editor .cm-line {
         overflow-wrap: normal;
@@ -761,6 +864,14 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
       .remote-file-code-editor .cm-activeLine,
       .remote-file-code-editor .cm-activeLineGutter {
         background: transparent;
+      }
+      .remote-file-code-editor .cm-search-match {
+        background: color-mix(in srgb, #ffc107 58%, transparent);
+        border-radius: 2px;
+        box-shadow: inset 0 -1px 0 color-mix(in srgb, #b58100 65%, transparent);
+      }
+      .remote-file-code-editor .cm-search-match-active {
+        background: color-mix(in srgb, #ffc107 88%, transparent);
       }
       .remote-diff-box { border-top: 1px solid var(--soft-border); display: grid; gap: 10px; padding-top: 12px; }
       .subsection-title { font-weight: 700; }
@@ -787,6 +898,8 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         .file-list-header.compact { grid-template-columns: minmax(0, 1fr); }
         .tree-file-row { grid-template-columns: 24px minmax(0, 1fr); }
         .file-list { height: 260px; }
+        .transfer-progress-meta { align-items: flex-start; flex-direction: column; gap: 2px; }
+        .transfer-progress-detail { max-width: 100%; text-align: left; width: 100%; }
       }
     `;
     editorWindow.document.head.appendChild(style);
@@ -915,6 +1028,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
         --hunk-bg: #cfe2ff;
         --line-no: #6c757d;
         --muted: #6c757d;
+        --focus-ring: #0d6efd;
         --removed-bg: #f8d7da;
         --removed-border: #f1aeb5;
         --removed-text: #842029;
@@ -931,6 +1045,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
           --hunk-bg: #031633;
           --line-no: #adb5bd;
           --muted: #adb5bd;
+          --focus-ring: #6ea8fe;
           --removed-bg: #2c0b0e;
           --removed-border: #842029;
           --removed-text: #ea868f;
@@ -1334,7 +1449,9 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light" 
     <section className="panel">
       <div className="panel-title">
         Remote File Editor
-        <span className={dirty ? "status dirty" : "status"}>{dirty ? "Modified" : openedPath ? "Opened" : "Ready"}</span>
+        <Pill announce tone={dirty ? "warning" : openedPath ? "info" : "success"}>
+          {dirty ? "Modified" : openedPath ? "Opened" : "Ready"}
+        </Pill>
       </div>
       <p className="muted">{canUse ? `VM: ${vm}${servicePath ? ` / base: ${servicePath}` : ""}` : "Select or create a VM first."}</p>
       <div className="path-row remote-file-path-row">
@@ -1534,11 +1651,13 @@ function RemoteEditorWindow({
   const [searchQuery, setSearchQuery] = useState("");
   const [activeSearchMatchIndex, setActiveSearchMatchIndex] = useState(0);
   const [searchPanelPosition, setSearchPanelPosition] = useState({ x: 12, y: 12 });
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entry: SftpEntry } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entry: SftpEntry; focusFirst: boolean } | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const editorViewRef = useRef<EditorView | null>(null);
   const editorContentWrapRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLElement | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const contextMenuTriggerRef = useRef<HTMLElement | null>(null);
   const treeRootPathRef = useRef(treeRootPath);
   const editorLanguage = useMemo(() => detectEditorLanguage(openedPath || filePath, draftContent), [openedPath, filePath, draftContent]);
   const editorExtensions = useMemo(() => languageExtensions(editorLanguage), [editorLanguage]);
@@ -1564,6 +1683,18 @@ function RemoteEditorWindow({
       });
   }, [treeEntriesByPath, versionTargetDirectory, versionTargetName]);
   const searchMatches = useMemo(() => collectTextMatches(draftContent, searchQuery), [draftContent, searchQuery]);
+  const searchHighlightExtension = useMemo<Extension>(() => {
+    const decorations = searchMatches.map((match, index) =>
+      Decoration.mark({
+        class: index === activeSearchMatchIndex ? "cm-search-match cm-search-match-active" : "cm-search-match",
+      }).range(match.from, match.to),
+    );
+    return EditorView.decorations.of(Decoration.set(decorations));
+  }, [activeSearchMatchIndex, searchMatches]);
+  const editorExtensionsWithSearch = useMemo(
+    () => [...editorExtensions, searchHighlightExtension],
+    [editorExtensions, searchHighlightExtension],
+  );
   const fileListStyle = { "--file-name-column": `${nameColumnWidth}px` } as CSSProperties;
 
   useEffect(() => {
@@ -1615,8 +1746,7 @@ function RemoteEditorWindow({
     const view = editorViewRef.current;
     if (!view) return;
     view.dispatch({
-      selection: { anchor: match.from, head: match.to },
-      scrollIntoView: true,
+      effects: EditorView.scrollIntoView(match.from, { y: "center" }),
     });
   }, [searchPanelVisible, searchQuery, searchMatches, activeSearchMatchIndex]);
 
@@ -1624,19 +1754,39 @@ function RemoteEditorWindow({
     if (!contextMenu) return;
     const doc = rootRef.current?.ownerDocument ?? document;
     const ownerWindow = doc.defaultView ?? window;
+    const menu = contextMenuRef.current;
+    if (menu) {
+      const margin = 8;
+      const rect = menu.getBoundingClientRect();
+      const x = Math.max(margin, Math.min(contextMenu.x, ownerWindow.innerWidth - rect.width - margin));
+      const y = Math.max(margin, Math.min(contextMenu.y, ownerWindow.innerHeight - rect.height - margin));
+      if (x !== contextMenu.x || y !== contextMenu.y) {
+        setContextMenu((current) => (current ? { ...current, x, y } : current));
+        return;
+      }
+      const firstItem = menu.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
+      (contextMenu.focusFirst ? firstItem : menu)?.focus();
+    }
     function close() {
       setContextMenu(null);
     }
+    function closeOnOutsideScroll(event: Event) {
+      if (event.target instanceof Node && menu?.contains(event.target)) return;
+      close();
+    }
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") close();
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      close();
+      contextMenuTriggerRef.current?.focus();
     }
     doc.addEventListener("mousedown", close);
-    doc.addEventListener("scroll", close, true);
+    doc.addEventListener("scroll", closeOnOutsideScroll, true);
     ownerWindow.addEventListener("resize", close);
     doc.addEventListener("keydown", onKeyDown);
     return () => {
       doc.removeEventListener("mousedown", close);
-      doc.removeEventListener("scroll", close, true);
+      doc.removeEventListener("scroll", closeOnOutsideScroll, true);
       ownerWindow.removeEventListener("resize", close);
       doc.removeEventListener("keydown", onKeyDown);
     };
@@ -1647,10 +1797,19 @@ function RemoteEditorWindow({
     event.stopPropagation();
     setSelectedEntryPath(entry.path);
     if (!entry.is_dir) onSetFilePath(entry.path);
-    const ownerWindow = rootRef.current?.ownerDocument.defaultView ?? window;
-    const x = Math.min(event.clientX, Math.max(8, ownerWindow.innerWidth - 200));
-    const y = Math.min(event.clientY, Math.max(8, ownerWindow.innerHeight - 260));
-    setContextMenu({ x, y, entry });
+    const trigger = event.currentTarget as HTMLElement;
+    const doc = trigger.ownerDocument;
+    const activeElement = doc.activeElement;
+    contextMenuTriggerRef.current =
+      activeElement instanceof HTMLElement && trigger.contains(activeElement) ? activeElement : trigger;
+    const openedFromKeyboard = event.clientX === 0 && event.clientY === 0;
+    const triggerRect = trigger.getBoundingClientRect();
+    setContextMenu({
+      x: openedFromKeyboard ? triggerRect.left + 12 : event.clientX,
+      y: openedFromKeyboard ? triggerRect.bottom : event.clientY,
+      entry,
+      focusFirst: openedFromKeyboard,
+    });
   }
 
   async function createEntry(parentDir: string, kind: "file" | "directory") {
@@ -1675,6 +1834,33 @@ function RemoteEditorWindow({
   function runContextAction(action: () => void) {
     setContextMenu(null);
     action();
+  }
+
+  function handleContextMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const menu = contextMenuRef.current;
+    if (!menu) return;
+    const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'));
+    const currentIndex = items.indexOf(menu.ownerDocument.activeElement as HTMLButtonElement);
+    let nextIndex: number | undefined;
+
+    if (event.key === "ArrowDown") nextIndex = currentIndex < items.length - 1 ? currentIndex + 1 : 0;
+    if (event.key === "ArrowUp") nextIndex = currentIndex > 0 ? currentIndex - 1 : items.length - 1;
+    if (event.key === "Home") nextIndex = 0;
+    if (event.key === "End") nextIndex = items.length - 1;
+    if (event.key === "Tab") {
+      setContextMenu(null);
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setContextMenu(null);
+      contextMenuTriggerRef.current?.focus();
+      return;
+    }
+    if (nextIndex === undefined || !items[nextIndex]) return;
+    event.preventDefault();
+    items[nextIndex].focus();
   }
 
   function sortLabel(key: FileSortKey, label: string) {
@@ -1752,10 +1938,8 @@ function RemoteEditorWindow({
     const view = editorViewRef.current;
     if (!view) return;
     view.dispatch({
-      selection: { anchor: match.from, head: match.to },
-      scrollIntoView: true,
+      effects: EditorView.scrollIntoView(match.from, { y: "center" }),
     });
-    view.focus();
   }
 
   function jumpSearchMatch(step: 1 | -1) {
@@ -1825,7 +2009,9 @@ function RemoteEditorWindow({
           <h1>Remote File Editor</h1>
           <p className="muted">{canUse ? `${site} / ${vm}${servicePath ? ` / base: ${servicePath}` : ""}` : "Select or create a VM first."}</p>
         </div>
-        <span className={dirty ? "status dirty" : "status"}>{dirty ? "Modified" : openedPath ? "Opened" : "Ready"}</span>
+        <Pill announce tone={dirty ? "warning" : openedPath ? "info" : "success"}>
+          {dirty ? "Modified" : openedPath ? "Opened" : "Ready"}
+        </Pill>
       </header>
       <div className="button-row">
         <span className="field-prefix">Create in {directoryPath || "."}:</span>
@@ -1995,7 +2181,12 @@ function RemoteEditorWindow({
                     ×
                   </button>
                 </div>
-                <div className="floating-find-body">
+                <div
+                  className="floating-find-body"
+                  onKeyDown={(event) => {
+                    event.stopPropagation();
+                  }}
+                >
                   <input
                     ref={searchInputRef}
                     value={searchQuery}
@@ -2032,7 +2223,7 @@ function RemoteEditorWindow({
               value={draftContent}
               height="100%"
               theme={editorTheme}
-              extensions={editorExtensions}
+              extensions={editorExtensionsWithSearch}
               onCreateEditor={(view) => {
                 editorViewRef.current = view;
               }}
@@ -2113,54 +2304,106 @@ function RemoteEditorWindow({
       </div>
       {contextMenu ? (
         <div
+          aria-label={`${contextMenu.entry.name} actions`}
           className="tree-context-menu"
+          onKeyDown={handleContextMenuKeyDown}
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onMouseDown={(event) => event.stopPropagation()}
           onContextMenu={(event) => event.preventDefault()}
+          ref={contextMenuRef}
+          role="menu"
+          tabIndex={-1}
         >
           {contextMenu.entry.is_dir ? (
             <>
-              <button type="button" onClick={() => runContextAction(() => toggleTreeDirectory(contextMenu.entry))}>
-                {expandedTreePaths[contextMenu.entry.path] ? "Collapse" : "Expand"}
+              <button
+                disabled={busy || Boolean(loadingTreePaths[contextMenu.entry.path])}
+                role="menuitem"
+                type="button"
+                onClick={() => runContextAction(() => toggleTreeDirectory(contextMenu.entry))}
+              >
+                <span className="tree-context-menu-label">
+                  {expandedTreePaths[contextMenu.entry.path] ? "Collapse" : "Expand"}
+                </span>
               </button>
-              <button type="button" onClick={() => runContextAction(() => void createEntry(contextMenu.entry.path, "file"))}>
-                New File Here
+              <button
+                disabled={busy}
+                role="menuitem"
+                type="button"
+                onClick={() => runContextAction(() => void createEntry(contextMenu.entry.path, "file"))}
+              >
+                <span className="tree-context-menu-label">New File Here</span>
               </button>
-              <button type="button" onClick={() => runContextAction(() => void createEntry(contextMenu.entry.path, "directory"))}>
-                New Folder Here
+              <button
+                disabled={busy}
+                role="menuitem"
+                type="button"
+                onClick={() => runContextAction(() => void createEntry(contextMenu.entry.path, "directory"))}
+              >
+                <span className="tree-context-menu-label">New Folder Here</span>
               </button>
-              <div className="tree-context-sep" />
-              <button type="button" onClick={() => runContextAction(() => onRename(contextMenu.entry))}>
-                Rename
+              <div className="tree-context-sep" role="separator" />
+              <button
+                disabled={busy}
+                role="menuitem"
+                type="button"
+                onClick={() => runContextAction(() => onRename(contextMenu.entry))}
+              >
+                <span className="tree-context-menu-label">Rename</span>
               </button>
-              <button type="button" onClick={() => runContextAction(() => onShowInfo(contextMenu.entry))}>
-                Info
+              <button role="menuitem" type="button" onClick={() => runContextAction(() => onShowInfo(contextMenu.entry))}>
+                <span className="tree-context-menu-label">Info</span>
               </button>
-              <button type="button" className="danger" onClick={() => runContextAction(() => onDelete(contextMenu.entry))}>
-                Delete
+              <button
+                className="danger"
+                disabled={busy}
+                role="menuitem"
+                type="button"
+                onClick={() => runContextAction(() => onDelete(contextMenu.entry))}
+              >
+                <span className="tree-context-menu-label">Delete</span>
               </button>
             </>
           ) : (
             <>
-              <button type="button" onClick={() => runContextAction(() => onOpenFile(contextMenu.entry.path, contextMenu.entry.size))}>
-                Open
+              <button
+                disabled={busy}
+                role="menuitem"
+                type="button"
+                onClick={() => runContextAction(() => onOpenFile(contextMenu.entry.path, contextMenu.entry.size))}
+              >
+                <span className="tree-context-menu-label">Open</span>
               </button>
               <button
+                disabled={busy || downloadingPath === contextMenu.entry.path}
+                role="menuitem"
                 type="button"
-                disabled={downloadingPath === contextMenu.entry.path}
                 onClick={() => runContextAction(() => onDownload(contextMenu.entry))}
               >
-                Download
+                <span className="tree-context-menu-label">
+                  {downloadingPath === contextMenu.entry.path ? "Downloading…" : "Download"}
+                </span>
               </button>
-              <button type="button" onClick={() => runContextAction(() => onRename(contextMenu.entry))}>
-                Rename
+              <button
+                disabled={busy}
+                role="menuitem"
+                type="button"
+                onClick={() => runContextAction(() => onRename(contextMenu.entry))}
+              >
+                <span className="tree-context-menu-label">Rename</span>
               </button>
-              <button type="button" onClick={() => runContextAction(() => onShowInfo(contextMenu.entry))}>
-                Info
+              <button role="menuitem" type="button" onClick={() => runContextAction(() => onShowInfo(contextMenu.entry))}>
+                <span className="tree-context-menu-label">Info</span>
               </button>
-              <div className="tree-context-sep" />
-              <button type="button" className="danger" onClick={() => runContextAction(() => onDelete(contextMenu.entry))}>
-                Delete
+              <div className="tree-context-sep" role="separator" />
+              <button
+                className="danger"
+                disabled={busy}
+                role="menuitem"
+                type="button"
+                onClick={() => runContextAction(() => onDelete(contextMenu.entry))}
+              >
+                <span className="tree-context-menu-label">Delete</span>
               </button>
             </>
           )}
@@ -2450,19 +2693,32 @@ function SpinnerIcon() {
 }
 
 function TransferProgress({ transfer }: { transfer: TransferState }) {
-  const percent = transfer.percent ?? 0;
+  const determinate = transfer.percent !== undefined && Number.isFinite(transfer.percent);
+  const percent = determinate ? Math.max(0, Math.min(100, transfer.percent ?? 0)) : undefined;
   const loaded = formatBytes(transfer.loaded);
-  const total = transfer.total ? formatBytes(transfer.total) : undefined;
+  const total = transfer.total !== undefined ? formatBytes(transfer.total) : undefined;
+  const byteProgress = total ? `${loaded} / ${total}` : `${loaded} transferred`;
+  const detail = percent === undefined ? byteProgress : `${Math.round(percent)}% · ${byteProgress}`;
 
   return (
-    <div className="progress-wrap">
-      <div className="progress-meta">
-        <span>{transfer.label}</span>
-        <span>{total ? `${loaded} / ${total}` : loaded}</span>
+    <div className="transfer-progress" role="status" aria-live="polite">
+      <div className="transfer-progress-meta">
+        <span className="transfer-progress-label" title={transfer.label}>
+          {transfer.label}
+        </span>
+        <span className="transfer-progress-detail" title={detail}>
+          {detail}
+        </span>
       </div>
-      <div className="progress-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-        <div className="progress-fill" style={{ width: `${percent}%` }} />
-      </div>
+      <progress
+        aria-label={transfer.label}
+        aria-valuetext={detail}
+        className="transfer-progress-bar"
+        max={100}
+        value={percent}
+      >
+        {percent === undefined ? byteProgress : `${Math.round(percent)}%`}
+      </progress>
     </div>
   );
 }

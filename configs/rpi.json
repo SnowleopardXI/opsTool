@@ -10,6 +10,7 @@
       "services": {
         "elk": {
           "location": "/data/Sources/Docker/monitoring",
+          "use_sudo": false,
           "actions": {
             "start": "docker compose -p elk -f ./elk.yaml up -d",
             "stop": "docker compose -p elk -f ./elk.yaml down"
@@ -17,6 +18,7 @@
         },
         "service2": {
           "location": "/data",
+          "use_sudo": false,
           "actions": {
             "status": "sudo id"
           }

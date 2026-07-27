@@ -42,6 +42,7 @@ import {
   saveConfig,
   saveScripts,
 } from "./api";
+import { CommandPalette } from "./components/CommandPalette";
 import { showAlert, showConfirm, showPrompt } from "./components/Dialog";
 import { HomeOverview } from "./components/HomeOverview";
 import { ScriptsDetail } from "./components/ScriptsDetail";
@@ -102,7 +103,10 @@ function loadStoredTabs(): AppTab[] {
         tab &&
         typeof tab.key === "string" &&
         typeof tab.label === "string" &&
-        (tab.kind === "site" || tab.kind === "vm" || tab.kind === "service" || tab.kind === "scripts") &&
+        (tab.kind === "site" ||
+          tab.kind === "vm" ||
+          tab.kind === "service" ||
+          tab.kind === "scripts") &&
         tab.selection &&
         typeof tab.selection === "object"
       );
@@ -161,7 +165,7 @@ function renderConnectionRows(source: "ssh" | "sftp", connections: DebugConnecti
     .map(
       (connection) => `
         <tr>
-          <td><span class="state ${escapeHtml(connection.state)}">${escapeHtml(connection.state)}</span></td>
+          <td><span class="state ${escapeHtml(connection.state)}" role="status" title="${escapeHtml(connection.state)}">${escapeHtml(connection.state)}</span></td>
           <td>${escapeHtml(connection.kind)}</td>
           <td>${escapeHtml(connectionTitle(connection))}</td>
           <td>${escapeHtml(connection.user)}@${escapeHtml(connection.host)}:${escapeHtml(connection.port)}</td>
@@ -199,14 +203,30 @@ export function App() {
   const [versionOpen, setVersionOpen] = useState(false);
   const [versionLoading, setVersionLoading] = useState(false);
   const [versionError, setVersionError] = useState("");
+  const [navigationOpen, setNavigationOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [commandConfigs, setCommandConfigs] = useState<Record<string, SiteConfig>>({});
+  const [commandLoading, setCommandLoading] = useState(false);
+  const [commandError, setCommandError] = useState("");
   const connectionDebugWindowRef = useRef<Window | null>(null);
   const connectionDebugTimerRef = useRef<number | null>(null);
+  const navigationButtonRef = useRef<HTMLButtonElement | null>(null);
+  const navigationDrawerRef = useRef<HTMLElement | null>(null);
+  const commandReturnFocusRef = useRef<HTMLElement | null>(null);
 
   const activeTab = tabs.find((tab) => tab.key === activeTabKey);
   const activeSelection: Selection = activeTab?.selection ?? selection;
   const devMode = authUser?.is_dev ?? false;
   const displayedFrontendHash = FRONTEND_HASH || versionInfo?.frontend_hash || "dev";
   const displayedBuildTime = FRONTEND_BUILD_TIME || versionInfo?.build_time || "unknown";
+  const workspaceTabs = [
+    { key: "home", label: "Home" },
+    ...(authUser?.is_local_admin ? [{ key: "users", label: "Users" }] : []),
+    ...(devMode ? [{ key: "scripts", label: "Scripts" }] : []),
+    ...tabs
+      .filter((tab) => tab.kind !== "scripts")
+      .map((tab) => ({ key: tab.key, label: tab.label })),
+  ];
 
   useEffect(() => {
     try {
@@ -233,6 +253,42 @@ export function App() {
       // Ignore storage failures in private browsing or locked-down environments.
     }
   }, [theme]);
+
+  useEffect(() => {
+    if (!navigationOpen) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const focusDrawer = window.requestAnimationFrame(() => {
+      navigationDrawerRef.current?.querySelector<HTMLElement>("a[href], button:not(:disabled)")?.focus();
+    });
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setNavigationOpen(false);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      window.cancelAnimationFrame(focusDrawer);
+      document.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+      navigationButtonRef.current?.focus();
+    };
+  }, [navigationOpen]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        void openCommandPalette();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [commandOpen]);
 
   useEffect(() => {
     return () => {
@@ -482,19 +538,22 @@ export function App() {
     debugWindow.document.title = "Connection Debug";
     debugWindow.document.body.innerHTML = `
       <style>
-        :root { color-scheme: light dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+        :root { color-scheme: light dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; --focus-ring: #0d6efd; }
         body { margin: 0; background: #f8f9fa; color: #212529; }
-        @media (prefers-color-scheme: dark) { body { background: #212529; color: #f8f9fa; } table, th, td { border-color: #495057; } button { background: #2b3035; border-color: #495057; color: #f8f9fa; } }
+        @media (prefers-color-scheme: dark) { :root { --focus-ring: #6ea8fe; } body { background: #212529; color: #f8f9fa; } table, th, td { border-color: #495057; } button { background: #2b3035; border-color: #495057; color: #f8f9fa; } }
         header { align-items: center; border-bottom: 1px solid #dee2e6; display: flex; gap: 8px; justify-content: space-between; padding: 12px 14px; }
         h1 { font-size: 18px; margin: 0; }
         main { display: grid; gap: 16px; padding: 14px; }
         section { display: grid; gap: 8px; }
         .actions { display: flex; flex-wrap: wrap; gap: 8px; }
         button { border: 1px solid #dee2e6; border-radius: 6px; cursor: pointer; padding: 5px 10px; }
+        button:focus { outline: none; }
+        button:focus-visible:not(:disabled) { outline: 3px solid color-mix(in srgb, var(--focus-ring) 78%, transparent); outline-offset: 2px; }
+        button:disabled { cursor: not-allowed; opacity: 0.5; }
         table { border-collapse: collapse; font-size: 13px; width: 100%; }
         th, td { border: 1px solid #dee2e6; padding: 6px 8px; text-align: left; vertical-align: top; }
         th { font-weight: 700; }
-        .state { border-radius: 999px; display: inline-block; font-weight: 700; padding: 2px 7px; }
+        .state { border: 1px solid currentColor; border-radius: 999px; display: inline-block; font-weight: 700; max-width: min(100%, 16rem); overflow: hidden; padding: 3px 8px; text-overflow: ellipsis; white-space: nowrap; }
         .connecting, .opening, .closing { background: #fff3cd; color: #664d03; }
         .running, .connected { background: #d1e7dd; color: #0f5132; }
         .error { background: #f8d7da; color: #842029; }
@@ -644,10 +703,15 @@ export function App() {
   }
 
   async function ensureSiteLoaded(site: string, loadedConfig?: SiteConfig) {
-    if (loadedConfig) return loadedConfig;
     if (config?.site === site) return config;
+    if (loadedConfig) {
+      setConfig(loadedConfig);
+      setDirty(false);
+      return loadedConfig;
+    }
     const next = await getConfig(site);
     setConfig(next);
+    setDirty(false);
     return next;
   }
 
@@ -836,11 +900,75 @@ export function App() {
   }
 
   function closeTab(key: string) {
+    const closedIndex = workspaceTabs.findIndex((tab) => tab.key === key);
+    const fallbackKey =
+      workspaceTabs[closedIndex + 1]?.key ??
+      workspaceTabs[closedIndex - 1]?.key ??
+      "home";
     setTabs((current) => current.filter((tab) => tab.key !== key));
     if (activeTabKey === key) {
-      setActiveTabKey("home");
-      setSelection(config ? { site: config.site } : {});
+      void activateWorkspaceTab(fallbackKey);
     }
+  }
+
+  function activateWorkspaceTab(key: string) {
+    if (key === "users") {
+      openUsersPage();
+      return;
+    }
+    if (key === "scripts") {
+      openScriptsTab();
+      return;
+    }
+    void activateTab(key);
+  }
+
+  function selectNavigationItem(key: string) {
+    activateWorkspaceTab(key);
+    setNavigationOpen(false);
+  }
+
+  async function openCommandPalette() {
+    if (!commandOpen) {
+      commandReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+    setNavigationOpen(false);
+    setCommandOpen(true);
+    setCommandLoading(true);
+    setCommandError("");
+    try {
+      const combined = await getCombinedConfigs();
+      setCommandConfigs(combined.configs);
+    } catch (err) {
+      setCommandError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCommandLoading(false);
+    }
+  }
+
+  function closeCommandPalette() {
+    setCommandOpen(false);
+    window.requestAnimationFrame(() => commandReturnFocusRef.current?.focus());
+  }
+
+  async function selectCommand(selection: Required<Pick<Selection, "site">> & Pick<Selection, "vm" | "service">) {
+    closeCommandPalette();
+    const selectedConfig = commandConfigs[selection.site];
+    if (!selection.vm) {
+      await openSiteTab(selection.site, selectedConfig);
+      return;
+    }
+
+    const loaded = await ensureSiteLoaded(selection.site, selectedConfig).catch((err) => {
+      setError(err instanceof Error ? err.message : String(err));
+      return undefined;
+    });
+    if (!loaded) return;
+    if (!selection.service) {
+      openVmTab({ site: selection.site, vm: selection.vm });
+      return;
+    }
+    openServiceTab({ site: selection.site, vm: selection.vm, service: selection.service });
   }
 
   async function activateTab(key: string) {
@@ -1010,7 +1138,6 @@ export function App() {
           setSelection({});
           return;
         }
-
         const restoredSite = restoredTab?.selection.site;
         if (restoredSite) {
           const restoredConfig = combined.configs[restoredSite];
@@ -1122,14 +1249,39 @@ export function App() {
   return (
     <main className="app-shell">
       <header className="app-header">
-        <div>
-          <h1>Ops Tool</h1>
-          <p>{devMode ? "Maintain JSON configs, run SSH actions, and manage remote files." : "Run configured actions in standard mode."}</p>
+        <div className="app-brand">
+          <button
+            aria-controls="workspace-navigation"
+            aria-expanded={navigationOpen}
+            aria-label="Open navigation menu"
+            className="hamburger-button"
+            onClick={() => setNavigationOpen((current) => !current)}
+            ref={navigationButtonRef}
+            type="button"
+          >
+            <span aria-hidden="true" />
+            <span aria-hidden="true" />
+            <span aria-hidden="true" />
+          </button>
+          <div>
+            <h1>Ops Tool</h1>
+            <p>{devMode ? "Maintain JSON configs, run SSH actions, and manage remote files." : "Run configured actions in standard mode."}</p>
+          </div>
         </div>
         <div className="header-actions">
           <span className="current-user">
             {authUser.display_name || `${authUser.dc}\\${authUser.name}`} · {devMode ? "dev" : "non-dev"}
           </span>
+          <button
+            aria-expanded={commandOpen}
+            aria-haspopup="dialog"
+            className="command-trigger"
+            onClick={() => void openCommandPalette()}
+            type="button"
+          >
+            <span>Commands</span>
+            <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
+          </button>
           <button
             type="button"
             className="theme-toggle"
@@ -1165,39 +1317,95 @@ export function App() {
         </div>
       </header>
 
+      <CommandPalette
+        configs={commandConfigs}
+        error={commandError}
+        loading={commandLoading}
+        onOpenChange={(open) => {
+          if (open) {
+            void openCommandPalette();
+            return;
+          }
+          closeCommandPalette();
+        }}
+        onSelect={(nextSelection) => void selectCommand(nextSelection)}
+        open={commandOpen}
+      />
+
+      <div
+        className={navigationOpen ? "navigation-layer open" : "navigation-layer"}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) setNavigationOpen(false);
+        }}
+        role="presentation"
+      >
+        <section
+          aria-hidden={!navigationOpen}
+          aria-label="Workspace navigation"
+          aria-modal="true"
+          className="navigation-drawer"
+          id="workspace-navigation"
+          ref={navigationDrawerRef}
+          role="dialog"
+        >
+          <div className="navigation-title">
+            <h2>Navigation</h2>
+            <button aria-label="Close navigation menu" onClick={() => setNavigationOpen(false)} type="button">
+              x
+            </button>
+          </div>
+          <nav aria-label="Workspace">
+            <ul className="navigation-list">
+              {workspaceTabs.map((tab) => {
+                const canClose = tabs.some((item) => item.key === tab.key && item.kind !== "scripts");
+                return (
+                  <li className={activeTabKey === tab.key ? "navigation-item active" : "navigation-item"} key={tab.key}>
+                    <a
+                      aria-current={activeTabKey === tab.key ? "page" : undefined}
+                      href="#workspace-tabpanel"
+                      onClick={(event) => {
+                        event.preventDefault();
+                        selectNavigationItem(tab.key);
+                      }}
+                    >
+                      {tab.label}
+                    </a>
+                    {canClose ? (
+                      <button
+                        aria-label={`Close ${tab.label}`}
+                        className="navigation-item-close"
+                        onClick={() => closeTab(tab.key)}
+                        title={`Close ${tab.label}`}
+                        type="button"
+                      >
+                        x
+                      </button>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </nav>
+        </section>
+      </div>
+
       {error ? <div className="error-banner">{error}</div> : null}
 
       <div className="workspace">
         <div className="content-grid">
-          <div className="tab-strip">
-            <button className={activeTabKey === "home" ? "tab-button active" : "tab-button"} onClick={() => void activateTab("home")}>
-              Home
-            </button>
-            {authUser.is_local_admin ? (
-              <button className={activeTabKey === "users" ? "tab-button active" : "tab-button"} onClick={openUsersPage}>
-                Users
-              </button>
-            ) : null}
-            {devMode ? (
-              <button className={activeTabKey === "scripts" ? "tab-button active" : "tab-button"} onClick={openScriptsTab}>
-                Scripts
-              </button>
-            ) : null}
-            {tabs.filter((tab) => tab.kind !== "scripts").map((tab) => (
-              <div className={activeTabKey === tab.key ? "tab-button service-tab active" : "tab-button service-tab"} key={tab.key}>
-                <button onClick={() => void activateTab(tab.key)}>{tab.label}</button>
-                <button className="tab-close" onClick={() => closeTab(tab.key)} title="Close tab">
-                  x
-                </button>
-              </div>
-            ))}
-          </div>
-
-          {renderActiveTab()}
-          <div className={activeTabKey === "home" || activeTabKey === "users" ? "hidden-runner" : ""}>
-            <Suspense fallback={<section className="panel"><p className="muted">Loading action runner...</p></section>}>
-              <LazyActionRunner config={config} selection={activeSelection} devMode={devMode} onSaveConfig={saveCurrentConfig} />
-            </Suspense>
+          <div
+            aria-label="Workspace content"
+            className="tab-panel"
+            id="workspace-tabpanel"
+            role="region"
+            tabIndex={0}
+          >
+            {renderActiveTab()}
+            <div className={activeTabKey === "home" || activeTabKey === "users" ? "hidden-runner" : ""}>
+              <Suspense fallback={<section className="panel"><p className="muted">Loading action runner...</p></section>}>
+                <LazyActionRunner config={config} selection={activeSelection} devMode={devMode} onSaveConfig={saveCurrentConfig} />
+              </Suspense>
+            </div>
           </div>
         </div>
       </div>

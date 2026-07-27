@@ -131,6 +131,8 @@ jobs:
           cp version.json "$PACKAGE_DIR/"
           cp run.py "$PACKAGE_DIR/"
           cp -r server "$PACKAGE_DIR/"
+          mkdir -p "$PACKAGE_DIR/configs"
+          cp configs/postgres.example.json "$PACKAGE_DIR/configs/"
 
           find "$PACKAGE_DIR" -type d -name "__pycache__" -prune -exec rm -rf {} +
           find "$PACKAGE_DIR" -type f \( -name "*.pyc" -o -name "*.pyo" \) -delete

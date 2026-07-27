@@ -24,6 +24,7 @@ import CodeMirror from "@uiw/react-codemirror";
 import { StreamLanguage } from "@codemirror/language";
 import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { oneDark } from "@codemirror/theme-one-dark";
+import { EditorView } from "@codemirror/view";
 
 interface Props {
   value: string;
@@ -34,7 +35,7 @@ interface Props {
   theme?: "light" | "dark";
 }
 
-const shellExtensions = [StreamLanguage.define(shell)];
+const shellExtensions = [StreamLanguage.define(shell), EditorView.lineWrapping];
 
 export function ShellScriptEditor({
   value,

@@ -311,25 +311,58 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
       if (session.window.closed) continue;
 
       session.host.classList.toggle("active", session.contextKey === activeContextKey);
+      session.host.hidden = session.contextKey !== activeContextKey;
+      session.host.id = `console-panel-${safeWindowKey(session.contextKey)}`;
+      session.host.setAttribute("role", "tabpanel");
+      session.host.setAttribute("aria-labelledby", `console-tab-${safeWindowKey(session.contextKey)}`);
 
       const tab = consoleWindow.document.createElement("div");
       tab.className = session.contextKey === activeContextKey ? "console-popup-tab active" : "console-popup-tab";
+      tab.setAttribute("role", "presentation");
 
       const button = consoleWindow.document.createElement("button");
       button.type = "button";
       button.className = "console-popup-tab-main";
       button.title = session.title;
+      button.id = `console-tab-${safeWindowKey(session.contextKey)}`;
+      button.dataset.contextKey = session.contextKey;
+      button.setAttribute("role", "tab");
+      button.setAttribute("aria-controls", session.host.id);
+      button.setAttribute("aria-selected", String(session.contextKey === activeContextKey));
+      button.tabIndex = session.contextKey === activeContextKey ? 0 : -1;
       button.innerHTML = `<span></span><small></small>`;
       const titleNode = button.querySelector("span");
       const stateNode = button.querySelector("small");
       if (titleNode) titleNode.textContent = session.title;
       if (stateNode) stateNode.textContent = consoleStateText[session.state];
-      button.addEventListener("click", () => focusSession(session.contextKey));
+      button.addEventListener("click", () => focusSession(session.contextKey, "tab"));
+      button.addEventListener("keydown", (event) => {
+        const tabButtons = Array.from(
+          tabsHost.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'),
+        );
+        const currentIndex = tabButtons.indexOf(button);
+        if (event.key === "Delete") {
+          event.preventDefault();
+          closeSession(session.contextKey);
+          return;
+        }
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) || currentIndex < 0) return;
+        let nextIndex = currentIndex;
+        if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % tabButtons.length;
+        if (event.key === "ArrowLeft") nextIndex = (currentIndex - 1 + tabButtons.length) % tabButtons.length;
+        if (event.key === "Home") nextIndex = 0;
+        if (event.key === "End") nextIndex = tabButtons.length - 1;
+        const nextContextKey = tabButtons[nextIndex]?.dataset.contextKey;
+        if (!nextContextKey) return;
+        event.preventDefault();
+        focusSession(nextContextKey, "tab");
+      });
 
       const closeButton = consoleWindow.document.createElement("button");
       closeButton.type = "button";
       closeButton.className = "console-popup-tab-close";
-      closeButton.title = "Close console";
+      closeButton.setAttribute("aria-label", `Close ${session.title}`);
+      closeButton.title = `Close ${session.title}`;
       closeButton.textContent = "x";
       closeButton.addEventListener("click", () => closeSession(session.contextKey));
 
@@ -374,7 +407,7 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
       <strong>Remote Console</strong>
       <span id="console-subtitle">Switch between console tabs below.</span>
     </header>
-    <nav id="console-tabs" class="console-tabs"></nav>
+    <nav id="console-tabs" class="console-tabs" role="tablist" aria-label="Console tabs" aria-orientation="horizontal"></nav>
     <main class="console-shell">
       <div id="terminal-stack" class="terminal-stack"></div>
     </main>
@@ -405,6 +438,7 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
         --console-header-bg: #ffffff;
         --console-muted: #667085;
         --console-text: #18202a;
+        --focus-ring: #2563eb;
       }
       @media (prefers-color-scheme: dark) {
         :root {
@@ -413,6 +447,7 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
           --console-header-bg: #111827;
           --console-muted: #94a3b8;
           --console-text: #d1fae5;
+          --focus-ring: #60a5fa;
         }
       }
       * { box-sizing: border-box; }
@@ -452,6 +487,7 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
         height: 40px;
         overflow-x: auto;
         padding: 4px 8px;
+        scrollbar-width: thin;
       }
       .console-popup-tab {
         align-items: stretch;
@@ -474,9 +510,23 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
         cursor: pointer;
         font: inherit;
       }
+      .console-popup-tab-main:hover,
+      .console-popup-tab-close:hover {
+        background: color-mix(in srgb, var(--focus-ring) 12%, transparent);
+      }
+      .console-popup-tab-main:focus,
+      .console-popup-tab-close:focus {
+        outline: none;
+      }
+      .console-popup-tab-main:focus-visible,
+      .console-popup-tab-close:focus-visible {
+        outline: 3px solid color-mix(in srgb, var(--focus-ring) 78%, transparent);
+        outline-offset: -3px;
+      }
       .console-popup-tab-main {
         display: grid;
         gap: 2px;
+        max-width: min(320px, 72vw);
         min-width: 150px;
         padding: 3px 10px;
         text-align: left;
@@ -510,6 +560,10 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
       }
       .terminal-root.active {
         display: block;
+      }
+      .terminal-root:has(.xterm-helper-textarea:focus-visible) {
+        outline: 3px solid color-mix(in srgb, var(--focus-ring) 78%, transparent);
+        outline-offset: -3px;
       }
       .terminal-root .xterm {
         height: 100%;
@@ -630,7 +684,7 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
     }
   }
 
-  function focusSession(contextKey: string) {
+  function focusSession(contextKey: string, focusTarget: "tab" | "terminal" = "terminal") {
     const session = sessionsRef.current.get(contextKey);
     if (!session || session.window.closed) {
       removeClosedSession(contextKey);
@@ -638,11 +692,19 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
     }
     activateSession(session);
     session.window.focus();
-    session.terminal.focus();
+    if (focusTarget === "tab") {
+      session.window.document.getElementById(`console-tab-${safeWindowKey(contextKey)}`)?.focus();
+    } else {
+      session.terminal.focus();
+    }
   }
 
   function closeSession(contextKey: string) {
     disposeSession(contextKey, false);
+    const activeSession = getActiveSession();
+    if (activeSession) {
+      focusSession(activeSession.contextKey, "tab");
+    }
   }
 
   function setSessionState(contextKey: string, state: ConsoleState) {
