@@ -36,7 +36,14 @@ CONFIG_DIR = ROOT_DIR / "configs"
 
 _SAFE_SITE_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 _SCRIPTS_FILENAME = "scripts.json"
-
+_POSTGRES_FILENAME = "postgres.json"
+_POSTGRES_EXAMPLE_FILENAME = "postgres.example.json"
+_RESERVED_FILENAMES = {
+    _SCRIPTS_FILENAME,
+    _POSTGRES_FILENAME,
+    _POSTGRES_EXAMPLE_FILENAME,
+}
+_RESERVED_SITE_NAMES = {Path(filename).stem for filename in _RESERVED_FILENAMES}
 
 class ConfigStoreError(ValueError):
     pass
@@ -61,12 +68,14 @@ def _scripts_path() -> Path:
 
 
 def _iter_site_paths() -> List[Path]:
-    return [path for path in sorted(CONFIG_DIR.glob("*.json")) if path.name != _SCRIPTS_FILENAME]
+    return [path for path in sorted(CONFIG_DIR.glob("*.json")) if path.name not in _RESERVED_FILENAMES]
 
 
 def _validate_script_id(script_id: str) -> str:
     if not script_id or not _SAFE_SITE_RE.match(script_id):
         raise ConfigStoreError("script id must contain only letters, numbers, dot, dash, or underscore")
+    if script_id in _RESERVED_SITE_NAMES:
+        raise ConfigStoreError(f"script id '{script_id}' is reserved")
     return script_id
 
 
