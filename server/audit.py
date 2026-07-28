@@ -214,7 +214,6 @@ async def initialize() -> None:
                     user_id BIGINT REFERENCES maintain_tool_users(id) ON DELETE SET NULL,
                     ad_domain TEXT,
                     username TEXT,
-                    action TEXT NOT NULL,
                     method TEXT,
                     path TEXT NOT NULL,
                     route TEXT,
@@ -235,7 +234,6 @@ async def initialize() -> None:
                     status_code INTEGER NOT NULL,
                     success BOOLEAN NOT NULL,
                     client_ip TEXT,
-                    user_agent TEXT,
                     duration_ms INTEGER,
                     error_message TEXT,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -393,6 +391,13 @@ async def initialize() -> None:
                     CREATE INDEX IF NOT EXISTS maintain_tool_operation_logs_file_idx
                         ON maintain_tool_operation_logs (file_path, created_at DESC)
                         WHERE file_path IS NOT NULL;
+                    """
+                )
+                await connection.execute(
+                    """
+                    ALTER TABLE maintain_tool_operation_logs
+                        DROP COLUMN IF EXISTS action,
+                        DROP COLUMN IF EXISTS user_agent;
                     """
                 )
                 existing_admin = await connection.fetchrow(
@@ -938,14 +943,12 @@ async def delete_user(user_id: int) -> bool:
 async def record_operation(
     *,
     user: Optional[AuditUser],
-    action: str,
     method: Optional[str],
     path: str,
     route: Optional[str] = None,
     status_code: int,
     success: bool,
     client_ip: Optional[str],
-    user_agent: Optional[str],
     duration_ms: Optional[int] = None,
     target: Optional[AuditTarget] = None,
     error_message: Optional[str] = None,
@@ -962,7 +965,6 @@ async def record_operation(
             user_id,
             ad_domain,
             username,
-            action,
             method,
             path,
             route,
@@ -983,20 +985,18 @@ async def record_operation(
             status_code,
             success,
             client_ip,
-            user_agent,
             duration_ms,
             error_message
         )
         VALUES (
             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
             $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-            $21, $22, $23, $24, $25, $26, $27
+            $21, $22, $23, $24, $25
         )
         """,
         user.id if user is not None else None,
         actor_domain,
         actor_username,
-        action[:500],
         method[:20] if method else None,
         path[:2000],
         route[:2000] if route else None,
@@ -1017,7 +1017,6 @@ async def record_operation(
         status_code,
         success,
         client_ip[:255] if client_ip else None,
-        user_agent[:1000] if user_agent else None,
         duration_ms,
         error_message[:2000] if error_message else None,
     )
@@ -1039,7 +1038,6 @@ async def list_operations(
             user_id,
             ad_domain,
             username,
-            action,
             method,
             path,
             route,
@@ -1060,7 +1058,6 @@ async def list_operations(
             status_code,
             success,
             client_ip,
-            user_agent,
             duration_ms,
             error_message,
             created_at

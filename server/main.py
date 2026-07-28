@@ -343,14 +343,12 @@ class AuthenticationAuditMiddleware:
         if user is None:
             await audit.record_operation(
                 user=None,
-                action="authentication.required",
                 method=request.method,
                 path=request.url.path,
                 route=request.url.path,
                 status_code=401,
                 success=False,
                 client_ip=_client_ip(request),
-                user_agent=request.headers.get("user-agent"),
                 duration_ms=round((time.monotonic() - started_at) * 1000),
                 target=audit.AuditTarget(resource_type=_resource_type_for_path(request.url.path)),
             )
@@ -417,14 +415,12 @@ class AuthenticationAuditMiddleware:
                     target.target_user_id = int(path_params["user_id"])
             await audit.record_operation(
                 user=user,
-                action=f"{request.method} {route_path}",
                 method=request.method,
                 path=request.url.path,
                 route=route_path,
                 status_code=status_code,
                 success=response_complete and status_code < 400,
                 client_ip=_client_ip(request),
-                user_agent=request.headers.get("user-agent"),
                 duration_ms=round((time.monotonic() - started_at) * 1000),
                 target=target,
                 error_message=error_message,
@@ -486,14 +482,12 @@ async def login(
             user=None,
             ad_domain=ad_domain,
             username=username,
-            action="authentication.login",
             method="POST",
             path="/api/auth/login",
             route="/api/auth/login",
             status_code=502,
             success=False,
             client_ip=_client_ip(request),
-            user_agent=request.headers.get("user-agent"),
             duration_ms=round((time.monotonic() - started_at) * 1000),
             target=audit.AuditTarget(resource_type="authentication"),
             error_message=str(exc),
@@ -505,14 +499,12 @@ async def login(
             user=None,
             ad_domain=ad_domain,
             username=username,
-            action="authentication.login",
             method="POST",
             path="/api/auth/login",
             route="/api/auth/login",
             status_code=401,
             success=False,
             client_ip=_client_ip(request),
-            user_agent=request.headers.get("user-agent"),
             duration_ms=round((time.monotonic() - started_at) * 1000),
             target=audit.AuditTarget(resource_type="authentication"),
             error_message="Invalid credentials or account is not authorized.",
@@ -522,14 +514,12 @@ async def login(
     user, token = await audit.create_session(user)
     await audit.record_operation(
         user=user,
-        action="authentication.login",
         method="POST",
         path="/api/auth/login",
         route="/api/auth/login",
         status_code=200,
         success=True,
         client_ip=_client_ip(request),
-        user_agent=request.headers.get("user-agent"),
         duration_ms=round((time.monotonic() - started_at) * 1000),
         target=audit.AuditTarget(resource_type="authentication"),
     )
@@ -1662,14 +1652,12 @@ async def _authenticate_websocket(
     if not _websocket_origin_allowed(websocket):
         await audit.record_operation(
             user=None,
-            action=action,
             method="WEBSOCKET",
             path=websocket.url.path,
             route=websocket.url.path,
             status_code=403,
             success=False,
             client_ip=_client_ip(websocket),
-            user_agent=websocket.headers.get("user-agent"),
             target=target,
             error_message="WebSocket origin is not allowed.",
         )
@@ -1683,14 +1671,12 @@ async def _authenticate_websocket(
 
     await audit.record_operation(
         user=None,
-        action=action,
         method="WEBSOCKET",
         path=websocket.url.path,
         route=websocket.url.path,
         status_code=401,
         success=False,
         client_ip=_client_ip(websocket),
-        user_agent=websocket.headers.get("user-agent"),
         target=target,
         error_message="Authentication required.",
     )
@@ -1830,14 +1816,12 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
         await _close_websocket(websocket)
         await audit.record_operation(
             user=user,
-            action="websocket.execute",
             method="WEBSOCKET",
             path=websocket.url.path,
             route="/ws/execute/{site}/{vm}/{service}/{action}",
             status_code=status_code,
             success=success,
             client_ip=_client_ip(websocket),
-            user_agent=websocket.headers.get("user-agent"),
             duration_ms=round((time.monotonic() - started_at) * 1000),
             target=audit_target,
             error_message=error_message,
@@ -1902,14 +1886,12 @@ async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> No
         await _close_websocket(websocket)
         await audit.record_operation(
             user=user,
-            action="websocket.service_shell",
             method="WEBSOCKET",
             path=websocket.url.path,
             route="/ws/shell/{site}/{vm}/{service}",
             status_code=status_code,
             success=success,
             client_ip=_client_ip(websocket),
-            user_agent=websocket.headers.get("user-agent"),
             duration_ms=round((time.monotonic() - started_at) * 1000),
             target=audit_target,
             error_message=error_message,
@@ -1974,14 +1956,12 @@ async def vm_shell_ws(websocket: WebSocket, site: str, vm: str) -> None:
         await _close_websocket(websocket)
         await audit.record_operation(
             user=user,
-            action="websocket.vm_shell",
             method="WEBSOCKET",
             path=websocket.url.path,
             route="/ws/shell/{site}/{vm}",
             status_code=status_code,
             success=success,
             client_ip=_client_ip(websocket),
-            user_agent=websocket.headers.get("user-agent"),
             duration_ms=round((time.monotonic() - started_at) * 1000),
             target=audit_target,
             error_message=error_message,

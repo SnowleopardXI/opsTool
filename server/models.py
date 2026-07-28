@@ -123,7 +123,6 @@ class AuditLogEntry(BaseModel):
     user_id: Optional[int] = None
     ad_domain: Optional[str] = None
     username: Optional[str] = None
-    action: str
     method: Optional[str] = None
     path: str
     route: Optional[str] = None
@@ -144,7 +143,6 @@ class AuditLogEntry(BaseModel):
     status_code: int
     success: bool
     client_ip: Optional[str] = None
-    user_agent: Optional[str] = None
     duration_ms: Optional[int] = None
     error_message: Optional[str] = None
     created_at: datetime
