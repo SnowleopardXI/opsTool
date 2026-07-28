@@ -1,0 +1,6 @@
+{
+  "auth_url": "https://ad-dc-1.lab/auth/token",
+  "user_url": "https://ad-dc-1.lab/auth/getaduser/",
+  "verify_ssl": true,
+  "timeout_seconds": 10.0
+}

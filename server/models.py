@@ -24,7 +24,16 @@ from __future__ import annotations
 
 from typing import Dict, Optional, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class AdApiConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    auth_url: str = Field(default="https://ad-dc-1.lab/auth/token", min_length=1)
+    user_url: str = Field(default="https://ad-dc-1.lab/auth/getaduser/", min_length=1)
+    verify_ssl: bool = True
+    timeout_seconds: float = Field(default=10.0, gt=0)
 
 
 class ActionConfig(BaseModel):

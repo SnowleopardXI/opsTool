@@ -43,6 +43,7 @@ from .executor import stream_action, stream_service_shell, stream_vm_shell
 from .health_checks import run_site_health_checks, run_vm_health_checks
 from .models import (
     ActionConfig,
+    AdApiConfig,
     CombinedConfigsResponse,
     ConfigSummary,
     HealthChecksResponse,
@@ -362,6 +363,18 @@ def debug_close_all_connections() -> dict[str, object]:
 @app.get("/swagger", include_in_schema=False)
 def swagger() -> RedirectResponse:
     return RedirectResponse(url="/docs")
+
+
+@app.get("/api/ad-config", response_model=AdApiConfig, summary="Get the Active Directory API configuration")
+def get_ad_config() -> AdApiConfig:
+    require_dev_mode()
+    return config_store.load_ad_config()
+
+
+@app.put("/api/ad-config", response_model=AdApiConfig, summary="Update the Active Directory API configuration")
+def update_ad_config(config: AdApiConfig) -> AdApiConfig:
+    require_dev_mode()
+    return config_store.save_ad_config(config)
 
 
 @app.get(
