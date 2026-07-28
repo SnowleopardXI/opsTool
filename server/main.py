@@ -1777,7 +1777,7 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
         variables = json.loads(raw_variables)
         if not isinstance(variables, dict):
             variables = {}
-        audit_target.variable_names = sorted(str(key) for key in variables)
+        audit_target.variable_names = sorted(f"{k}={v}" for k, v in variables.items())
         stop_event = threading.Event()
         result = await _run_websocket_with_session_guard(
             websocket,

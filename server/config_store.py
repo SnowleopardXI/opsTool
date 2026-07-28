@@ -82,7 +82,7 @@ def _ad_path() -> Path:
     return CONFIG_DIR / _AD_FILENAME
 
 
-
+def _iter_site_paths() -> List[Path]:
     return [path for path in sorted(CONFIG_DIR.glob("*.json")) if path.name not in _RESERVED_FILENAMES]
 
 
