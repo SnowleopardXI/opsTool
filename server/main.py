@@ -46,6 +46,7 @@ from .executor import StreamResult, stream_action, stream_service_shell, stream_
 from .health_checks import run_site_health_checks, run_vm_health_checks
 from .models import (
     ActionConfig,
+    AdApiConfig,
     AdUserProfile,
     AuditLogEntry,
     AuthUserResponse,
@@ -540,6 +541,20 @@ async def logout(request: Request, response: Response) -> dict[str, str]:
     await audit.revoke_session(request.cookies.get(audit.session_cookie_name()))
     _delete_session_cookie(response)
     return {"status": "logged_out"}
+
+
+@app.get("/api/ad-config", response_model=AdApiConfig, summary="Get the Active Directory API configuration")
+def get_ad_config(request: Request) -> AdApiConfig:
+    require_local_admin(request)
+    _set_audit_target(request, resource_type="config", file_path="configs/ad.json")
+    return config_store.load_ad_config()
+
+
+@app.put("/api/ad-config", response_model=AdApiConfig, summary="Update the Active Directory API configuration")
+def update_ad_config(config: AdApiConfig, request: Request) -> AdApiConfig:
+    require_local_admin(request)
+    _set_audit_target(request, resource_type="config", file_path="configs/ad.json")
+    return config_store.save_ad_config(config)
 
 
 @app.get("/api/users", response_model=list[UserResponse], summary="List managed users")

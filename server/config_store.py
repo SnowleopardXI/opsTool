@@ -28,7 +28,7 @@ import re
 from pathlib import Path
 from typing import List
 
-from .models import ConfigSummary, PostgresConfig, ScriptsConfig, SiteConfig
+from .models import AdApiConfig, ConfigSummary, PostgresConfig, ScriptsConfig, SiteConfig
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -38,10 +38,14 @@ _SAFE_SITE_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 _SCRIPTS_FILENAME = "scripts.json"
 _POSTGRES_FILENAME = "postgres.json"
 _POSTGRES_EXAMPLE_FILENAME = "postgres.example.json"
+_AD_FILENAME = "ad.json"
+_AD_EXAMPLE_FILENAME = "ad.example.json"
 _RESERVED_FILENAMES = {
     _SCRIPTS_FILENAME,
     _POSTGRES_FILENAME,
     _POSTGRES_EXAMPLE_FILENAME,
+    _AD_FILENAME,
+    _AD_EXAMPLE_FILENAME,
 }
 _RESERVED_SITE_NAMES = {Path(filename).stem for filename in _RESERVED_FILENAMES}
 
@@ -74,7 +78,11 @@ def _postgres_path() -> Path:
     return CONFIG_DIR / _POSTGRES_FILENAME
 
 
-def _iter_site_paths() -> List[Path]:
+def _ad_path() -> Path:
+    return CONFIG_DIR / _AD_FILENAME
+
+
+
     return [path for path in sorted(CONFIG_DIR.glob("*.json")) if path.name not in _RESERVED_FILENAMES]
 
 
@@ -175,6 +183,26 @@ def load_postgres_config() -> PostgresConfig:
     with path.open("r", encoding="utf-8") as fp:
         data = json.load(fp)
     return PostgresConfig.model_validate(data)
+
+
+def load_ad_config() -> AdApiConfig:
+    ensure_config_dir()
+    path = _ad_path()
+    if not path.exists():
+        return AdApiConfig()
+    with path.open("r", encoding="utf-8") as fp:
+        data = json.load(fp)
+    return AdApiConfig.model_validate(data)
+
+
+def save_ad_config(config: AdApiConfig) -> AdApiConfig:
+    ensure_config_dir()
+    path = _ad_path()
+    payload = config.model_dump(mode="json", exclude_none=True)
+    with path.open("w", encoding="utf-8") as fp:
+        json.dump(payload, fp, ensure_ascii=False, indent=2)
+        fp.write("\n")
+    return config
 
 
 def delete_config(site: str) -> None:

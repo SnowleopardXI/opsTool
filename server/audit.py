@@ -498,15 +498,24 @@ async def close() -> None:
 
 
 def _ad_http_options() -> dict[str, object]:
+    cfg = config_store.load_ad_config()
+    verify = cfg.verify_ssl
+    timeout = cfg.timeout_seconds
+    # env var overrides for backwards compatibility
+    if os.getenv(AD_VERIFY_SSL_ENV) is not None:
+        verify = _env_bool(AD_VERIFY_SSL_ENV, True)
+    if os.getenv(AD_AUTH_TIMEOUT_ENV) is not None:
+        timeout = _env_float(AD_AUTH_TIMEOUT_ENV, 10.0, 0.1)
     return {
-        "verify": _env_bool(AD_VERIFY_SSL_ENV, True),
-        "timeout": _env_float(AD_AUTH_TIMEOUT_ENV, 10.0, 0.1),
+        "verify": verify,
+        "timeout": timeout,
         "follow_redirects": False,
     }
 
 
 async def authenticate_with_ad(ad_domain: str, username: str, password: str) -> bool:
-    url = os.getenv(AD_AUTH_URL_ENV, DEFAULT_AD_AUTH_URL).strip()
+    cfg = config_store.load_ad_config()
+    url = (os.getenv(AD_AUTH_URL_ENV) or cfg.auth_url).strip()
     if not url:
         raise RuntimeError(f"{AD_AUTH_URL_ENV} must not be empty.")
 
@@ -535,7 +544,8 @@ async def authenticate_with_ad(ad_domain: str, username: str, password: str) -> 
 
 
 async def get_ad_user_profile(ad_domain: str, username: str) -> dict[str, str]:
-    url = os.getenv(AD_USER_URL_ENV, DEFAULT_AD_USER_URL).strip()
+    cfg = config_store.load_ad_config()
+    url = (os.getenv(AD_USER_URL_ENV) or cfg.user_url).strip()
     if not url:
         raise RuntimeError(f"{AD_USER_URL_ENV} must not be empty.")
 

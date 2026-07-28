@@ -36,6 +36,15 @@ class LocalAdminConfig(BaseModel):
     display_name: str = Field(default="Local Administrator", min_length=1, max_length=256)
 
 
+class AdApiConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    auth_url: str = Field(default="https://ad-dc-1.lab/auth/token", min_length=1)
+    user_url: str = Field(default="https://ad-dc-1.lab/auth/getaduser/", min_length=1)
+    verify_ssl: bool = True
+    timeout_seconds: float = Field(default=10.0, gt=0)
+
+
 class PostgresConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
