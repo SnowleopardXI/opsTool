@@ -68,6 +68,7 @@ interface Props {
   selection: Selection;
   onChange: (config: SiteConfig) => void;
   theme?: "light" | "dark";
+  canEditConfig?: boolean;
 }
 
 interface TransferState extends SftpTransferProgress {
@@ -203,14 +204,14 @@ function buildPopupUrl(view: "remote-editor" | "remote-diff", site?: string, vm?
   return url.toString();
 }
 
-export function RemoteFileEditor({ config, selection, onChange, theme = "light" }: Props) {
+export function RemoteFileEditor({ config, selection, onChange, theme = "light", canEditConfig = true }: Props) {
   const vm = selection.vm ?? Object.keys(config?.vms ?? {})[0];
   const service = selection.service;
   const selectedVm = vm ? config?.vms[vm] : undefined;
   const selectedService = service && selectedVm ? selectedVm.services[service] : undefined;
   const servicePath = selectedService?.location;
   const serviceUseSudo = Boolean(selectedService?.use_sudo);
-  const canToggleServiceUseSudo = Boolean(config && vm && service && selectedVm && selectedService);
+  const canToggleServiceUseSudo = Boolean(canEditConfig && config && vm && service && selectedVm && selectedService);
   const defaultPath = servicePath || ".";
   const [directoryPath, setDirectoryPath] = useState(defaultPath);
   const [directoryInputPath, setDirectoryInputPath] = useState(defaultPath);
@@ -1923,13 +1924,6 @@ function RemoteEditorWindow({
     void loadTreeDirectory(entry);
   }
 
-  function selectTreeEntry(entry: SftpEntry) {
-    setSelectedEntryPath(entry.path);
-    if (!entry.is_dir) {
-      onSetFilePath(entry.path);
-    }
-  }
-
   function revealSearchMatch(index: number) {
     if (searchMatches.length === 0) return;
     const normalizedIndex = ((index % searchMatches.length) + searchMatches.length) % searchMatches.length;
@@ -2120,7 +2114,6 @@ function RemoteEditorWindow({
                 treeEntriesByPath={treeEntriesByPath}
                 onOpenFile={onOpenFile}
                 onOpenContextMenu={openContextMenu}
-                onSelectEntry={selectTreeEntry}
                 onToggleDirectory={toggleTreeDirectory}
                 sort={sort}
               />
@@ -2220,6 +2213,7 @@ function RemoteEditorWindow({
             ) : null}
             <CodeMirror
               className="remote-file-code-editor"
+              key={openedPath || filePath || "empty"}
               value={draftContent}
               height="100%"
               theme={editorTheme}
@@ -2426,7 +2420,6 @@ interface FileTreeRowsProps {
   sort: FileSort;
   onOpenFile: (path?: string, size?: number) => void;
   onOpenContextMenu: (event: ReactMouseEvent, entry: SftpEntry) => void;
-  onSelectEntry: (entry: SftpEntry) => void;
   onToggleDirectory: (entry: SftpEntry) => void;
 }
 
@@ -2443,7 +2436,6 @@ function FileTreeRows({
   sort,
   onOpenFile,
   onOpenContextMenu,
-  onSelectEntry,
   onToggleDirectory,
 }: FileTreeRowsProps) {
   return (
@@ -2474,9 +2466,11 @@ function FileTreeRows({
               <button
                 className="file-main"
                 disabled={busy}
-                onClick={() => (entry.is_dir ? onToggleDirectory(entry) : onSelectEntry(entry))}
-                onDoubleClick={() => {
-                  if (entry.is_dir) return;
+                onClick={() => {
+                  if (entry.is_dir) {
+                    onToggleDirectory(entry);
+                    return;
+                  }
                   onOpenFile(entry.path, entry.size);
                 }}
                 title={entry.path}
@@ -2509,7 +2503,6 @@ function FileTreeRows({
                   treeEntriesByPath={treeEntriesByPath}
                   onOpenFile={onOpenFile}
                   onOpenContextMenu={onOpenContextMenu}
-                  onSelectEntry={onSelectEntry}
                   onToggleDirectory={onToggleDirectory}
                   sort={sort}
                 />

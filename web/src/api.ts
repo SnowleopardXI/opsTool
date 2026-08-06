@@ -21,6 +21,8 @@
  *         ♪ Miku Miku ni shite ageru ♪
  */
 import type {
+  AccessGroup,
+  AccessGroupInput,
   AdUserProfile,
   AuthUser,
   CombinedConfigsResponse,
@@ -195,21 +197,45 @@ export function listUsers(): Promise<ManagedUser[]> {
   return request<ManagedUser[]>("/api/users");
 }
 
+export function listGroups(): Promise<AccessGroup[]> {
+  return request<AccessGroup[]>("/api/groups");
+}
+
+export function createGroup(group: AccessGroupInput): Promise<AccessGroup> {
+  return request<AccessGroup>("/api/groups", {
+    method: "POST",
+    body: JSON.stringify(group),
+  });
+}
+
+export function updateGroup(groupId: number, group: AccessGroupInput): Promise<AccessGroup> {
+  return request<AccessGroup>(`/api/groups/${groupId}`, {
+    method: "PUT",
+    body: JSON.stringify(group),
+  });
+}
+
+export function deleteGroup(groupId: number): Promise<{ status: string }> {
+  return request<{ status: string }>(`/api/groups/${groupId}`, {
+    method: "DELETE",
+  });
+}
+
 export function getAdUserProfile(dc: string, name: string): Promise<AdUserProfile> {
   const params = new URLSearchParams({ dc, name });
   return request<AdUserProfile>(`/api/users/ad-profile?${params.toString()}`);
 }
 
-export function createUser(dc: string, name: string, isDev: boolean): Promise<ManagedUser> {
+export function createUser(dc: string, name: string, isDev: boolean, groupIds: number[]): Promise<ManagedUser> {
   return request<ManagedUser>("/api/users", {
     method: "POST",
-    body: JSON.stringify({ dc, name, is_dev: isDev }),
+    body: JSON.stringify({ dc, name, is_dev: isDev, group_ids: groupIds }),
   });
 }
 
 export function updateUser(
   userId: number,
-  updates: { is_dev?: boolean; enabled?: boolean; password?: string },
+  updates: { is_dev?: boolean; enabled?: boolean; password?: string; group_ids?: number[] },
 ): Promise<ManagedUser> {
   return request<ManagedUser>(`/api/users/${userId}`, {
     method: "PUT",

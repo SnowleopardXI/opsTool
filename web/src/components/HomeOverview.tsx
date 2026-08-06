@@ -32,6 +32,7 @@ interface Props {
   selection: Selection;
   expanded: Record<string, boolean>;
   devMode: boolean;
+  canCreateSite: boolean;
   healthByVm: Record<string, VMHealthDisplay>;
   healthByService: Record<string, ServiceHealthDisplay>;
   healthChecking: boolean;
@@ -50,6 +51,7 @@ export function HomeOverview({
   selection,
   expanded,
   devMode,
+  canCreateSite,
   healthByVm,
   healthByService,
   healthChecking,
@@ -78,7 +80,7 @@ export function HomeOverview({
       <section className="panel home-overview">
         <div className="panel-title">
           Sites
-          {devMode ? (
+          {canCreateSite ? (
             <button type="button" className="small-button" onClick={onCreateSite}>
               + Site
             </button>
@@ -97,7 +99,7 @@ export function HomeOverview({
           <button type="button" className="small-button" onClick={onRefreshHealth} disabled={!config || healthChecking}>
             {healthChecking ? "Checking..." : "Check Health"}
           </button>
-          {devMode ? (
+          {canCreateSite ? (
             <button type="button" className="small-button" onClick={onCreateSite}>
               + Site
             </button>

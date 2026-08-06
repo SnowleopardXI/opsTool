@@ -217,6 +217,15 @@ export function App() {
   const activeTab = tabs.find((tab) => tab.key === activeTabKey);
   const activeSelection: Selection = activeTab?.selection ?? selection;
   const devMode = authUser?.is_dev ?? false;
+  const activeSite = activeSelection.site ?? config?.site;
+  const canRemoteAccess = Boolean(
+    authUser &&
+      activeSite &&
+      (authUser.is_local_admin ||
+        authUser.remote_access_all_sites ||
+        authUser.remote_access_sites.some((site) => site.toLocaleLowerCase() === activeSite.toLocaleLowerCase())),
+  );
+  const canCreateSite = Boolean(devMode && authUser && (authUser.is_local_admin || authUser.all_sites));
   const displayedFrontendHash = FRONTEND_HASH || versionInfo?.frontend_hash || "dev";
   const displayedBuildTime = FRONTEND_BUILD_TIME || versionInfo?.build_time || "unknown";
   const workspaceTabs = [
@@ -1017,6 +1026,7 @@ export function App() {
           selection={selection}
           expanded={homeExpanded}
           devMode={devMode}
+          canCreateSite={canCreateSite}
           healthByVm={healthByVm}
           healthByService={healthByService}
           healthChecking={healthCheckingSite === config?.site}
@@ -1103,9 +1113,15 @@ export function App() {
           onDeleteService={deleteService}
           theme={theme}
         />
-        {devMode ? (
+        {canRemoteAccess ? (
           <Suspense fallback={<section className="panel"><p className="muted">Loading remote editor...</p></section>}>
-            <LazyRemoteFileEditor config={config} selection={activeSelection} onChange={changeConfig} theme={theme} />
+            <LazyRemoteFileEditor
+              config={config}
+              selection={activeSelection}
+              onChange={changeConfig}
+              theme={theme}
+              canEditConfig={devMode}
+            />
           </Suspense>
         ) : null}
       </>
@@ -1147,9 +1163,9 @@ export function App() {
             setDirty(false);
             return;
           }
-          await ensureSiteLoaded(restoredSite);
-          setSelection(restoredTab.selection);
-          return;
+          setTabs((current) => current.filter((tab) => tab.selection.site !== restoredSite));
+          setActiveTabKey("home");
+          setSelection({});
         }
 
         if (activeTabKey !== "home") {
@@ -1311,7 +1327,7 @@ export function App() {
               <button className="primary" onClick={saveCurrentConfig} disabled={!config || !dirty}>
                 Save JSON
               </button>
-              <button onClick={createSite}>New Site</button>
+              {canCreateSite ? <button onClick={createSite}>New Site</button> : null}
             </>
           ) : null}
         </div>
@@ -1403,7 +1419,13 @@ export function App() {
             {renderActiveTab()}
             <div className={activeTabKey === "home" || activeTabKey === "users" ? "hidden-runner" : ""}>
               <Suspense fallback={<section className="panel"><p className="muted">Loading action runner...</p></section>}>
-                <LazyActionRunner config={config} selection={activeSelection} devMode={devMode} onSaveConfig={saveCurrentConfig} />
+                <LazyActionRunner
+                  config={config}
+                  selection={activeSelection}
+                  devMode={devMode}
+                  canRemoteAccess={canRemoteAccess}
+                  onSaveConfig={saveCurrentConfig}
+                />
               </Suspense>
             </div>
           </div>

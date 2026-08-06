@@ -21,7 +21,8 @@
 - **动作执行**：按 `site/vm/service/action` 执行远程脚本
 - **实时日志**：WebSocket 实时输出命令执行日志
 - **交互终端**：支持 Service 级与 VM 级 shell
-- **远程文件编辑**：读取 UTF-8 文本、保存前自动备份、支持 sudo 写入
+- **固定深色 SSH**：独立 SSH/动作终端始终使用深色主题，不跟随系统外观
+- **远程文件编辑**：单击文件即切换当前编辑内容，保存前自动备份，支持 sudo 写入
 - **文件差异对比**：远程文件 vs 远程文件、远程文件 vs 浏览器草稿
 - **SFTP 文件管理**：目录浏览、上传、下载、重命名、删除（空目录或文件）
 - **连接调试**：查看并手动关闭 SSH/SFTP 连接（Debug 面板）
@@ -61,6 +62,7 @@ maintainTool/
 │  ├─ sftp.py               # SFTP 读写/下载/上传/重命名
 │  ├─ remote_files.py       # 远程文本读写与 diff
 │  ├─ sftp_pool.py          # SFTP 连接池
+│  ├─ sql/                   # PostgreSQL 建表与兼容迁移 SQL
 │  └─ version.py            # 版本信息读取
 ├─ web/src/                 # React 前端源码
 ├─ configs/                 # 站点、脚本与 PostgreSQL 配置
@@ -97,8 +99,17 @@ npm run build:web
 
 ## 5.3 配置认证与 PostgreSQL
 
-服务启动时会自动创建 `maintain_tool_users`、`maintain_tool_sessions` 和
-`maintain_tool_operation_logs` 表。运行数据库账号需要当前 schema 的建表和读写权限。
+服务启动时会自动创建用户、用户组、组站点、会话和操作日志相关表。运行数据库账号需要当前
+schema 的建表和读写权限。
+
+建表和迁移 SQL 位于 `server/sql/`，按文件名前缀顺序执行：
+
+- `001_tables.sql`：当前完整表结构。
+- `002_legacy_schema.sql`：旧字段补齐、旧审计 JSON 数据迁移及废弃字段清理。
+- `003_indexes.sql`：当前所有索引。
+- `004_legacy_group_backfill.sql`：为升级前已有用户回填兼容用户组。
+
+本地管理员初始化仍由后端执行，因为密码必须在运行时读取配置并生成 PBKDF2-SHA256 哈希。
 
 先复制 PostgreSQL 配置模板：
 
@@ -185,11 +196,18 @@ http://127.0.0.1:5173
 
 ---
 
-## 6.1 用户权限
+## 6.1 用户与用户组权限
 
 - **local 管理员**：本地密码登录、始终拥有 dev 权限，并独占用户增删改查页面。
-- **dev 用户**：可编辑配置和脚本、使用 SSH shell、远程文件管理、连接调试和审计接口。
-- **non-dev 用户**：只能查看脱敏后的站点结构、运行已配置动作和执行健康检查。
+- **dev 权限**：控制配置和脚本编辑、连接调试和审计接口，不再单独决定文件或 SSH 权限。
+- **用户组**：每个用户至少加入一个组，可加入多个组；组可授权指定站点或全部站点。
+- **文件 + 独立 SSH**：组内为同一个联合开关。开启后，该组授权站点可使用文件管理、远程文本编辑、
+  VM SSH 和 Service SSH；关闭后仍可查看站点、运行已配置动作和执行健康检查。
+- **多组并集**：用户可访问所有所属组授权站点；任一包含该站点的组开启联合开关，即拥有该站点的
+  文件和独立 SSH 权限。
+
+升级时，已有 dev 用户会自动加入“Legacy dev access”全站组，已有 non-dev 用户会自动加入
+“Legacy standard access”全站组，以保持原有访问行为。
 
 AD 用户必须由 local 管理员通过用户页面添加。创建时后端调用
 `GET /auth/getaduser/?dc=...&name=...` 获取显示名、部门、公司和邮箱等资料。

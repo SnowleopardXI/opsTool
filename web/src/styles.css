@@ -752,6 +752,53 @@ kbd {
   gap: 6px;
 }
 
+.group-create-grid {
+  align-items: end;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(200px, 1fr) auto auto auto;
+}
+
+.group-create-grid > label:not(.checkbox-label) {
+  display: grid;
+  font-size: 14px;
+  gap: 6px;
+}
+
+.group-list {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+}
+
+.group-card {
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+}
+
+.group-card-header {
+  align-items: center;
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.permission-options {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.permission-options.vertical {
+  align-items: flex-start;
+  flex-direction: column;
+  flex-wrap: nowrap;
+}
+
 .user-dev-checkbox {
   min-height: 38px;
 }
@@ -784,7 +831,7 @@ kbd {
 .user-table {
   border-collapse: collapse;
   font-size: 13px;
-  min-width: 980px;
+  min-width: 1240px;
   width: 100%;
 }
 
@@ -826,6 +873,11 @@ kbd {
   display: grid;
   gap: 6px;
   grid-template-columns: minmax(160px, 1fr) auto;
+}
+
+.local-admin-actions {
+  display: grid;
+  gap: 8px;
 }
 
 .title-actions {
@@ -1874,6 +1926,7 @@ kbd {
   }
 
   .user-create-grid,
+  .group-create-grid,
   .ad-profile-preview {
     grid-template-columns: 1fr;
   }

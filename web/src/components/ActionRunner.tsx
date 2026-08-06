@@ -33,6 +33,7 @@ interface Props {
   config?: SiteConfig;
   selection: Selection;
   devMode: boolean;
+  canRemoteAccess: boolean;
   onSaveConfig: () => Promise<SiteConfig | undefined>;
 }
 
@@ -52,11 +53,6 @@ const darkConsoleTheme = {
   foreground: "#d1fae5",
 };
 
-const lightConsoleTheme = {
-  background: "#f8fafc",
-  foreground: "#18202a",
-};
-
 const TERMINAL_DIVIDER = "=".repeat(72);
 
 type ConsoleSession = {
@@ -71,10 +67,6 @@ type ConsoleSession = {
   closeTimer: number | null;
   state: ConsoleState;
 };
-
-function getConsoleTerminalTheme(prefersDark: boolean) {
-  return prefersDark ? darkConsoleTheme : lightConsoleTheme;
-}
 
 function safeWindowKey(value: string | undefined) {
   return (value || "default").replace(/[^A-Za-z0-9_-]+/g, "_");
@@ -126,7 +118,7 @@ function formatExitBlock(code: unknown) {
   return `${terminalSection(`SCRIPT FINISHED: EXIT ${exitCode}`)}`;
 }
 
-export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props) {
+export function ActionRunner({ config, selection, devMode, canRemoteAccess, onSaveConfig }: Props) {
   const [savingBeforeRun, setSavingBeforeRun] = useState(false);
   const [consoleState, setConsoleState] = useState<ConsoleState>("closed");
   const [consoleMessage, setConsoleMessage] = useState("");
@@ -138,8 +130,8 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
   const selectedService = selection.vm && selection.service ? config?.vms[selection.vm]?.services[selection.service] : undefined;
   const selectedAction = selectedService && selection.action ? selectedService.actions[selection.action] : undefined;
   const canRun = Boolean(config && selection.vm && selection.service && selection.action && selectedAction !== undefined);
-  const canOpenVmShell = Boolean(devMode && config && selection.vm && config.vms[selection.vm]);
-  const canOpenServiceShell = Boolean(devMode && config && selection.vm && selection.service && selectedService);
+  const canOpenVmShell = Boolean(canRemoteAccess && config && selection.vm && config.vms[selection.vm]);
+  const canOpenServiceShell = Boolean(canRemoteAccess && config && selection.vm && selection.service && selectedService);
 
   useEffect(() => {
     return () => {
@@ -432,23 +424,13 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
       shellStyle.id = "xterm-shell-style";
       shellStyle.textContent = `
       :root {
-        color-scheme: light dark;
-        --console-bg: #f8fafc;
-        --console-border: #cfd8e3;
-        --console-header-bg: #ffffff;
-        --console-muted: #667085;
-        --console-text: #18202a;
-        --focus-ring: #2563eb;
-      }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --console-bg: #0f172a;
-          --console-border: #334155;
-          --console-header-bg: #111827;
-          --console-muted: #94a3b8;
-          --console-text: #d1fae5;
-          --focus-ring: #60a5fa;
-        }
+        color-scheme: dark;
+        --console-bg: #0f172a;
+        --console-border: #334155;
+        --console-header-bg: #111827;
+        --console-muted: #94a3b8;
+        --console-text: #d1fae5;
+        --focus-ring: #60a5fa;
       }
       * { box-sizing: border-box; }
       html, body { height: 100%; margin: 0; }
@@ -585,14 +567,13 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
     terminalHost.dataset.contextKey = contextKey;
     terminalStack.appendChild(terminalHost);
 
-    const prefersDarkConsole = consoleWindow.matchMedia("(prefers-color-scheme: dark)");
     const terminal = new Terminal({
       convertEol: true,
       cursorBlink: true,
       fontFamily: '"SFMono-Regular", Consolas, monospace',
       fontSize: 13,
       scrollback: 5000,
-      theme: getConsoleTerminalTheme(prefersDarkConsole.matches),
+      theme: darkConsoleTheme,
     });
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
@@ -604,9 +585,6 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
     const fitTerminal = () => {
       fitAddon.fit();
       sendTerminalResize(session);
-    };
-    const applyConsoleTheme = () => {
-      terminal.options.theme = getConsoleTerminalTheme(prefersDarkConsole.matches);
     };
     let session: ConsoleSession;
     const dataDisposable = terminal.onData((data) => {
@@ -622,8 +600,6 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
 
     consoleWindow.addEventListener("resize", fitTerminal);
     consoleWindow.addEventListener("beforeunload", closeSocket);
-    prefersDarkConsole.addEventListener("change", applyConsoleTheme);
-
     session = {
       contextKey,
       title,
@@ -636,7 +612,6 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
         dataDisposable.dispose();
         consoleWindow.removeEventListener("resize", fitTerminal);
         consoleWindow.removeEventListener("beforeunload", closeSocket);
-        prefersDarkConsole.removeEventListener("change", applyConsoleTheme);
       },
       closeTimer: null,
       state: "ready",
@@ -890,7 +865,7 @@ export function ActionRunner({ config, selection, devMode, onSaveConfig }: Props
         <button className="primary" disabled={!canRun || selectedActionRunning || savingBeforeRun} onClick={run}>
           {runButtonText}
         </button>
-        {devMode ? (
+        {canRemoteAccess ? (
           <>
             <button disabled={!canOpenServiceShell || savingBeforeRun} onClick={openServiceSsh}>
               Open Service SSH

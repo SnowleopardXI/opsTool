@@ -41,7 +41,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import audit, config_store
-from .connection_debug import close_all_connections, close_connection, list_connections
+from .connection_debug import close_connection, list_connections
 from .executor import StreamResult, stream_action, stream_service_shell, stream_vm_shell
 from .health_checks import run_site_health_checks, run_vm_health_checks
 from .models import (
@@ -52,6 +52,9 @@ from .models import (
     AuthUserResponse,
     CombinedConfigsResponse,
     ConfigSummary,
+    GroupCreateRequest,
+    GroupResponse,
+    GroupUpdateRequest,
     HealthChecksResponse,
     HealthCheckConfig,
     LoginRequest,
@@ -195,6 +198,23 @@ def require_dev_user(request: Request) -> audit.AuditUser:
     return user
 
 
+def require_site_access(request: Request, site: str) -> audit.AuditUser:
+    user = _request_user(request)
+    if not user.can_access_site(site):
+        raise HTTPException(status_code=403, detail=f"You do not have access to site '{site}'.")
+    return user
+
+
+def require_remote_access(request: Request, site: str) -> audit.AuditUser:
+    user = require_site_access(request, site)
+    if not user.can_remote_access(site):
+        raise HTTPException(
+            status_code=403,
+            detail=f"File browsing and standalone SSH are not enabled for site '{site}'.",
+        )
+    return user
+
+
 def require_local_admin(request: Request) -> audit.AuditUser:
     user = _request_user(request)
     if not user.is_local_admin or user.ad_domain.casefold() != audit.LOCAL_DOMAIN:
@@ -208,7 +228,7 @@ def _action_variables(action: object) -> dict[str, str]:
     return dict(getattr(action, "variables", {}) or {})
 
 
-def public_config(config: SiteConfig) -> SiteConfig:
+def public_config(config: SiteConfig, include_remote_details: bool = False) -> SiteConfig:
     return SiteConfig(
         site=config.site,
         vms={
@@ -227,8 +247,8 @@ def public_config(config: SiteConfig) -> SiteConfig:
                 else None,
                 services={
                     service_name: ServiceConfig(
-                        location="",
-                        use_sudo=False,
+                        location=service.location if include_remote_details else "",
+                        use_sudo=service.use_sudo if include_remote_details else False,
                         health_check=HealthCheckConfig(
                             script="",
                             variables=dict(service.health_check.variables),
@@ -252,7 +272,7 @@ def public_config(config: SiteConfig) -> SiteConfig:
 def visible_config(config: SiteConfig, user: audit.AuditUser) -> SiteConfig:
     if user.is_dev:
         return config
-    return public_config(config)
+    return public_config(config, include_remote_details=user.can_remote_access(config.site))
 
 
 def _client_ip(connection: Union[Request, WebSocket]) -> str:
@@ -267,7 +287,23 @@ def _auth_user_response(user: audit.AuditUser) -> AuthUserResponse:
         display_name=user.display_name,
         is_dev=user.is_dev,
         is_local_admin=user.is_local_admin,
+        all_sites=user.all_sites,
+        remote_access_all_sites=user.remote_access_all_sites,
+        sites=sorted(user.sites),
+        remote_access_sites=sorted(user.remote_access_sites),
     )
+
+
+def _canonical_group_sites(all_sites: bool, sites: list[str]) -> list[str]:
+    if all_sites:
+        return []
+    configured_sites = config_store.load_all_configs()
+    canonical_by_key = {site.casefold(): site for site in configured_sites}
+    requested_keys = {site.strip().casefold() for site in sites if site.strip()}
+    unknown = sorted(key for key in requested_keys if key not in canonical_by_key)
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"Unknown site(s): {', '.join(unknown)}")
+    return [canonical_by_key[key] for key in sorted(requested_keys)]
 
 
 def _set_session_cookie(response: Response, token: str) -> None:
@@ -295,7 +331,7 @@ def _delete_session_cookie(response: Response) -> None:
 def _resource_type_for_path(path: str) -> str:
     if path.startswith("/api/auth/"):
         return "authentication"
-    if path.startswith("/api/users"):
+    if path.startswith("/api/users") or path.startswith("/api/groups"):
         return "user"
     if path.startswith("/api/sftp/") or path.startswith("/api/remote-file/"):
         return "remote_file"
@@ -557,6 +593,65 @@ def update_ad_config(config: AdApiConfig, request: Request) -> AdApiConfig:
     return config_store.save_ad_config(config)
 
 
+@app.get("/api/groups", response_model=list[GroupResponse], summary="List access groups")
+async def get_groups(request: Request) -> list[GroupResponse]:
+    require_local_admin(request)
+    return [GroupResponse(**group) for group in await audit.list_groups()]
+
+
+@app.post("/api/groups", response_model=GroupResponse, status_code=201, summary="Create an access group")
+async def create_access_group(payload: GroupCreateRequest, request: Request) -> GroupResponse:
+    require_local_admin(request)
+    try:
+        group = await audit.create_group(
+            name=payload.name,
+            all_sites=payload.all_sites,
+            sites=_canonical_group_sites(payload.all_sites, payload.sites),
+            allow_remote_access=payload.allow_remote_access,
+        )
+    except audit.GroupAlreadyExistsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return GroupResponse(**group)
+
+
+@app.put("/api/groups/{group_id}", response_model=GroupResponse, summary="Update an access group")
+async def update_access_group(
+    group_id: int,
+    payload: GroupUpdateRequest,
+    request: Request,
+) -> GroupResponse:
+    require_local_admin(request)
+    try:
+        group = await audit.update_group(
+            group_id,
+            name=payload.name,
+            all_sites=payload.all_sites,
+            sites=_canonical_group_sites(payload.all_sites, payload.sites),
+            allow_remote_access=payload.allow_remote_access,
+        )
+    except audit.GroupAlreadyExistsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if group is None:
+        raise HTTPException(status_code=404, detail="Group not found.")
+    return GroupResponse(**group)
+
+
+@app.delete("/api/groups/{group_id}", summary="Delete an access group")
+async def delete_access_group(group_id: int, request: Request) -> dict[str, str]:
+    require_local_admin(request)
+    try:
+        deleted = await audit.delete_group(group_id)
+    except audit.GroupInUseError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Group not found.")
+    return {"status": "deleted"}
+
+
 @app.get("/api/users", response_model=list[UserResponse], summary="List managed users")
 async def get_users(request: Request) -> list[UserResponse]:
     require_local_admin(request)
@@ -623,7 +718,7 @@ async def create_managed_user(payload: UserCreateRequest, request: Request) -> U
     )
     try:
         profile = await audit.get_ad_user_profile(ad_domain, username)
-        created = await audit.create_ad_user(profile, payload.is_dev)
+        created = await audit.create_ad_user(profile, payload.is_dev, payload.group_ids)
         _set_audit_target(
             request,
             target_user_id=created["id"],
@@ -653,6 +748,7 @@ async def update_managed_user(
             is_dev=payload.is_dev,
             enabled=payload.enabled,
             password=payload.password,
+            group_ids=payload.group_ids,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -755,31 +851,55 @@ def version() -> dict[str, str]:
 
 @app.get("/api/debug/connections", summary="List active SSH and pooled SFTP connections")
 def debug_connections(request: Request) -> dict[str, list[dict[str, object]]]:
-    require_dev_user(request)
+    user = require_dev_user(request)
     return {
-        "ssh": list_connections(),
-        "sftp": list_sftp_pool_connections(),
+        "ssh": [connection for connection in list_connections() if user.can_remote_access(str(connection.get("site") or ""))],
+        "sftp": [
+            connection
+            for connection in list_sftp_pool_connections()
+            if user.can_remote_access(str(connection.get("site") or ""))
+        ],
     }
 
 
 @app.post("/api/debug/connections/ssh/{connection_id}/close", summary="Close one active SSH/action connection")
 def debug_close_ssh_connection(connection_id: str, request: Request) -> dict[str, object]:
-    require_dev_user(request)
+    user = require_dev_user(request)
+    connection = next((item for item in list_connections() if item.get("id") == connection_id), None)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="SSH connection not found.")
+    if not user.can_remote_access(str(connection.get("site") or "")):
+        raise HTTPException(status_code=403, detail="You do not have access to this connection.")
     return {"closed": close_connection(connection_id)}
 
 
 @app.post("/api/debug/connections/sftp/{connection_id}/close", summary="Close one pooled SFTP connection")
 def debug_close_sftp_connection(connection_id: str, request: Request) -> dict[str, object]:
-    require_dev_user(request)
+    user = require_dev_user(request)
+    connection = next((item for item in list_sftp_pool_connections() if item.get("id") == connection_id), None)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="SFTP connection not found.")
+    if not user.can_remote_access(str(connection.get("site") or "")):
+        raise HTTPException(status_code=403, detail="You do not have access to this connection.")
     return {"closed": close_sftp_pool_connection(connection_id)}
 
 
 @app.post("/api/debug/connections/close-all", summary="Close all debug-managed SSH and SFTP connections")
 def debug_close_all_connections(request: Request) -> dict[str, object]:
-    require_dev_user(request)
-    closed_ssh = close_all_connections()
-    close_sftp_pool()
-    return {"closed_ssh": closed_ssh, "closed_sftp_pool": True}
+    user = require_dev_user(request)
+    ssh_ids = [
+        str(connection["id"])
+        for connection in list_connections()
+        if connection.get("id") and user.can_remote_access(str(connection.get("site") or ""))
+    ]
+    sftp_ids = [
+        str(connection["id"])
+        for connection in list_sftp_pool_connections()
+        if connection.get("id") and user.can_remote_access(str(connection.get("site") or ""))
+    ]
+    closed_ssh = sum(1 for connection_id in ssh_ids if close_connection(connection_id))
+    closed_sftp = sum(1 for connection_id in sftp_ids if close_sftp_pool_connection(connection_id))
+    return {"closed_ssh": closed_ssh, "closed_sftp_pool": closed_sftp > 0}
 
 
 @app.get("/swagger", include_in_schema=False)
@@ -802,8 +922,9 @@ def swagger() -> RedirectResponse:
         }
     },
 )
-def list_configs() -> list[ConfigSummary]:
-    return config_store.list_configs()
+def list_configs(request: Request) -> list[ConfigSummary]:
+    user = _request_user(request)
+    return [summary for summary in config_store.list_configs() if user.can_access_site(summary.site)]
 
 
 @app.get(
@@ -822,10 +943,15 @@ def list_configs() -> list[ConfigSummary]:
     },
 )
 def get_combined_configs(request: Request) -> CombinedConfigsResponse:
+    user = _request_user(request)
     configs = config_store.load_all_configs()
     scripts = config_store.load_scripts()
-    if not _request_user(request).is_dev:
-        configs = {site: public_config(config) for site, config in configs.items()}
+    configs = {site: config for site, config in configs.items() if user.can_access_site(site)}
+    if not user.is_dev:
+        configs = {
+            site: public_config(config, include_remote_details=user.can_remote_access(site))
+            for site, config in configs.items()
+        }
         scripts = ScriptsConfig()
     return CombinedConfigsResponse(configs=configs, scripts=scripts)
 
@@ -850,8 +976,9 @@ def get_config(
     request: Request,
 ) -> SiteConfig:
     _set_audit_target(request, resource_type="config", site=site, file_path=f"configs/{site}.json")
+    user = require_site_access(request, site)
     try:
-        return visible_config(config_store.load_config(site), _request_user(request))
+        return visible_config(config_store.load_config(site), user)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -919,7 +1046,9 @@ def put_scripts(config: ScriptsConfig, request: Request) -> ScriptsConfig:
 )
 async def run_health_checks(
     site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])],
+    request: Request,
 ) -> HealthChecksResponse:
+    require_site_access(request, site)
     try:
         return await asyncio.to_thread(run_site_health_checks, site)
     except FileNotFoundError as exc:
@@ -936,7 +1065,9 @@ async def run_health_checks(
 async def run_vm_health_check(
     site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])],
     vm: Annotated[str, ApiPath(min_length=1, description="VM name", examples=["vm-web-01"])],
+    request: Request,
 ) -> HealthChecksResponse:
+    require_site_access(request, site)
     try:
         return await asyncio.to_thread(run_vm_health_checks, site, vm)
     except FileNotFoundError as exc:
@@ -977,6 +1108,7 @@ def put_config(
 ) -> SiteConfig:
     _set_audit_target(request, resource_type="config", site=site, file_path=f"configs/{site}.json")
     require_dev_user(request)
+    require_site_access(request, site)
     if site != config.site:
         raise HTTPException(status_code=400, detail="path site must match config.site")
     try:
@@ -1020,7 +1152,9 @@ def create_config(
         site=config.site,
         file_path=f"configs/{config.site}.json",
     )
-    require_dev_user(request)
+    user = require_dev_user(request)
+    if not user.is_local_admin and not user.all_sites:
+        raise HTTPException(status_code=403, detail="Creating sites requires all-sites access.")
     try:
         return config_store.save_config(config)
     except config_store.ConfigStoreError as exc:
@@ -1047,6 +1181,7 @@ def delete_config(
 ) -> dict[str, str]:
     _set_audit_target(request, resource_type="config", site=site, file_path=f"configs/{site}.json")
     require_dev_user(request)
+    require_site_access(request, site)
     try:
         config_store.delete_config(site)
     except FileNotFoundError as exc:
@@ -1105,7 +1240,7 @@ async def sftp_list(
         vm=request.vm,
         file_path=request.path,
     )
-    require_dev_user(http_request)
+    require_remote_access(http_request, request.site)
     try:
         return await asyncio.to_thread(list_remote_path, request.site, request.vm, request.path)
     except (FileNotFoundError, KeyError) as exc:
@@ -1154,7 +1289,7 @@ def sftp_download(
         vm=request.vm,
         file_path=request.remote_path,
     )
-    require_dev_user(http_request)
+    require_remote_access(http_request, request.site)
     try:
         normalized_path, filename, size, chunks = open_remote_file_download(
             request.site,
@@ -1206,7 +1341,7 @@ async def sftp_upload(
         vm=vm,
         file_path=requested_path,
     )
-    require_dev_user(request)
+    require_remote_access(request, site)
     source = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
     try:
         async for chunk in request.stream():
@@ -1239,7 +1374,7 @@ async def sftp_create(
         vm=payload.vm,
         file_path=requested_path,
     )
-    require_dev_user(request)
+    require_remote_access(request, payload.site)
     try:
         remote_path, is_dir = await asyncio.to_thread(
             create_remote_entry,
@@ -1301,7 +1436,7 @@ def sftp_rename(
         file_path=request.remote_path,
         secondary_file_path=requested_new_path,
     )
-    require_dev_user(http_request)
+    require_remote_access(http_request, request.site)
     try:
         new_path = rename_remote_path(request.site, request.vm, request.remote_path, request.new_name)
         _set_audit_target(http_request, secondary_file_path=new_path)
@@ -1354,7 +1489,7 @@ def sftp_delete(
         vm=request.vm,
         file_path=request.remote_path,
     )
-    require_dev_user(http_request)
+    require_remote_access(http_request, request.site)
     try:
         deleted_path = delete_remote_path(request.site, request.vm, request.remote_path)
         _set_audit_target(http_request, file_path=deleted_path)
@@ -1415,7 +1550,7 @@ async def remote_file_read(
         vm=request.vm,
         file_path=request.remote_path,
     )
-    require_dev_user(http_request)
+    require_remote_access(http_request, request.site)
     try:
         path, content, size, modified_at, is_utf8, requires_confirmation, preview_bytes_hex, preview_text = await asyncio.to_thread(
             read_remote_text_file,
@@ -1489,7 +1624,7 @@ async def remote_file_save(
         vm=request.vm,
         file_path=request.remote_path,
     )
-    require_dev_user(http_request)
+    require_remote_access(http_request, request.site)
     try:
         path, backup_path, size = await asyncio.to_thread(
             save_remote_text_file,
@@ -1555,7 +1690,7 @@ async def remote_file_diff(
         file_path=request.left_path,
         secondary_file_path=request.right_path,
     )
-    require_dev_user(http_request)
+    require_remote_access(http_request, request.site)
     try:
         left_path, right_path, diff = await asyncio.to_thread(
             diff_remote_text_files,
@@ -1620,7 +1755,7 @@ async def remote_file_diff_content(
         vm=request.vm,
         file_path=request.left_path,
     )
-    require_dev_user(http_request)
+    require_remote_access(http_request, request.site)
     try:
         left_path, right_path, diff = await asyncio.to_thread(
             diff_remote_text_with_content,
@@ -1699,6 +1834,37 @@ async def _authenticate_websocket(
     return None
 
 
+async def _authorize_websocket_site(
+    websocket: WebSocket,
+    user: audit.AuditUser,
+    target: audit.AuditTarget,
+    *,
+    remote_access: bool,
+) -> bool:
+    site = target.site or ""
+    allowed = user.can_remote_access(site) if remote_access else user.can_access_site(site)
+    if allowed:
+        return True
+    message = (
+        f"File browsing and standalone SSH are not enabled for site '{site}'."
+        if remote_access
+        else f"You do not have access to site '{site}'."
+    )
+    await audit.record_operation(
+        user=user,
+        method="WEBSOCKET",
+        path=websocket.url.path,
+        route=websocket.url.path,
+        status_code=403,
+        success=False,
+        client_ip=_client_ip(websocket),
+        target=target,
+        error_message=message,
+    )
+    await websocket.close(code=4403, reason="Site access denied.")
+    return False
+
+
 async def _close_websocket(websocket: WebSocket) -> None:
     with contextlib.suppress(RuntimeError, WebSocketDisconnect):
         await websocket.close()
@@ -1766,6 +1932,8 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
     if authenticated is None:
         return
     user, session_token = authenticated
+    if not await _authorize_websocket_site(websocket, user, audit_target, remote_access=False):
+        return
 
     started_at = time.monotonic()
     status_code = 200
@@ -1850,6 +2018,8 @@ async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> No
     if authenticated is None:
         return
     user, session_token = authenticated
+    if not await _authorize_websocket_site(websocket, user, audit_target, remote_access=True):
+        return
 
     started_at = time.monotonic()
     status_code = 200
@@ -1857,28 +2027,22 @@ async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> No
     error_message = None
     await websocket.accept()
     try:
-        if not user.is_dev:
-            status_code = 403
+        stop_event = threading.Event()
+        result = await _run_websocket_with_session_guard(
+            websocket,
+            session_token,
+            stop_event,
+            stream_service_shell(websocket, site, vm, service, stop_event=stop_event),
+        )
+        audit_target.client_disconnected = result.client_disconnected
+        if result.client_disconnected:
+            status_code = 499
             success = False
-            error_message = "SSH shell requires dev permission."
-            await _send_ws_error(websocket, error_message)
-        else:
-            stop_event = threading.Event()
-            result = await _run_websocket_with_session_guard(
-                websocket,
-                session_token,
-                stop_event,
-                stream_service_shell(websocket, site, vm, service, stop_event=stop_event),
-            )
-            audit_target.client_disconnected = result.client_disconnected
-            if result.client_disconnected:
-                status_code = 499
-                success = False
-                error_message = "Client disconnected from the remote shell."
-            elif not result.success:
-                status_code = 500
-                success = False
-                error_message = result.error or "Remote shell failed."
+            error_message = "Client disconnected from the remote shell."
+        elif not result.success:
+            status_code = 500
+            success = False
+            error_message = result.error or "Remote shell failed."
     except WebSocketSessionEnded as exc:
         status_code = 401
         success = False
@@ -1920,6 +2084,8 @@ async def vm_shell_ws(websocket: WebSocket, site: str, vm: str) -> None:
     if authenticated is None:
         return
     user, session_token = authenticated
+    if not await _authorize_websocket_site(websocket, user, audit_target, remote_access=True):
+        return
 
     started_at = time.monotonic()
     status_code = 200
@@ -1927,28 +2093,22 @@ async def vm_shell_ws(websocket: WebSocket, site: str, vm: str) -> None:
     error_message = None
     await websocket.accept()
     try:
-        if not user.is_dev:
-            status_code = 403
+        stop_event = threading.Event()
+        result = await _run_websocket_with_session_guard(
+            websocket,
+            session_token,
+            stop_event,
+            stream_vm_shell(websocket, site, vm, stop_event=stop_event),
+        )
+        audit_target.client_disconnected = result.client_disconnected
+        if result.client_disconnected:
+            status_code = 499
             success = False
-            error_message = "SSH shell requires dev permission."
-            await _send_ws_error(websocket, error_message)
-        else:
-            stop_event = threading.Event()
-            result = await _run_websocket_with_session_guard(
-                websocket,
-                session_token,
-                stop_event,
-                stream_vm_shell(websocket, site, vm, stop_event=stop_event),
-            )
-            audit_target.client_disconnected = result.client_disconnected
-            if result.client_disconnected:
-                status_code = 499
-                success = False
-                error_message = "Client disconnected from the remote shell."
-            elif not result.success:
-                status_code = 500
-                success = False
-                error_message = result.error or "Remote shell failed."
+            error_message = "Client disconnected from the remote shell."
+        elif not result.success:
+            status_code = 500
+            success = False
+            error_message = result.error or "Remote shell failed."
     except WebSocketSessionEnded as exc:
         status_code = 401
         success = False

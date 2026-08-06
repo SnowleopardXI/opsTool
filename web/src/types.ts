@@ -27,6 +27,10 @@ export interface AuthUser {
   display_name: string;
   is_dev: boolean;
   is_local_admin: boolean;
+  all_sites: boolean;
+  remote_access_all_sites: boolean;
+  sites: string[];
+  remote_access_sites: string[];
 }
 
 export interface AdUserProfile {
@@ -52,9 +56,28 @@ export interface ManagedUser {
   is_local_admin: boolean;
   enabled: boolean;
   provisioned: boolean;
+  group_ids: number[];
   created_at: string;
   updated_at: string;
   last_login_at?: string | null;
+}
+
+export interface AccessGroup {
+  id: number;
+  name: string;
+  all_sites: boolean;
+  sites: string[];
+  allow_remote_access: boolean;
+  user_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AccessGroupInput {
+  name: string;
+  all_sites: boolean;
+  sites: string[];
+  allow_remote_access: boolean;
 }
 
 export interface ActionConfig {

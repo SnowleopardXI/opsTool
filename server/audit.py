@@ -6,6 +6,7 @@ import os
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Optional
 
 import asyncpg
@@ -26,6 +27,7 @@ DEFAULT_SESSION_COOKIE = "maintain_tool_session"
 LOCAL_DOMAIN = "local"
 PBKDF2_ITERATIONS = 600_000
 PASSWORD_DKLEN = 32
+SQL_DIR = Path(__file__).resolve().parent / "sql"
 
 
 class AuthenticationServiceError(RuntimeError):
@@ -40,6 +42,14 @@ class UserAlreadyExistsError(ValueError):
     pass
 
 
+class GroupAlreadyExistsError(ValueError):
+    pass
+
+
+class GroupInUseError(ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class AuditUser:
     id: int
@@ -48,6 +58,16 @@ class AuditUser:
     display_name: str
     is_dev: bool
     is_local_admin: bool
+    all_sites: bool
+    sites: frozenset[str]
+    remote_access_all_sites: bool
+    remote_access_sites: frozenset[str]
+
+    def can_access_site(self, site: str) -> bool:
+        return self.is_local_admin or self.all_sites or site.casefold() in self.sites
+
+    def can_remote_access(self, site: str) -> bool:
+        return self.is_local_admin or self.remote_access_all_sites or site.casefold() in self.remote_access_sites
 
 
 @dataclass
@@ -164,6 +184,19 @@ def _validate_bootstrap_password(password: str) -> None:
         )
 
 
+def _load_sql(filename: str) -> str:
+    path = SQL_DIR / filename
+    sql = path.read_text(encoding="utf-8").strip()
+    if not sql:
+        raise RuntimeError(f"SQL file is empty: {path}")
+    return sql
+
+
+async def _execute_sql_files(connection: asyncpg.Connection, *filenames: str) -> None:
+    for filename in filenames:
+        await connection.execute(_load_sql(filename))
+
+
 async def initialize() -> None:
     global _pool
 
@@ -182,223 +215,11 @@ async def initialize() -> None:
     try:
         async with pool.acquire() as connection:
             async with connection.transaction():
-                await connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS maintain_tool_users (
-                    id BIGSERIAL PRIMARY KEY,
-                    ad_domain TEXT NOT NULL,
-                    username TEXT NOT NULL,
-                    ad_domain_key TEXT NOT NULL,
-                    username_key TEXT NOT NULL,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                    last_login_at TIMESTAMPTZ,
-                    UNIQUE (ad_domain_key, username_key)
-                );
-
-                CREATE TABLE IF NOT EXISTS maintain_tool_sessions (
-                    id BIGSERIAL PRIMARY KEY,
-                    user_id BIGINT NOT NULL REFERENCES maintain_tool_users(id) ON DELETE CASCADE,
-                    token_hash CHAR(64) NOT NULL UNIQUE,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                    expires_at TIMESTAMPTZ NOT NULL,
-                    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                    revoked_at TIMESTAMPTZ
-                );
-
-                CREATE INDEX IF NOT EXISTS maintain_tool_sessions_active_idx
-                    ON maintain_tool_sessions (token_hash, expires_at)
-                    WHERE revoked_at IS NULL;
-
-                CREATE TABLE IF NOT EXISTS maintain_tool_operation_logs (
-                    id BIGSERIAL PRIMARY KEY,
-                    user_id BIGINT REFERENCES maintain_tool_users(id) ON DELETE SET NULL,
-                    ad_domain TEXT,
-                    username TEXT,
-                    method TEXT,
-                    path TEXT NOT NULL,
-                    route TEXT,
-                    resource_type TEXT,
-                    site TEXT,
-                    vm TEXT,
-                    service TEXT,
-                    target_action TEXT,
-                    file_path TEXT,
-                    secondary_file_path TEXT,
-                    target_user_id BIGINT,
-                    target_domain TEXT,
-                    target_username TEXT,
-                    connection_id TEXT,
-                    variable_names TEXT[] NOT NULL DEFAULT '{}',
-                    exit_code INTEGER,
-                    client_disconnected BOOLEAN,
-                    status_code INTEGER NOT NULL,
-                    success BOOLEAN NOT NULL,
-                    client_ip TEXT,
-                    duration_ms INTEGER,
-                    error_message TEXT,
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                );
-
-                CREATE INDEX IF NOT EXISTS maintain_tool_operation_logs_created_idx
-                    ON maintain_tool_operation_logs (created_at DESC);
-
-                CREATE INDEX IF NOT EXISTS maintain_tool_operation_logs_user_idx
-                    ON maintain_tool_operation_logs (user_id, created_at DESC);
-                """
-                )
-                await connection.execute(
-                    """
-                    ALTER TABLE maintain_tool_users
-                        ADD COLUMN IF NOT EXISTS display_name TEXT NOT NULL DEFAULT '',
-                        ADD COLUMN IF NOT EXISTS department TEXT NOT NULL DEFAULT '',
-                        ADD COLUMN IF NOT EXISTS company TEXT NOT NULL DEFAULT '',
-                        ADD COLUMN IF NOT EXISTS mail TEXT NOT NULL DEFAULT '',
-                        ADD COLUMN IF NOT EXISTS mail_nickname TEXT NOT NULL DEFAULT '',
-                        ADD COLUMN IF NOT EXISTS is_dev BOOLEAN NOT NULL DEFAULT FALSE,
-                        ADD COLUMN IF NOT EXISTS is_local_admin BOOLEAN NOT NULL DEFAULT FALSE,
-                        ADD COLUMN IF NOT EXISTS enabled BOOLEAN NOT NULL DEFAULT FALSE,
-                        ADD COLUMN IF NOT EXISTS provisioned BOOLEAN NOT NULL DEFAULT FALSE,
-                        ADD COLUMN IF NOT EXISTS password_hash TEXT,
-                        ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
-
-                    ALTER TABLE maintain_tool_users
-                        ALTER COLUMN last_login_at DROP NOT NULL,
-                        ALTER COLUMN enabled SET DEFAULT FALSE;
-
-                    ALTER TABLE maintain_tool_operation_logs
-                        ADD COLUMN IF NOT EXISTS route TEXT,
-                        ADD COLUMN IF NOT EXISTS resource_type TEXT,
-                        ADD COLUMN IF NOT EXISTS site TEXT,
-                        ADD COLUMN IF NOT EXISTS vm TEXT,
-                        ADD COLUMN IF NOT EXISTS service TEXT,
-                        ADD COLUMN IF NOT EXISTS target_action TEXT,
-                        ADD COLUMN IF NOT EXISTS file_path TEXT,
-                        ADD COLUMN IF NOT EXISTS secondary_file_path TEXT,
-                        ADD COLUMN IF NOT EXISTS target_user_id BIGINT,
-                        ADD COLUMN IF NOT EXISTS target_domain TEXT,
-                        ADD COLUMN IF NOT EXISTS target_username TEXT,
-                        ADD COLUMN IF NOT EXISTS connection_id TEXT,
-                        ADD COLUMN IF NOT EXISTS variable_names TEXT[] NOT NULL DEFAULT '{}',
-                        ADD COLUMN IF NOT EXISTS exit_code INTEGER,
-                        ADD COLUMN IF NOT EXISTS client_disconnected BOOLEAN;
-                    """
-                )
-                await connection.execute(
-                    """
-                    DO $$
-                    BEGIN
-                        IF EXISTS (
-                            SELECT 1
-                            FROM information_schema.columns
-                            WHERE table_schema = current_schema()
-                              AND table_name = 'maintain_tool_operation_logs'
-                              AND column_name = 'details'
-                        ) THEN
-                            EXECUTE $migration$
-                                UPDATE maintain_tool_operation_logs
-                                SET route = COALESCE(route, details->>'route'),
-                                    site = COALESCE(
-                                        site,
-                                        details->>'site',
-                                        details #>> '{path_params,site}',
-                                        (
-                                            SELECT item->>1
-                                            FROM jsonb_array_elements(COALESCE(details->'query', '[]'::JSONB)) AS item
-                                            WHERE item->>0 = 'site'
-                                            LIMIT 1
-                                        )
-                                    ),
-                                    vm = COALESCE(
-                                        vm,
-                                        details->>'vm',
-                                        details #>> '{path_params,vm}',
-                                        (
-                                            SELECT item->>1
-                                            FROM jsonb_array_elements(COALESCE(details->'query', '[]'::JSONB)) AS item
-                                            WHERE item->>0 = 'vm'
-                                            LIMIT 1
-                                        )
-                                    ),
-                                    service = COALESCE(
-                                        service,
-                                        details->>'service',
-                                        details #>> '{path_params,service}'
-                                    ),
-                                    target_action = COALESCE(
-                                        target_action,
-                                        details->>'action',
-                                        details #>> '{path_params,action}'
-                                    ),
-                                    target_user_id = COALESCE(
-                                        target_user_id,
-                                        CASE
-                                            WHEN COALESCE(details #>> '{path_params,user_id}', '') ~ '^[0-9]+$'
-                                            THEN (details #>> '{path_params,user_id}')::BIGINT
-                                            ELSE NULL
-                                        END
-                                    ),
-                                    connection_id = COALESCE(
-                                        connection_id,
-                                        details #>> '{path_params,connection_id}'
-                                    ),
-                                    exit_code = COALESCE(
-                                        exit_code,
-                                        CASE
-                                            WHEN COALESCE(details->>'exit_code', '') ~ '^-?[0-9]+$'
-                                            THEN (details->>'exit_code')::INTEGER
-                                            ELSE NULL
-                                        END
-                                    ),
-                                    client_disconnected = COALESCE(
-                                        client_disconnected,
-                                        CASE
-                                            WHEN details ? 'client_disconnected'
-                                            THEN (details->>'client_disconnected')::BOOLEAN
-                                            ELSE NULL
-                                        END
-                                    ),
-                                    variable_names = CASE
-                                        WHEN jsonb_typeof(details->'variable_names') = 'array'
-                                        THEN ARRAY(
-                                            SELECT jsonb_array_elements_text(details->'variable_names')
-                                        )
-                                        ELSE variable_names
-                                    END,
-                                    resource_type = COALESCE(
-                                        resource_type,
-                                        CASE
-                                            WHEN action = 'websocket.execute' THEN 'action'
-                                            WHEN action LIKE 'websocket.%shell' THEN 'shell'
-                                            WHEN action LIKE 'authentication.%' OR path LIKE '/api/auth/%'
-                                                THEN 'authentication'
-                                            WHEN path LIKE '/api/sftp/%' THEN 'remote_file'
-                                            WHEN path LIKE '/api/remote-file/%' THEN 'remote_file'
-                                            WHEN path LIKE '/api/users%' THEN 'user'
-                                            WHEN path LIKE '/api/configs%' THEN 'config'
-                                            WHEN path LIKE '/api/scripts%' THEN 'script'
-                                            WHEN path LIKE '/api/debug/connections%' THEN 'connection'
-                                            WHEN path LIKE '/api/audit/%' THEN 'audit'
-                                            ELSE 'request'
-                                        END
-                                    )
-                                WHERE details IS NOT NULL
-                            $migration$;
-                            EXECUTE 'ALTER TABLE maintain_tool_operation_logs DROP COLUMN details';
-                        END IF;
-                    END
-                    $$;
-
-                    CREATE INDEX IF NOT EXISTS maintain_tool_operation_logs_file_idx
-                        ON maintain_tool_operation_logs (file_path, created_at DESC)
-                        WHERE file_path IS NOT NULL;
-                    """
-                )
-                await connection.execute(
-                    """
-                    ALTER TABLE maintain_tool_operation_logs
-                        DROP COLUMN IF EXISTS action,
-                        DROP COLUMN IF EXISTS user_agent;
-                    """
+                await _execute_sql_files(
+                    connection,
+                    "001_tables.sql",
+                    "002_legacy_schema.sql",
+                    "003_indexes.sql",
                 )
                 existing_admin = await connection.fetchrow(
                     """
@@ -476,13 +297,7 @@ async def initialize() -> None:
                         existing_admin["id"],
                         password_hash,
                     )
-                await connection.execute(
-                    """
-                    CREATE UNIQUE INDEX IF NOT EXISTS maintain_tool_users_local_admin_idx
-                        ON maintain_tool_users ((is_local_admin))
-                        WHERE is_local_admin = TRUE;
-                    """
-                )
+                await _execute_sql_files(connection, "004_legacy_group_backfill.sql")
     except Exception:
         await pool.close()
         raise
@@ -587,6 +402,45 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+_AUTH_USER_COLUMNS = """
+    users.id,
+    users.ad_domain,
+    users.username,
+    users.display_name,
+    users.is_dev,
+    users.is_local_admin,
+    COALESCE((
+        SELECT BOOL_OR(groups.all_sites)
+        FROM maintain_tool_user_groups AS memberships
+        JOIN maintain_tool_groups AS groups ON groups.id = memberships.group_id
+        WHERE memberships.user_id = users.id
+    ), FALSE) AS all_sites,
+    COALESCE(ARRAY(
+        SELECT DISTINCT sites.site_key
+        FROM maintain_tool_user_groups AS memberships
+        JOIN maintain_tool_groups AS groups ON groups.id = memberships.group_id
+        JOIN maintain_tool_group_sites AS sites ON sites.group_id = groups.id
+        WHERE memberships.user_id = users.id
+        ORDER BY sites.site_key
+    ), ARRAY[]::TEXT[]) AS sites,
+    COALESCE((
+        SELECT BOOL_OR(groups.all_sites AND groups.allow_remote_access)
+        FROM maintain_tool_user_groups AS memberships
+        JOIN maintain_tool_groups AS groups ON groups.id = memberships.group_id
+        WHERE memberships.user_id = users.id
+    ), FALSE) AS remote_access_all_sites,
+    COALESCE(ARRAY(
+        SELECT DISTINCT sites.site_key
+        FROM maintain_tool_user_groups AS memberships
+        JOIN maintain_tool_groups AS groups ON groups.id = memberships.group_id
+        JOIN maintain_tool_group_sites AS sites ON sites.group_id = groups.id
+        WHERE memberships.user_id = users.id
+          AND groups.allow_remote_access = TRUE
+        ORDER BY sites.site_key
+    ), ARRAY[]::TEXT[]) AS remote_access_sites
+"""
+
+
 def _user_from_record(record: asyncpg.Record) -> AuditUser:
     return AuditUser(
         id=int(record["id"]),
@@ -595,26 +449,24 @@ def _user_from_record(record: asyncpg.Record) -> AuditUser:
         display_name=str(record["display_name"]),
         is_dev=bool(record["is_dev"]),
         is_local_admin=bool(record["is_local_admin"]),
+        all_sites=bool(record["all_sites"]),
+        sites=frozenset(str(site).casefold() for site in record["sites"]),
+        remote_access_all_sites=bool(record["remote_access_all_sites"]),
+        remote_access_sites=frozenset(str(site).casefold() for site in record["remote_access_sites"]),
     )
 
 
 async def authenticate_user(ad_domain: str, username: str, password: str) -> Optional[AuditUser]:
     record = await _require_pool().fetchrow(
-        """
+        f"""
         SELECT
-            id,
-            ad_domain,
-            username,
-            display_name,
-            is_dev,
-            is_local_admin,
-            enabled,
-            password_hash
-        FROM maintain_tool_users
-        WHERE ad_domain_key = $1
-          AND username_key = $2
-          AND enabled = TRUE
-          AND provisioned = TRUE
+            {_AUTH_USER_COLUMNS},
+            users.password_hash
+        FROM maintain_tool_users AS users
+        WHERE users.ad_domain_key = $1
+          AND users.username_key = $2
+          AND users.enabled = TRUE
+          AND users.provisioned = TRUE
         """,
         ad_domain.casefold(),
         username.casefold(),
@@ -639,7 +491,7 @@ async def create_session(user: AuditUser) -> tuple[AuditUser, str]:
 
     async with pool.acquire() as connection:
         async with connection.transaction():
-            user_record = await connection.fetchrow(
+            user_id = await connection.fetchval(
                 """
                 UPDATE maintain_tool_users
                 SET last_login_at = NOW(),
@@ -647,11 +499,11 @@ async def create_session(user: AuditUser) -> tuple[AuditUser, str]:
                 WHERE id = $1
                   AND enabled = TRUE
                   AND provisioned = TRUE
-                RETURNING id, ad_domain, username, display_name, is_dev, is_local_admin
+                RETURNING id
                 """,
                 user.id,
             )
-            if user_record is None:
+            if user_id is None:
                 raise RuntimeError("The authenticated user is no longer enabled.")
 
             await connection.execute(
@@ -662,6 +514,14 @@ async def create_session(user: AuditUser) -> tuple[AuditUser, str]:
                 user.id,
                 _token_hash(token),
                 expires_at,
+            )
+            user_record = await connection.fetchrow(
+                f"""
+                SELECT {_AUTH_USER_COLUMNS}
+                FROM maintain_tool_users AS users
+                WHERE users.id = $1
+                """,
+                user_id,
             )
             await connection.execute(
                 """
@@ -679,23 +539,22 @@ async def get_session_user(token: Optional[str]) -> Optional[AuditUser]:
         return None
 
     record = await _require_pool().fetchrow(
-        """
-        UPDATE maintain_tool_sessions AS sessions
-        SET last_seen_at = NOW()
+        f"""
+        WITH active_session AS (
+            UPDATE maintain_tool_sessions AS sessions
+            SET last_seen_at = NOW()
+            FROM maintain_tool_users AS session_users
+            WHERE sessions.user_id = session_users.id
+              AND sessions.token_hash = $1
+              AND sessions.revoked_at IS NULL
+              AND sessions.expires_at > NOW()
+              AND session_users.enabled = TRUE
+              AND session_users.provisioned = TRUE
+            RETURNING sessions.user_id
+        )
+        SELECT {_AUTH_USER_COLUMNS}
         FROM maintain_tool_users AS users
-        WHERE sessions.user_id = users.id
-          AND sessions.token_hash = $1
-          AND sessions.revoked_at IS NULL
-          AND sessions.expires_at > NOW()
-          AND users.enabled = TRUE
-          AND users.provisioned = TRUE
-        RETURNING
-            users.id,
-            users.ad_domain,
-            users.username,
-            users.display_name,
-            users.is_dev,
-            users.is_local_admin
+        JOIN active_session ON active_session.user_id = users.id
         """,
         _token_hash(token),
     )
@@ -730,6 +589,7 @@ def _managed_user_from_record(record: asyncpg.Record) -> dict[str, Any]:
         "is_local_admin": bool(record["is_local_admin"]),
         "enabled": bool(record["enabled"]),
         "provisioned": bool(record["provisioned"]),
+        "group_ids": [int(group_id) for group_id in record["group_ids"]],
         "created_at": record["created_at"],
         "updated_at": record["updated_at"],
         "last_login_at": record["last_login_at"],
@@ -749,6 +609,12 @@ _MANAGED_USER_COLUMNS = """
     is_local_admin,
     enabled,
     provisioned,
+    ARRAY(
+        SELECT memberships.group_id
+        FROM maintain_tool_user_groups AS memberships
+        WHERE memberships.user_id = maintain_tool_users.id
+        ORDER BY memberships.group_id
+    ) AS group_ids,
     created_at,
     updated_at,
     last_login_at
@@ -778,7 +644,38 @@ async def get_user(user_id: int) -> Optional[dict[str, Any]]:
     return _managed_user_from_record(record) if record is not None else None
 
 
-async def create_ad_user(profile: dict[str, str], is_dev: bool) -> dict[str, Any]:
+async def _replace_user_groups(
+    connection: asyncpg.Connection,
+    user_id: int,
+    group_ids: list[int],
+) -> None:
+    normalized_ids = sorted(set(group_ids))
+    if not normalized_ids:
+        raise ValueError("Every user must belong to at least one group.")
+    existing_ids = await connection.fetch(
+        """
+        SELECT id
+        FROM maintain_tool_groups
+        WHERE id = ANY($1::BIGINT[])
+        """,
+        normalized_ids,
+    )
+    if len(existing_ids) != len(normalized_ids):
+        raise ValueError("One or more selected groups do not exist.")
+    await connection.execute(
+        "DELETE FROM maintain_tool_user_groups WHERE user_id = $1",
+        user_id,
+    )
+    await connection.executemany(
+        """
+        INSERT INTO maintain_tool_user_groups (user_id, group_id)
+        VALUES ($1, $2)
+        """,
+        [(user_id, group_id) for group_id in normalized_ids],
+    )
+
+
+async def create_ad_user(profile: dict[str, str], is_dev: bool, group_ids: list[int]) -> dict[str, Any]:
     ad_domain = profile["dc"].strip()
     username = profile["sAMAccountName"].strip()
     if not ad_domain or not username:
@@ -786,39 +683,51 @@ async def create_ad_user(profile: dict[str, str], is_dev: bool) -> dict[str, Any
     if ad_domain.casefold() == LOCAL_DOMAIN:
         raise ValueError("The local domain is reserved for the bootstrap administrator.")
 
+    pool = _require_pool()
     try:
-        record = await _require_pool().fetchrow(
-            f"""
-            INSERT INTO maintain_tool_users (
-                ad_domain,
-                username,
-                ad_domain_key,
-                username_key,
-                display_name,
-                department,
-                company,
-                mail,
-                mail_nickname,
-                is_dev,
-                is_local_admin,
-                enabled,
-                provisioned,
-                last_login_at
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, TRUE, TRUE, NULL)
-            RETURNING {_MANAGED_USER_COLUMNS}
-            """,
-            ad_domain,
-            username,
-            ad_domain.casefold(),
-            username.casefold(),
-            profile.get("displayName", ""),
-            profile.get("department", ""),
-            profile.get("company", ""),
-            profile.get("mail", ""),
-            profile.get("mailNickname", ""),
-            is_dev,
-        )
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                user_id = await connection.fetchval(
+                    """
+                    INSERT INTO maintain_tool_users (
+                        ad_domain,
+                        username,
+                        ad_domain_key,
+                        username_key,
+                        display_name,
+                        department,
+                        company,
+                        mail,
+                        mail_nickname,
+                        is_dev,
+                        is_local_admin,
+                        enabled,
+                        provisioned,
+                        last_login_at
+                    )
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, TRUE, TRUE, NULL)
+                    RETURNING id
+                    """,
+                    ad_domain,
+                    username,
+                    ad_domain.casefold(),
+                    username.casefold(),
+                    profile.get("displayName", ""),
+                    profile.get("department", ""),
+                    profile.get("company", ""),
+                    profile.get("mail", ""),
+                    profile.get("mailNickname", ""),
+                    is_dev,
+                )
+                await _replace_user_groups(connection, int(user_id), group_ids)
+                record = await connection.fetchrow(
+                    f"""
+                    SELECT {_MANAGED_USER_COLUMNS}
+                    FROM maintain_tool_users
+                    WHERE id = $1
+                    """,
+                    user_id,
+                )
     except asyncpg.UniqueViolationError as exc:
         raise UserAlreadyExistsError(f"User '{ad_domain}\\{username}' already exists.") from exc
     if record is None:
@@ -832,6 +741,7 @@ async def update_user(
     is_dev: Optional[bool],
     enabled: Optional[bool],
     password: Optional[str],
+    group_ids: Optional[list[int]],
 ) -> Optional[dict[str, Any]]:
     pool = _require_pool()
     async with pool.acquire() as connection:
@@ -853,10 +763,12 @@ async def update_user(
                 raise ValueError("The local administrator must remain enabled with dev permission.")
             if not is_local_admin and password is not None:
                 raise ValueError("Passwords can only be changed for the local administrator.")
-
             password_hash = await asyncio.to_thread(_hash_password, password) if password is not None else None
             permission_changed = is_dev is not None and is_dev != bool(current["is_dev"])
             disabled_now = enabled is False and bool(current["enabled"])
+            groups_changed = group_ids is not None
+            if group_ids is not None:
+                await _replace_user_groups(connection, user_id, group_ids)
             record = await connection.fetchrow(
                 f"""
                 UPDATE maintain_tool_users
@@ -878,7 +790,7 @@ async def update_user(
                 enabled,
                 password_hash,
             )
-            if permission_changed or disabled_now or password_hash is not None:
+            if permission_changed or disabled_now or password_hash is not None or groups_changed:
                 await connection.execute(
                     """
                     UPDATE maintain_tool_sessions
@@ -948,6 +860,191 @@ async def delete_user(user_id: int) -> bool:
         user_id,
     )
     return record is not None
+
+
+_GROUP_COLUMNS = """
+    groups.id,
+    groups.name,
+    groups.all_sites,
+    groups.allow_remote_access,
+    ARRAY(
+        SELECT sites.site
+        FROM maintain_tool_group_sites AS sites
+        WHERE sites.group_id = groups.id
+        ORDER BY sites.site_key
+    ) AS sites,
+    (
+        SELECT COUNT(*)
+        FROM maintain_tool_user_groups AS memberships
+        WHERE memberships.group_id = groups.id
+    ) AS user_count,
+    groups.created_at,
+    groups.updated_at
+"""
+
+
+def _group_from_record(record: asyncpg.Record) -> dict[str, Any]:
+    return {
+        "id": int(record["id"]),
+        "name": str(record["name"]),
+        "all_sites": bool(record["all_sites"]),
+        "sites": [str(site) for site in record["sites"]],
+        "allow_remote_access": bool(record["allow_remote_access"]),
+        "user_count": int(record["user_count"]),
+        "created_at": record["created_at"],
+        "updated_at": record["updated_at"],
+    }
+
+
+def _normalize_group_sites(sites: list[str], all_sites: bool) -> list[str]:
+    if all_sites:
+        return []
+    normalized: dict[str, str] = {}
+    for value in sites:
+        site = value.strip()
+        if not site:
+            continue
+        normalized.setdefault(site.casefold(), site)
+    if not normalized:
+        raise ValueError("A group must select at least one site or enable all sites.")
+    return sorted(normalized.values(), key=str.casefold)
+
+
+async def _replace_group_sites(
+    connection: asyncpg.Connection,
+    group_id: int,
+    sites: list[str],
+) -> None:
+    await connection.execute(
+        "DELETE FROM maintain_tool_group_sites WHERE group_id = $1",
+        group_id,
+    )
+    if sites:
+        await connection.executemany(
+            """
+            INSERT INTO maintain_tool_group_sites (group_id, site, site_key)
+            VALUES ($1, $2, $3)
+            """,
+            [(group_id, site, site.casefold()) for site in sites],
+        )
+
+
+async def list_groups() -> list[dict[str, Any]]:
+    records = await _require_pool().fetch(
+        f"""
+        SELECT {_GROUP_COLUMNS}
+        FROM maintain_tool_groups AS groups
+        ORDER BY groups.name_key
+        """
+    )
+    return [_group_from_record(record) for record in records]
+
+
+async def create_group(
+    *,
+    name: str,
+    all_sites: bool,
+    sites: list[str],
+    allow_remote_access: bool,
+) -> dict[str, Any]:
+    normalized_name = name.strip()
+    if not normalized_name:
+        raise ValueError("Group name is required.")
+    normalized_sites = _normalize_group_sites(sites, all_sites)
+    pool = _require_pool()
+    try:
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                group_id = await connection.fetchval(
+                    """
+                    INSERT INTO maintain_tool_groups (
+                        name,
+                        name_key,
+                        all_sites,
+                        allow_remote_access
+                    )
+                    VALUES ($1, $2, $3, $4)
+                    RETURNING id
+                    """,
+                    normalized_name,
+                    normalized_name.casefold(),
+                    all_sites,
+                    allow_remote_access,
+                )
+                await _replace_group_sites(connection, int(group_id), normalized_sites)
+                record = await connection.fetchrow(
+                    f"""
+                    SELECT {_GROUP_COLUMNS}
+                    FROM maintain_tool_groups AS groups
+                    WHERE groups.id = $1
+                    """,
+                    group_id,
+                )
+    except asyncpg.UniqueViolationError as exc:
+        raise GroupAlreadyExistsError(f"Group '{normalized_name}' already exists.") from exc
+    if record is None:
+        raise RuntimeError("Failed to create the group.")
+    return _group_from_record(record)
+
+
+async def update_group(
+    group_id: int,
+    *,
+    name: str,
+    all_sites: bool,
+    sites: list[str],
+    allow_remote_access: bool,
+) -> Optional[dict[str, Any]]:
+    normalized_name = name.strip()
+    if not normalized_name:
+        raise ValueError("Group name is required.")
+    normalized_sites = _normalize_group_sites(sites, all_sites)
+    pool = _require_pool()
+    try:
+        async with pool.acquire() as connection:
+            async with connection.transaction():
+                updated_id = await connection.fetchval(
+                    """
+                    UPDATE maintain_tool_groups
+                    SET name = $2,
+                        name_key = $3,
+                        all_sites = $4,
+                        allow_remote_access = $5,
+                        updated_at = NOW()
+                    WHERE id = $1
+                    RETURNING id
+                    """,
+                    group_id,
+                    normalized_name,
+                    normalized_name.casefold(),
+                    all_sites,
+                    allow_remote_access,
+                )
+                if updated_id is None:
+                    return None
+                await _replace_group_sites(connection, group_id, normalized_sites)
+                record = await connection.fetchrow(
+                    f"""
+                    SELECT {_GROUP_COLUMNS}
+                    FROM maintain_tool_groups AS groups
+                    WHERE groups.id = $1
+                    """,
+                    group_id,
+                )
+    except asyncpg.UniqueViolationError as exc:
+        raise GroupAlreadyExistsError(f"Group '{normalized_name}' already exists.") from exc
+    return _group_from_record(record) if record is not None else None
+
+
+async def delete_group(group_id: int) -> bool:
+    try:
+        result = await _require_pool().execute(
+            "DELETE FROM maintain_tool_groups WHERE id = $1",
+            group_id,
+        )
+    except asyncpg.ForeignKeyViolationError as exc:
+        raise GroupInUseError("Remove all users from this group before deleting it.") from exc
+    return result == "DELETE 1"
 
 
 async def record_operation(

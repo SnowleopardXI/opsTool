@@ -79,6 +79,10 @@ class AuthUserResponse(BaseModel):
     display_name: str
     is_dev: bool
     is_local_admin: bool
+    all_sites: bool
+    remote_access_all_sites: bool
+    sites: list[str] = Field(default_factory=list)
+    remote_access_sites: list[str] = Field(default_factory=list)
 
 
 class AdUserProfile(BaseModel):
@@ -95,16 +99,18 @@ class UserCreateRequest(BaseModel):
     dc: str = Field(min_length=1, max_length=128)
     name: str = Field(min_length=1, max_length=256)
     is_dev: bool = False
+    group_ids: list[int] = Field(min_length=1)
 
 
 class UserUpdateRequest(BaseModel):
     is_dev: Optional[bool] = None
     enabled: Optional[bool] = None
     password: Optional[str] = Field(default=None, min_length=8, max_length=1024)
+    group_ids: Optional[list[int]] = Field(default=None, min_length=1)
 
     @model_validator(mode="after")
     def require_update(self) -> "UserUpdateRequest":
-        if self.is_dev is None and self.enabled is None and self.password is None:
+        if self.is_dev is None and self.enabled is None and self.password is None and self.group_ids is None:
             raise ValueError("at least one user field must be provided")
         return self
 
@@ -122,9 +128,32 @@ class UserResponse(BaseModel):
     is_local_admin: bool
     enabled: bool
     provisioned: bool
+    group_ids: list[int] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
     last_login_at: Optional[datetime] = None
+
+
+class GroupCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=256)
+    all_sites: bool = False
+    sites: list[str] = Field(default_factory=list)
+    allow_remote_access: bool = False
+
+
+class GroupUpdateRequest(GroupCreateRequest):
+    pass
+
+
+class GroupResponse(BaseModel):
+    id: int
+    name: str
+    all_sites: bool
+    sites: list[str] = Field(default_factory=list)
+    allow_remote_access: bool
+    user_count: int = 0
+    created_at: datetime
+    updated_at: datetime
 
 
 class AuditLogEntry(BaseModel):
