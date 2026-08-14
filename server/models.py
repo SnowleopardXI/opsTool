@@ -45,6 +45,26 @@ class AdApiConfig(BaseModel):
     timeout_seconds: float = Field(default=10.0, gt=0)
 
 
+class SshRuntimeConfig(BaseModel):
+    """Runtime SSH/SFTP timing values loaded from configs/ssh.json."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    connect_timeout_seconds: float = Field(default=30.0, gt=0)
+    banner_timeout_seconds: float = Field(default=30.0, gt=0)
+    auth_timeout_seconds: float = Field(default=30.0, gt=0)
+    channel_open_timeout_seconds: float = Field(default=30.0, gt=0)
+    channel_request_timeout_seconds: float = Field(default=30.0, gt=0)
+    channel_io_timeout_seconds: float = Field(default=60.0, gt=0)
+    sftp_channel_open_timeout_seconds: float = Field(default=30.0, gt=0)
+    sftp_channel_timeout_seconds: float = Field(default=60.0, gt=0)
+    remote_command_timeout_seconds: float = Field(default=60.0, gt=0)
+    keygen_timeout_seconds: float = Field(default=15.0, gt=0)
+    keepalive_seconds: int = Field(default=30, ge=0)
+    poll_interval_seconds: float = Field(default=0.2, gt=0, le=5)
+    allow_private_key_export: bool = False
+
+
 class PostgresConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -221,6 +241,7 @@ class VMConfig(BaseModel):
     port: int = 22
     password: Optional[str] = None
     key: Optional[str] = None
+    putty_key: Optional[str] = None
     health_check: Optional[HealthCheckConfig] = None
     services: Dict[str, ServiceConfig] = Field(default_factory=dict)
 
@@ -233,6 +254,20 @@ class SiteConfig(BaseModel):
 class CombinedConfigsResponse(BaseModel):
     configs: Dict[str, SiteConfig] = Field(default_factory=dict)
     scripts: ScriptsConfig = Field(default_factory=ScriptsConfig)
+
+
+class VMConnectionInfo(BaseModel):
+    site: str
+    vm: str
+    host: str
+    port: int
+    user: str
+    uri: str
+    authentication_methods: list[str] = Field(default_factory=list)
+    has_password: bool = False
+    key_formats: list[str] = Field(default_factory=list)
+    commands: Dict[str, str] = Field(default_factory=dict)
+    downloads: Dict[str, str] = Field(default_factory=dict)
 
 
 class ConfigSummary(BaseModel):

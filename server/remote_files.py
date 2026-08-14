@@ -31,7 +31,7 @@ from datetime import datetime
 from typing import Optional
 from uuid import uuid4
 
-from .config_store import load_config
+from .config_store import load_config, load_ssh_config
 from .sftp_pool import lease_sftp_connection, lease_ssh_client
 
 
@@ -112,7 +112,8 @@ def _manual_permission_message(reason: str) -> str:
 
 def _run_sudo_script(client, password: Optional[str], script: str, check: bool = True) -> tuple[int, str, str]:
     command = f"sudo -S -p '' -- sh -c {shlex.quote(script)}"
-    stdin, stdout, stderr = client.exec_command(command, get_pty=True, timeout=30)
+    timeout = load_ssh_config().remote_command_timeout_seconds
+    stdin, stdout, stderr = client.exec_command(command, get_pty=True, timeout=timeout)
     try:
         if password:
             stdin.write(f"{password}\n")

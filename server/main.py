@@ -42,6 +42,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import audit, config_store
 from .connection_debug import close_connection, list_connections
+from .connection_exports import ConnectionExportError, connection_info, connection_script, private_key_export, safe_export_stem
 from .executor import StreamResult, stream_action, stream_service_shell, stream_vm_shell
 from .health_checks import run_site_health_checks, run_vm_health_checks
 from .models import (
@@ -78,6 +79,7 @@ from .models import (
     UserResponse,
     UserUpdateRequest,
     VMConfig,
+    VMConnectionInfo,
 )
 from .remote_files import diff_remote_text_files, diff_remote_text_with_content, read_remote_text_file, save_remote_text_file
 from .sftp import create_remote_entry, delete_remote_path, list_remote_path, open_remote_file_download, rename_remote_path, upload_remote_file
@@ -981,6 +983,142 @@ def get_config(
         return visible_config(config_store.load_config(site), user)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+def _exportable_vm(site: str, vm_name: str, request: Request) -> VMConfig:
+    require_dev_user(request)
+    require_site_access(request, site)
+    try:
+        return config_store.load_config(site).vms[vm_name]
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"VM '{vm_name}' does not exist in site '{site}'.") from exc
+
+
+@app.get(
+    "/api/configs/{site}/vms/{vm}/connection",
+    response_model=VMConnectionInfo,
+    summary="Get VM connection methods and script links",
+    responses={
+        200: {
+            "description": "VM connection metadata without the password or private-key contents",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "site": "demo-site",
+                        "vm": "vm-web-01",
+                        "host": "10.0.0.21",
+                        "port": 22,
+                        "user": "ubuntu",
+                        "uri": "ssh://ubuntu@10.0.0.21:22",
+                        "authentication_methods": ["private_key", "password"],
+                        "has_password": True,
+                        "key_formats": ["openssh"],
+                        "commands": {
+                            "openssh": "ssh -i ./demo-site-vm-web-01.openssh.key -p 22 ubuntu@10.0.0.21",
+                            "putty": 'putty.exe -ssh "ubuntu@10.0.0.21" -P 22 -i ".\\demo-site-vm-web-01.ppk"',
+                        },
+                        "downloads": {
+                            "openssh_script": "/api/configs/demo-site/vms/vm-web-01/connection/script?client=openssh",
+                            "putty_script": "/api/configs/demo-site/vms/vm-web-01/connection/script?client=putty",
+                            "openssh_key": "/api/configs/demo-site/vms/vm-web-01/connection/key?format=openssh",
+                            "putty_key": "/api/configs/demo-site/vms/vm-web-01/connection/key?format=putty",
+                        },
+                    }
+                }
+            },
+        }
+    },
+)
+def get_vm_connection(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])],
+    vm: Annotated[str, ApiPath(min_length=1, description="VM name", examples=["vm-web-01"])],
+    request: Request,
+) -> VMConnectionInfo:
+    _set_audit_target(request, resource_type="vm_connection", site=site, vm=vm)
+    target_vm = _exportable_vm(site, vm, request)
+    try:
+        return connection_info(site, vm, target_vm)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/configs/{site}/vms/{vm}/connection/script",
+    summary="Dump a VM connection script for OpenSSH or PuTTY",
+    response_class=Response,
+)
+def dump_vm_connection_script(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])],
+    vm: Annotated[str, ApiPath(min_length=1, description="VM name", examples=["vm-web-01"])],
+    request: Request,
+    client: Annotated[str, Query(pattern="^(openssh|putty)$", description="SSH client script format")] = "openssh",
+) -> Response:
+    _set_audit_target(request, resource_type="vm_connection_script", site=site, vm=vm)
+    target_vm = _exportable_vm(site, vm, request)
+    try:
+        content = connection_script(site, vm, target_vm, client)
+    except ConnectionExportError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    stem = safe_export_stem(site, vm)
+    extension = "sh" if client == "openssh" else "cmd"
+    media_type = "text/x-shellscript" if client == "openssh" else "text/plain"
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{stem}.{client}.{extension}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.get(
+    "/api/configs/{site}/vms/{vm}/connection/key",
+    summary="Dump a configured OpenSSH or PuTTY private key (local admin, opt-in)",
+    response_class=Response,
+    responses={
+        403: {
+            "description": "Private-key export is disabled or the caller is not the local administrator",
+        },
+        422: {
+            "description": "The requested key format is not configured for this VM",
+        },
+    },
+)
+def dump_vm_private_key(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])],
+    vm: Annotated[str, ApiPath(min_length=1, description="VM name", examples=["vm-web-01"])],
+    request: Request,
+    key_format: Annotated[
+        str,
+        Query(alias="format", pattern="^(openssh|putty)$", description="Configured private-key format"),
+    ] = "openssh",
+) -> Response:
+    _set_audit_target(request, resource_type="vm_private_key", site=site, vm=vm)
+    require_local_admin(request)
+    if not config_store.load_ssh_config().allow_private_key_export:
+        raise HTTPException(
+            status_code=403,
+            detail="Private-key export is disabled in configs/ssh.json.",
+        )
+    target_vm = _exportable_vm(site, vm, request)
+    try:
+        content = private_key_export(target_vm, key_format)
+    except ConnectionExportError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    stem = safe_export_stem(site, vm)
+    filename = f"{stem}.openssh.key" if key_format == "openssh" else f"{stem}.ppk"
+    return Response(
+        content=content,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store, private",
+            "Pragma": "no-cache",
+        },
+    )
 
 
 @app.get("/api/scripts", response_model=ScriptsConfig, summary="Get shared action scripts")

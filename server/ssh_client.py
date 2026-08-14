@@ -36,20 +36,18 @@ from typing import Callable, Optional
 
 import paramiko
 
-from .models import VMConfig
+from .config_store import load_ssh_config
+from .models import SshRuntimeConfig, VMConfig
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-SSH_CONNECT_TIMEOUT = 10
-SSH_KEYGEN_TIMEOUT = 10
-SSH_KEEPALIVE_SECONDS = 30
 ProgressCallback = Callable[[str], None]
 
 
-def _configure_client(client: paramiko.SSHClient) -> paramiko.SSHClient:
+def _configure_client(client: paramiko.SSHClient, settings: SshRuntimeConfig) -> paramiko.SSHClient:
     transport = client.get_transport()
-    if transport is not None:
-        transport.set_keepalive(SSH_KEEPALIVE_SECONDS)
+    if transport is not None and settings.keepalive_seconds > 0:
+        transport.set_keepalive(settings.keepalive_seconds)
     return client
 
 
@@ -126,7 +124,11 @@ def _parse_private_key(decoded: str, passphrase: Optional[str]) -> tuple[Optiona
     return None, errors
 
 
-def _rewrite_private_key(decoded: str, passphrase: Optional[str]) -> Optional[str]:
+def _rewrite_private_key(
+    decoded: str,
+    passphrase: Optional[str],
+    keygen_timeout_seconds: float,
+) -> Optional[str]:
     ssh_keygen = shutil.which("ssh-keygen")
     if not ssh_keygen:
         return None
@@ -150,7 +152,7 @@ def _rewrite_private_key(decoded: str, passphrase: Optional[str]) -> Optional[st
             capture_output=True,
             text=True,
             input="\n\n",
-            timeout=SSH_KEYGEN_TIMEOUT,
+            timeout=keygen_timeout_seconds,
             check=False,
         )
         if result.returncode != 0:
@@ -161,7 +163,11 @@ def _rewrite_private_key(decoded: str, passphrase: Optional[str]) -> Optional[st
             key_path.unlink()
 
 
-def _load_key_from_json(key: Optional[str], passphrase: Optional[str]) -> Optional[paramiko.PKey]:
+def _load_key_from_json(
+    key: Optional[str],
+    passphrase: Optional[str],
+    keygen_timeout_seconds: Optional[float] = None,
+) -> Optional[paramiko.PKey]:
     if not key:
         return None
 
@@ -178,7 +184,9 @@ def _load_key_from_json(key: Optional[str], passphrase: Optional[str]) -> Option
     if parsed_key is not None:
         return parsed_key
 
-    rewritten = _rewrite_private_key(decoded, passphrase)
+    if keygen_timeout_seconds is None:
+        keygen_timeout_seconds = load_ssh_config().keygen_timeout_seconds
+    rewritten = _rewrite_private_key(decoded, passphrase, keygen_timeout_seconds)
     if rewritten is not None:
         parsed_key, rewritten_errors = _parse_private_key(rewritten, passphrase)
         if parsed_key is not None:
@@ -188,11 +196,15 @@ def _load_key_from_json(key: Optional[str], passphrase: Optional[str]) -> Option
     raise ValueError(f"Unable to parse embedded SSH private key: {'; '.join(errors)}")
 
 
-def _connect_with_key(vm: VMConfig, progress: Optional[ProgressCallback] = None) -> Optional[paramiko.SSHClient]:
+def _connect_with_key(
+    vm: VMConfig,
+    settings: SshRuntimeConfig,
+    progress: Optional[ProgressCallback] = None,
+) -> Optional[paramiko.SSHClient]:
     password = _normalize_secret(vm.password)
     progress = progress or (lambda _message: None)
     progress("checking SSH key configuration")
-    pkey = _load_key_from_json(vm.key, password)
+    pkey = _load_key_from_json(vm.key, password, settings.keygen_timeout_seconds)
     key_filename = None if pkey else _resolve_key_path(vm.key)
     if not pkey and not key_filename:
         progress("no SSH key configured")
@@ -211,15 +223,19 @@ def _connect_with_key(vm: VMConfig, progress: Optional[ProgressCallback] = None)
         key_filename=key_filename,
         look_for_keys=False,
         allow_agent=False,
-        timeout=SSH_CONNECT_TIMEOUT,
-        banner_timeout=SSH_CONNECT_TIMEOUT,
-        auth_timeout=SSH_CONNECT_TIMEOUT,
+        timeout=settings.connect_timeout_seconds,
+        banner_timeout=settings.banner_timeout_seconds,
+        auth_timeout=settings.auth_timeout_seconds,
     )
     progress("SSH key authentication succeeded")
-    return _configure_client(client)
+    return _configure_client(client, settings)
 
 
-def _connect_with_password(vm: VMConfig, progress: Optional[ProgressCallback] = None) -> paramiko.SSHClient:
+def _connect_with_password(
+    vm: VMConfig,
+    settings: SshRuntimeConfig,
+    progress: Optional[ProgressCallback] = None,
+) -> paramiko.SSHClient:
     password = _normalize_secret(vm.password)
     progress = progress or (lambda _message: None)
     if password is None:
@@ -235,19 +251,20 @@ def _connect_with_password(vm: VMConfig, progress: Optional[ProgressCallback] = 
         password=password,
         look_for_keys=False,
         allow_agent=False,
-        timeout=SSH_CONNECT_TIMEOUT,
-        banner_timeout=SSH_CONNECT_TIMEOUT,
-        auth_timeout=SSH_CONNECT_TIMEOUT,
+        timeout=settings.connect_timeout_seconds,
+        banner_timeout=settings.banner_timeout_seconds,
+        auth_timeout=settings.auth_timeout_seconds,
     )
     progress("SSH password authentication succeeded")
-    return _configure_client(client)
+    return _configure_client(client, settings)
 
 
 def open_ssh_client(vm: VMConfig, progress: Optional[ProgressCallback] = None) -> paramiko.SSHClient:
     progress = progress or (lambda _message: None)
+    settings = load_ssh_config()
     key_error: Optional[Exception] = None
     try:
-        key_client = _connect_with_key(vm, progress)
+        key_client = _connect_with_key(vm, settings, progress)
         if key_client is not None:
             return key_client
     except Exception as exc:
@@ -255,7 +272,7 @@ def open_ssh_client(vm: VMConfig, progress: Optional[ProgressCallback] = None) -
         key_error = exc
 
     try:
-        return _connect_with_password(vm, progress)
+        return _connect_with_password(vm, settings, progress)
     except Exception as exc:
         progress(f"SSH password authentication failed: {exc}")
         if key_error is not None:

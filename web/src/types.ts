@@ -122,6 +122,7 @@ export interface VMConfig {
   port: number;
   password?: string;
   key?: string;
+  putty_key?: string;
   health_check?: HealthCheckConfig | null;
   services: Record<string, ServiceConfig>;
 }

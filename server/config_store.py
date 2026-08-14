@@ -28,7 +28,7 @@ import re
 from pathlib import Path
 from typing import List
 
-from .models import AdApiConfig, ConfigSummary, PostgresConfig, ScriptsConfig, SiteConfig
+from .models import AdApiConfig, ConfigSummary, PostgresConfig, ScriptsConfig, SiteConfig, SshRuntimeConfig
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -40,12 +40,16 @@ _POSTGRES_FILENAME = "postgres.json"
 _POSTGRES_EXAMPLE_FILENAME = "postgres.example.json"
 _AD_FILENAME = "ad.json"
 _AD_EXAMPLE_FILENAME = "ad.example.json"
+_SSH_FILENAME = "ssh.json"
+_SSH_EXAMPLE_FILENAME = "ssh.example.json"
 _RESERVED_FILENAMES = {
     _SCRIPTS_FILENAME,
     _POSTGRES_FILENAME,
     _POSTGRES_EXAMPLE_FILENAME,
     _AD_FILENAME,
     _AD_EXAMPLE_FILENAME,
+    _SSH_FILENAME,
+    _SSH_EXAMPLE_FILENAME,
 }
 _RESERVED_SITE_NAMES = {Path(filename).stem for filename in _RESERVED_FILENAMES}
 
@@ -80,6 +84,10 @@ def _postgres_path() -> Path:
 
 def _ad_path() -> Path:
     return CONFIG_DIR / _AD_FILENAME
+
+
+def _ssh_path() -> Path:
+    return CONFIG_DIR / _SSH_FILENAME
 
 
 def _iter_site_paths() -> List[Path]:
@@ -193,6 +201,18 @@ def load_ad_config() -> AdApiConfig:
     with path.open("r", encoding="utf-8") as fp:
         data = json.load(fp)
     return AdApiConfig.model_validate(data)
+
+
+def load_ssh_config() -> SshRuntimeConfig:
+    """Load SSH timing config on demand so edits apply without a restart."""
+
+    ensure_config_dir()
+    path = _ssh_path()
+    if not path.exists():
+        return SshRuntimeConfig()
+    with path.open("r", encoding="utf-8") as fp:
+        data = json.load(fp)
+    return SshRuntimeConfig.model_validate(data)
 
 
 def save_ad_config(config: AdApiConfig) -> AdApiConfig:

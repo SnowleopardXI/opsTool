@@ -35,7 +35,7 @@ from typing import Any, Dict, Optional
 from fastapi import WebSocket, WebSocketDisconnect
 
 from .connection_debug import register_connection, unregister_connection, update_connection
-from .config_store import load_config, load_scripts
+from .config_store import load_config, load_scripts, load_ssh_config
 from .ssh_client import open_ssh_client
 
 
@@ -44,9 +44,6 @@ SUDO_PROMPT_RE = re.compile(r"(?i)(\[sudo\]\s*)?password(?:\s+for\s+\S+)?\s*:")
 VARIABLE_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 DEFAULT_PTY_WIDTH = 160
 DEFAULT_PTY_HEIGHT = 48
-SSH_CHANNEL_OPEN_TIMEOUT = 10
-SSH_CHANNEL_REQUEST_TIMEOUT = 15
-SSH_CHANNEL_IO_TIMEOUT = 30
 
 
 @dataclass
@@ -132,6 +129,7 @@ async def stream_action(
     location = service.location or "."
     script = _build_action_script(action, variables or {})
     command = _build_command(location, script)
+    ssh_settings = load_ssh_config()
 
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[Message] = asyncio.Queue()
@@ -198,14 +196,14 @@ async def stream_action(
 
             update_connection(debug_connection_id, state="opening", message="opening SSH channel")
             publish({"type": "meta", "message": "opening SSH channel"})
-            channel = transport.open_session(timeout=SSH_CHANNEL_OPEN_TIMEOUT)
+            channel = transport.open_session(timeout=ssh_settings.channel_open_timeout_seconds)
             channel_ref["channel"] = channel
-            channel.settimeout(SSH_CHANNEL_REQUEST_TIMEOUT)
+            channel.settimeout(ssh_settings.channel_request_timeout_seconds)
             channel.get_pty(width=DEFAULT_PTY_WIDTH, height=DEFAULT_PTY_HEIGHT)
             publish({"type": "meta", "message": "executing action command"})
             update_connection(debug_connection_id, state="opening", message="sending SSH exec request")
             channel.exec_command(command)
-            channel.settimeout(SSH_CHANNEL_IO_TIMEOUT)
+            channel.settimeout(ssh_settings.channel_io_timeout_seconds)
             update_connection(debug_connection_id, state="running", message="command running")
 
             recent_output = ""
@@ -254,7 +252,7 @@ async def stream_action(
                     publish({"type": "exit", "code": exit_code})
                     break
                 if not emitted:
-                    time.sleep(0.1)
+                    time.sleep(ssh_settings.poll_interval_seconds)
             return StreamResult(
                 success=exit_code == 0,
                 exit_code=exit_code,
@@ -354,6 +352,7 @@ async def _stream_shell(
     stop_event: Optional[threading.Event],
 ) -> StreamResult:
     shell_location = location or ""
+    ssh_settings = load_ssh_config()
 
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[Message] = asyncio.Queue()
@@ -414,14 +413,14 @@ async def _stream_shell(
 
             update_connection(debug_connection_id, state="opening", message="opening SSH channel")
             publish({"type": "meta", "message": "opening SSH channel"})
-            channel = transport.open_session(timeout=SSH_CHANNEL_OPEN_TIMEOUT)
+            channel = transport.open_session(timeout=ssh_settings.channel_open_timeout_seconds)
             channel_ref["channel"] = channel
-            channel.settimeout(SSH_CHANNEL_REQUEST_TIMEOUT)
+            channel.settimeout(ssh_settings.channel_request_timeout_seconds)
             channel.get_pty(width=DEFAULT_PTY_WIDTH, height=DEFAULT_PTY_HEIGHT)
             publish({"type": "meta", "message": "invoking interactive shell"})
             channel.invoke_shell()
             shell_started = True
-            channel.settimeout(SSH_CHANNEL_IO_TIMEOUT)
+            channel.settimeout(ssh_settings.channel_io_timeout_seconds)
             update_connection(debug_connection_id, state="running", message="shell running")
             if shell_location:
                 channel.send(f"cd {shlex.quote(shell_location)}\n")
@@ -464,7 +463,7 @@ async def _stream_shell(
                         publish({"type": "stderr", "data": channel.recv_stderr(4096).decode(errors="replace")})
                     break
                 if not emitted:
-                    time.sleep(0.1)
+                    time.sleep(ssh_settings.poll_interval_seconds)
             return StreamResult(
                 success=shell_started,
                 error="" if shell_started else "Shell ended before it was ready.",

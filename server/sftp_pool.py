@@ -32,13 +32,9 @@ from typing import Iterator, Optional
 
 import paramiko
 
-from .config_store import load_config
+from .config_store import load_config, load_ssh_config
 from .models import VMConfig
 from .ssh_client import open_ssh_client
-
-
-SFTP_CHANNEL_TIMEOUT = 30
-SFTP_CHANNEL_OPEN_TIMEOUT = 10
 
 
 def _vm_signature(vm: VMConfig) -> tuple[str, str, int, Optional[str], Optional[str]]:
@@ -93,11 +89,12 @@ class PooledSftpConnection:
 
 
 def _open_timed_sftp(client: paramiko.SSHClient) -> paramiko.SFTPClient:
+    settings = load_ssh_config()
     transport = client.get_transport()
     if transport is None or not transport.is_active():
         raise paramiko.SSHException("SSH transport is not active")
-    channel = transport.open_session(timeout=SFTP_CHANNEL_OPEN_TIMEOUT)
-    channel.settimeout(SFTP_CHANNEL_TIMEOUT)
+    channel = transport.open_session(timeout=settings.sftp_channel_open_timeout_seconds)
+    channel.settimeout(settings.sftp_channel_timeout_seconds)
     try:
         channel.invoke_subsystem("sftp")
         return paramiko.SFTPClient(channel)
