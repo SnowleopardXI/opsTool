@@ -112,7 +112,11 @@ async def lifespan(_app: FastAPI):
         await audit.close()
 
 
-app = FastAPI(title="Ops Tool", lifespan=lifespan)
+app = FastAPI(
+    title="Ops Tool",
+    lifespan=lifespan,
+    swagger_ui_parameters={"withCredentials": True},
+)
 
 app.mount(
     "/assets",
@@ -121,10 +125,50 @@ app.mount(
 )
 
 PUBLIC_API_PATHS = {
-    "/api/health",
     "/api/auth/login",
-    "/api/auth/me",
 }
+
+OPENAPI_PUBLIC_PATHS = {
+    "/login",
+}
+OPENAPI_SESSION_COOKIE_SCHEME = "SessionCookie"
+
+
+def _openapi_with_session_cookie() -> dict:
+    if app.openapi_schema is not None:
+        return app.openapi_schema
+
+    schema = _default_openapi()
+    security_schemes = schema.setdefault("components", {}).setdefault("securitySchemes", {})
+    security_schemes[OPENAPI_SESSION_COOKIE_SCHEME] = {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": audit.session_cookie_name(),
+        "description": (
+            "HttpOnly session cookie issued by POST /login. In Swagger UI, execute the login "
+            "operation first; the browser stores and sends this cookie automatically."
+        ),
+    }
+
+    for path, path_item in schema.get("paths", {}).items():
+        if path in OPENAPI_PUBLIC_PATHS:
+            continue
+        for method in ("get", "put", "post", "delete", "options", "head", "patch", "trace"):
+            operation = path_item.get(method)
+            if not isinstance(operation, dict):
+                continue
+            operation["security"] = [{OPENAPI_SESSION_COOKIE_SCHEME: []}]
+            operation.setdefault("responses", {}).setdefault(
+                "401",
+                {"description": "Missing, expired, revoked, or otherwise invalid session cookie"},
+            )
+
+    app.openapi_schema = schema
+    return schema
+
+
+_default_openapi = app.openapi
+app.openapi = _openapi_with_session_cookie
 
 SITE_CONFIG_EXAMPLE = {
     "site": "demo-site",
@@ -502,13 +546,42 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/api/auth/login", response_model=AuthUserResponse, summary="Authenticate with local or Active Directory credentials")
+@app.post(
+    "/api/auth/login",
+    response_model=AuthUserResponse,
+    include_in_schema=False,
+)
+@app.post(
+    "/login",
+    response_model=AuthUserResponse,
+    summary="Log in and create the Swagger session cookie",
+    responses={
+        200: {
+            "description": "Authenticated; the browser receives the HttpOnly session cookie",
+            "headers": {
+                "Set-Cookie": {
+                    "description": "Session cookie used automatically by protected API and export requests",
+                    "schema": {
+                        "type": "string",
+                        "example": (
+                            f"{audit.session_cookie_name()}=<session-token>; "
+                            "Path=/; HttpOnly; SameSite=Strict"
+                        ),
+                    },
+                }
+            },
+        },
+        401: {"description": "Invalid credentials or account is not authorized"},
+        502: {"description": "The Active Directory authentication service is unavailable"},
+    },
+)
 async def login(
     credentials: LoginRequest,
     request: Request,
     response: Response,
 ) -> AuthUserResponse:
     started_at = time.monotonic()
+    login_path = request.url.path
     ad_domain = credentials.dc.strip()
     username = credentials.name.strip()
     if not ad_domain or not username:
@@ -522,8 +595,8 @@ async def login(
             ad_domain=ad_domain,
             username=username,
             method="POST",
-            path="/api/auth/login",
-            route="/api/auth/login",
+            path=login_path,
+            route=login_path,
             status_code=502,
             success=False,
             client_ip=_client_ip(request),
@@ -539,8 +612,8 @@ async def login(
             ad_domain=ad_domain,
             username=username,
             method="POST",
-            path="/api/auth/login",
-            route="/api/auth/login",
+            path=login_path,
+            route=login_path,
             status_code=401,
             success=False,
             client_ip=_client_ip(request),
@@ -554,8 +627,8 @@ async def login(
     await audit.record_operation(
         user=user,
         method="POST",
-        path="/api/auth/login",
-        route="/api/auth/login",
+        path=login_path,
+        route=login_path,
         status_code=200,
         success=True,
         client_ip=_client_ip(request),
@@ -567,11 +640,8 @@ async def login(
 
 
 @app.get("/api/auth/me", response_model=AuthUserResponse, summary="Get the authenticated user")
-async def get_authenticated_user(request: Request) -> AuthUserResponse:
-    user = await audit.get_session_user(request.cookies.get(audit.session_cookie_name()))
-    if user is None:
-        raise HTTPException(status_code=401, detail="Authentication required.")
-    return _auth_user_response(user)
+def get_authenticated_user(request: Request) -> AuthUserResponse:
+    return _auth_user_response(_request_user(request))
 
 
 @app.post("/api/auth/logout", summary="End the current authenticated session")
@@ -977,7 +1047,7 @@ def get_config(
     site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])],
     request: Request,
 ) -> SiteConfig:
-    _set_audit_target(request, resource_type="config", site=site, file_path=f"configs/{site}.json")
+    _set_audit_target(request, resource_type="config", site=site, file_path=f"configs/sites/{site}.json")
     user = require_site_access(request, site)
     try:
         return visible_config(config_store.load_config(site), user)
@@ -1244,7 +1314,7 @@ def put_config(
     ],
     request: Request,
 ) -> SiteConfig:
-    _set_audit_target(request, resource_type="config", site=site, file_path=f"configs/{site}.json")
+    _set_audit_target(request, resource_type="config", site=site, file_path=f"configs/sites/{site}.json")
     require_dev_user(request)
     require_site_access(request, site)
     if site != config.site:
@@ -1288,7 +1358,7 @@ def create_config(
         request,
         resource_type="config",
         site=config.site,
-        file_path=f"configs/{config.site}.json",
+        file_path=f"configs/sites/{config.site}.json",
     )
     user = require_dev_user(request)
     if not user.is_local_admin and not user.all_sites:
@@ -1317,7 +1387,7 @@ def delete_config(
     site: Annotated[str, ApiPath(min_length=1, description="Site name", examples=["demo-site"])],
     request: Request,
 ) -> dict[str, str]:
-    _set_audit_target(request, resource_type="config", site=site, file_path=f"configs/{site}.json")
+    _set_audit_target(request, resource_type="config", site=site, file_path=f"configs/sites/{site}.json")
     require_dev_user(request)
     require_site_access(request, site)
     try:
@@ -2102,10 +2172,10 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
         )
         audit_target.exit_code = result.exit_code
         audit_target.client_disconnected = result.client_disconnected
-        if result.client_disconnected and result.exit_code is None:
-            status_code = 499
-            success = False
-            error_message = "Client disconnected before the remote action completed."
+        if result.client_disconnected or result.user_cancelled:
+            status_code = 200
+            success = True
+            error_message = None
         elif not result.success:
             status_code = 500
             success = False
@@ -2115,9 +2185,9 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
         success = False
         error_message = str(exc)
     except WebSocketDisconnect:
-        status_code = 499
-        success = False
-        error_message = "Client disconnected."
+        status_code = 200
+        success = True
+        error_message = None
     except json.JSONDecodeError as exc:
         status_code = 400
         success = False

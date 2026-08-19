@@ -39,19 +39,7 @@ _SCRIPTS_FILENAME = "scripts.json"
 _POSTGRES_FILENAME = "postgres.json"
 _POSTGRES_EXAMPLE_FILENAME = "postgres.example.json"
 _AD_FILENAME = "ad.json"
-_AD_EXAMPLE_FILENAME = "ad.example.json"
 _SSH_FILENAME = "ssh.json"
-_SSH_EXAMPLE_FILENAME = "ssh.example.json"
-_RESERVED_FILENAMES = {
-    _SCRIPTS_FILENAME,
-    _POSTGRES_FILENAME,
-    _POSTGRES_EXAMPLE_FILENAME,
-    _AD_FILENAME,
-    _AD_EXAMPLE_FILENAME,
-    _SSH_FILENAME,
-    _SSH_EXAMPLE_FILENAME,
-}
-_RESERVED_SITE_NAMES = {Path(filename).stem for filename in _RESERVED_FILENAMES}
 
 
 class ConfigStoreError(ValueError):
@@ -60,18 +48,21 @@ class ConfigStoreError(ValueError):
 
 def ensure_config_dir() -> None:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    _site_config_dir().mkdir(parents=True, exist_ok=True)
+
+
+def _site_config_dir() -> Path:
+    return CONFIG_DIR / "sites"
 
 
 def _validate_site_name(site: str) -> str:
     if not site or not _SAFE_SITE_RE.match(site):
         raise ConfigStoreError("site must contain only letters, numbers, dot, dash, or underscore")
-    if site in _RESERVED_SITE_NAMES:
-        raise ConfigStoreError(f"site name '{site}' is reserved")
     return site
 
 
 def _site_path(site: str) -> Path:
-    return CONFIG_DIR / f"{_validate_site_name(site)}.json"
+    return _site_config_dir() / f"{_validate_site_name(site)}.json"
 
 
 def _scripts_path() -> Path:
@@ -91,7 +82,7 @@ def _ssh_path() -> Path:
 
 
 def _iter_site_paths() -> List[Path]:
-    return [path for path in sorted(CONFIG_DIR.glob("*.json")) if path.name not in _RESERVED_FILENAMES]
+    return sorted(_site_config_dir().glob("*.json"))
 
 
 def _validate_script_id(script_id: str) -> str:

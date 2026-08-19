@@ -17,7 +17,7 @@
 
 ## 2. 核心功能
 
-- **配置管理**：可视化维护站点配置，保存为 `configs/*.json`
+- **配置管理**：可视化维护站点配置，保存为 `configs/sites/*.json`
 - **动作执行**：按 `site/vm/service/action` 执行远程脚本
 - **实时日志**：WebSocket 实时输出命令执行日志
 - **交互终端**：支持 Service 级与 VM 级 shell
@@ -56,7 +56,7 @@ maintainTool/
 ├─ server/                  # FastAPI 后端
 │  ├─ main.py               # API、WebSocket、静态资源入口
 │  ├─ models.py             # Pydantic 数据模型
-│  ├─ config_store.py       # 配置读写（configs/*.json）
+│  ├─ config_store.py       # 配置读写（站点配置位于 configs/sites/）
 │  ├─ executor.py           # action/shell 执行流
 │  ├─ ssh_client.py         # SSH 连接
 │  ├─ sftp.py               # SFTP 读写/下载/上传/重命名
@@ -65,8 +65,11 @@ maintainTool/
 │  ├─ sql/                   # PostgreSQL 建表与兼容迁移 SQL
 │  └─ version.py            # 版本信息读取
 ├─ web/src/                 # React 前端源码
-├─ configs/                 # 站点、脚本与 PostgreSQL 配置
-│  └─ postgres.example.json # PostgreSQL 配置模板
+├─ configs/                 # 程序配置
+│  ├─ sites/                # 站点配置（此目录下的 JSON 才会作为 site 加载）
+│  │  └─ rpi.json           # rpi 站点配置
+│  ├─ postgres.example.json # PostgreSQL 配置模板
+│  └─ ssh.json              # SSH/SFTP 超时与轮询间隔
 ├─ dist/                    # 前端构建产物
 ├─ template.json            # 配置模板示例
 ├─ requirements.txt         # Python 依赖
@@ -158,6 +161,32 @@ export MAINTAIN_TOOL_ALLOWED_ORIGINS='https://ops.example.com'
 表单字段 `dc`、`name`、`pwd` 和固定值 `action=auth`；只有已由 local 管理员添加且
 启用的 AD 用户才能登录。PostgreSQL 不保存 AD 密码或 AD API 返回的令牌。
 
+### SSH/SFTP 时长配置
+
+SSH 与 SFTP 的连接、认证、通道和 I/O 时长由 `configs/ssh.json` 控制。后端在建立新连接或
+打开新通道时重新读取该文件，因此修改后不需要重启服务。默认值已适当放宽：连接阶段 30 秒，
+通道 I/O 与 SFTP 读写 60 秒。
+
+```json
+{
+  "connect_timeout_seconds": 30.0,
+  "banner_timeout_seconds": 30.0,
+  "auth_timeout_seconds": 30.0,
+  "channel_open_timeout_seconds": 30.0,
+  "channel_request_timeout_seconds": 30.0,
+  "channel_io_timeout_seconds": 60.0,
+  "sftp_channel_open_timeout_seconds": 30.0,
+  "sftp_channel_timeout_seconds": 60.0,
+  "remote_command_timeout_seconds": 60.0,
+  "keygen_timeout_seconds": 15.0,
+  "keepalive_seconds": 30,
+  "poll_interval_seconds": 0.2,
+  "allow_private_key_export": false
+}
+```
+
+所有 timeout 字段单位均为秒；`keepalive_seconds` 设为 `0` 可关闭 SSH keepalive。
+
 ## 5.4 启动服务
 
 ```bash
@@ -216,7 +245,8 @@ AD 用户必须由 local 管理员通过用户页面添加。创建时后端调�
 
 ## 7. 配置文件说明
 
-配置文件保存在 `configs/<site>.json`，整体结构如下：
+站点配置文件保存在 `configs/sites/<site>.json`。只有 `configs/sites/` 目录下的 JSON 文件会被
+识别为 site 配置；`configs/` 直属及其他子目录中的文件均为程序配置。站点配置整体结构如下：
 
 ```json
 {
@@ -254,6 +284,7 @@ AD 用户必须由 local 管理员通过用户页面添加。创建时后端调�
 - `vms.<vm>.ip/user/port`：远程主机连接信息
 - `password`：SSH 登录密码（可选）
 - `key`：SSH 私钥（优先，建议为 base64）
+- `putty_key`：可选 PuTTY `.ppk` 私钥（原文、base64 或文件路径，仅用于受控导出）
 - `services.<service>.location`：执行动作时先进入的目录
 - `services.<service>.use_sudo`：是否默认使用 sudo 保存远程文件
 - `actions`：
@@ -282,7 +313,8 @@ ENV={{env}}
 - 当前用户权限模式：`GET /api/mode`
 - 版本信息：`GET /api/version`
 - 认证：
-  - `POST /api/auth/login`
+  - `POST /login`（Swagger UI 登录入口）
+  - `POST /api/auth/login`（Web 前端兼容入口，不在 Swagger 中显示）
   - `GET /api/auth/me`
   - `POST /api/auth/logout`
 - 用户管理（仅 local 管理员）：
@@ -299,6 +331,19 @@ ENV={{env}}
   - `PUT /api/configs/{site}`
   - `POST /api/configs`
   - `DELETE /api/configs/{site}`
+- VM 外部连接（仅 dev 且需有站点访问权限）：
+  - `GET /api/configs/{site}/vms/{vm}/connection`
+  - `GET /api/configs/{site}/vms/{vm}/connection/script?client=openssh`
+  - `GET /api/configs/{site}/vms/{vm}/connection/script?client=putty`
+  - `GET /api/configs/{site}/vms/{vm}/connection/key?format=openssh`
+  - `GET /api/configs/{site}/vms/{vm}/connection/key?format=putty`
+
+连接信息接口返回主机、端口、用户、可用认证方式、OpenSSH/PuTTY 命令和脚本下载地址，
+不会返回密码或私钥原文。OpenSSH 脚本会引用同目录的 `.openssh.key`，PuTTY 脚本会引用同目录的 `.ppk`。
+私钥下载仅允许 local 管理员调用，而且必须先在 `configs/ssh.json` 中将
+`allow_private_key_export` 显式设为 `true`；默认关闭。接口只导出已配置格式，不会自动把 OpenSSH 私钥
+转换为 PPK。
+
 - SFTP：
   - `POST /api/sftp/list`
   - `POST /api/sftp/download`
@@ -320,7 +365,8 @@ ENV={{env}}
 
 - 执行动作：`/ws/execute/{site}/{vm}/{service}/{action}`
 
-除健康检查和登录相关接口外，所有 `/api/*` 与 WebSocket 连接都要求有效登录会话。
+除 `POST /login` 和 Web 前端兼容登录入口外，所有 `/api/*`（包括健康检查）与 WebSocket
+连接都要求有效登录会话。
 HTTP 请求会记录请求方法、路由、状态码、客户端地址、耗时和用户信息；动作执行与
 交互终端还会记录 site、VM、service、action 等目标信息，但不会记录密码、AD 令牌、
 动作变量值或远程文件内容。文件相关操作会分别记录 `file_path` 和
@@ -332,6 +378,18 @@ HTTP 请求会记录请求方法、路由、状态码、客户端地址、耗时
 API 文档：
 - Swagger UI：`/docs`
 - 兼容入口：`/swagger`（会重定向到 `/docs`）
+
+Swagger UI 使用与 Web 前端相同的 HttpOnly 会话 Cookie。在 `/docs` 中先执行
+唯一公开的 `POST /login`，成功响应会通过 `Set-Cookie` 写入会话；之后所有其他 Swagger
+接口均要求该 Cookie，浏览器会自动携带，脚本和私钥等导出接口无需再手动填写 token。
+Cookie 缺失、过期、已注销或在数据库中无效时，后端统一返回 `401`。
+
+### Grafana POST 审计看板
+
+可导入看板位于 `grafana/dashboards/maintain-tool-post-audit.json`，使用当前 PostgreSQL 中的
+`maintain_tool_operation_logs` 表。看板支持按 Site、User 和时间范围筛选，所有变量与面板只读取
+`method = 'POST'` 的记录，GET 等其他请求类型不会进入统计。导入及只读数据库权限说明见
+`grafana/README.md`。
 
 ---
 

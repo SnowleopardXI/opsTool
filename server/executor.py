@@ -52,6 +52,7 @@ class StreamResult:
     exit_code: Optional[int] = None
     error: str = ""
     client_disconnected: bool = False
+    user_cancelled: bool = False
 
 
 def _shared_script_body(script_id: str) -> str:
@@ -136,6 +137,7 @@ async def stream_action(
     input_queue: thread_queue.Queue[str] = thread_queue.Queue()
     resize_queue: thread_queue.Queue[tuple[int, int]] = thread_queue.Queue()
     interrupt_event = threading.Event()
+    user_cancelled_event = threading.Event()
     force_stop_event = stop_event or threading.Event()
     client_disconnected_event = threading.Event()
     channel_ref: dict[str, Any] = {"channel": None, "client": None}
@@ -278,12 +280,15 @@ async def stream_action(
             while not task.done():
                 message = await websocket.receive_json()
                 if message.get("type") == "interrupt":
+                    user_cancelled_event.set()
                     interrupt_event.set()
                 elif message.get("type") == "force_stop":
                     force_stop_event.set()
                 elif message.get("type") == "input":
                     data = message.get("data")
                     if isinstance(data, str):
+                        if "\x03" in data:
+                            user_cancelled_event.set()
                         input_queue.put(data)
                 elif message.get("type") == "resize":
                     cols = message.get("cols")
@@ -312,6 +317,7 @@ async def stream_action(
             await receiver_task
         result = await task
     result.client_disconnected = client_disconnected_event.is_set()
+    result.user_cancelled = user_cancelled_event.is_set()
     return result
 
 
