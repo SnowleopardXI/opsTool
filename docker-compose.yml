@@ -1,0 +1,12 @@
+services:
+  maintain-tool:
+    image: opstool/opstool:v2026081910
+    container_name: maintain-tool
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./configs:/app/configs
+      - ./logs:/app/logs
+      # Optional: uncomment to override the frontend bundled in the image.
+      # - ./dist:/app/dist:ro

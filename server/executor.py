@@ -42,8 +42,16 @@ from .ssh_client import open_ssh_client
 Message = Dict[str, Any]
 SUDO_PROMPT_RE = re.compile(r"(?i)(\[sudo\]\s*)?password(?:\s+for\s+\S+)?\s*:")
 VARIABLE_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+ANSI_ESCAPE_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))")
+CONTROL_CHARACTER_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+ERROR_INFO_BLOCK_RE = re.compile(
+    r"^[ \t]*\[ Error info \][ \t]*\n(?P<details>.*?)(?=^[ \t]*\[ Solution \][ \t]*$|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
 DEFAULT_PTY_WIDTH = 160
 DEFAULT_PTY_HEIGHT = 48
+REMOTE_ERROR_OUTPUT_LIMIT = 1600
+REMOTE_OUTPUT_BUFFER_LIMIT = REMOTE_ERROR_OUTPUT_LIMIT * 2
 
 
 @dataclass
@@ -61,6 +69,23 @@ def _shared_script_body(script_id: str) -> str:
         if script.id == script_id:
             return script.body
     raise KeyError(f"shared script '{script_id}' not found")
+
+
+def _remote_exit_error(exit_code: int, output: str) -> str:
+    cleaned_output = ANSI_ESCAPE_RE.sub("", output)
+    cleaned_output = cleaned_output.replace("\r\n", "\n").replace("\r", "\n")
+    cleaned_output = CONTROL_CHARACTER_RE.sub("", cleaned_output).strip()
+    error_info_matches = list(ERROR_INFO_BLOCK_RE.finditer(cleaned_output))
+    if not error_info_matches:
+        return f"Remote command exited with code {exit_code}."
+
+    details = error_info_matches[-1].group("details").strip()
+    details = "\n".join(line[2:] if line.startswith("  ") else line for line in details.splitlines())
+    error_info = f"[ Error info ]\n{details}" if details else "[ Error info ]"
+    if len(error_info) > REMOTE_ERROR_OUTPUT_LIMIT:
+        error_info = f"[ Error info ]\n[earlier details truncated]\n{error_info[-REMOTE_ERROR_OUTPUT_LIMIT:]}"
+
+    return error_info
 
 
 def _action_script(action: Any) -> str:
@@ -209,6 +234,7 @@ async def stream_action(
             update_connection(debug_connection_id, state="running", message="command running")
 
             recent_output = ""
+            remote_output = ""
             sudo_prompt_count = 0
 
             while True:
@@ -237,19 +263,25 @@ async def stream_action(
                     data = channel.recv(4096).decode(errors="replace")
                     publish({"type": "stdout", "data": data})
                     recent_output = (recent_output + data)[-500:]
+                    remote_output = (remote_output + data)[-REMOTE_OUTPUT_BUFFER_LIMIT:]
                     sudo_prompt_count = _maybe_send_sudo_password(channel, vm, recent_output, sudo_prompt_count, publish)
                     emitted = True
                 if channel.recv_stderr_ready():
                     data = channel.recv_stderr(4096).decode(errors="replace")
                     publish({"type": "stderr", "data": data})
                     recent_output = (recent_output + data)[-500:]
+                    remote_output = (remote_output + data)[-REMOTE_OUTPUT_BUFFER_LIMIT:]
                     sudo_prompt_count = _maybe_send_sudo_password(channel, vm, recent_output, sudo_prompt_count, publish)
                     emitted = True
                 if channel.exit_status_ready():
                     while channel.recv_ready():
-                        publish({"type": "stdout", "data": channel.recv(4096).decode(errors="replace")})
+                        data = channel.recv(4096).decode(errors="replace")
+                        publish({"type": "stdout", "data": data})
+                        remote_output = (remote_output + data)[-REMOTE_OUTPUT_BUFFER_LIMIT:]
                     while channel.recv_stderr_ready():
-                        publish({"type": "stderr", "data": channel.recv_stderr(4096).decode(errors="replace")})
+                        data = channel.recv_stderr(4096).decode(errors="replace")
+                        publish({"type": "stderr", "data": data})
+                        remote_output = (remote_output + data)[-REMOTE_OUTPUT_BUFFER_LIMIT:]
                     exit_code = channel.recv_exit_status()
                     publish({"type": "exit", "code": exit_code})
                     break
@@ -258,7 +290,7 @@ async def stream_action(
             return StreamResult(
                 success=exit_code == 0,
                 exit_code=exit_code,
-                error="" if exit_code == 0 else f"Remote command exited with code {exit_code}.",
+                error="" if exit_code == 0 else _remote_exit_error(exit_code, remote_output),
             )
         except Exception as exc:
             update_connection(debug_connection_id, state="error", message=str(exc))

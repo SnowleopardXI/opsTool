@@ -204,7 +204,32 @@ http://127.0.0.1:8000
 > 如果未构建前端，首页会提示先执行 `npm install` 与 `npm run build:web`。
 
 ---
+## 5.5 外部文件日志
 
+使用 Compose 启动时，宿主机 `./logs` 会映射到容器 `/app/logs`：
+
+```yaml
+volumes:
+  - ./logs:/app/logs
+```
+
+服务每天 UTC 零点轮转日志并保留 30 个备份：
+
+- `logs/application.log`：服务启动、运行异常等应用日志。
+- `logs/operations.jsonl`：每行一个 JSON 操作记录，包含调用用户、客户端地址、操作目标、结果和耗时。
+- SSH action/shell 记录还包含 site、VM、service/action、远端 SSH 用户、主机和端口。
+- HTTP 记录包含方法和路由，但不记录请求体或响应体。
+- SSH 记录不包含 WebSocket 路径、握手信息、帧内容、终端输入输出、命令正文、动作变量值、密码或私钥。
+- 文件操作只记录审计所需的文件路径，不记录上传、下载或远程文件的报文与正文。
+
+可通过环境变量修改目录和级别；容器部署时日志目录应保持在已挂载的 `/app/logs`：
+
+```bash
+MAINTAIN_TOOL_LOG_DIR=/app/logs
+MAINTAIN_TOOL_LOG_LEVEL=INFO
+```
+
+---
 ## 6. 开发模式
 
 前后端分离开发：

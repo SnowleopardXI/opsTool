@@ -6,6 +6,7 @@
             "user": "root",
             "password": "password",
             "key": "base64_encoded_private_key",
+            "putty_key": "base64_encoded_ppk_private_key",
             "health_check": {
                 "script": "echo true",
                 "variables": {},

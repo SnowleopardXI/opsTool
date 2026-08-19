@@ -325,6 +325,18 @@ def _client_ip(connection: Union[Request, WebSocket]) -> str:
     return connection.client.host if connection.client else ""
 
 
+def _populate_ssh_audit_target(target: audit.AuditTarget) -> None:
+    if target.site is None or target.vm is None:
+        return
+    try:
+        vm = config_store.load_config(target.site).vms[target.vm]
+    except (FileNotFoundError, KeyError):
+        return
+    target.ssh_user = vm.user
+    target.ssh_host = vm.ip
+    target.ssh_port = vm.port
+
+
 def _auth_user_response(user: audit.AuditUser) -> AuthUserResponse:
     return AuthUserResponse(
         id=user.id,
@@ -2136,6 +2148,7 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
         service=service,
         target_action=action,
     )
+    _populate_ssh_audit_target(audit_target)
     authenticated = await _authenticate_websocket(websocket, "websocket.execute", audit_target)
     if authenticated is None:
         return
@@ -2153,7 +2166,7 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
         variables = json.loads(raw_variables)
         if not isinstance(variables, dict):
             variables = {}
-        audit_target.variable_names = sorted(f"{k}={v}" for k, v in variables.items())
+        audit_target.variable_names = sorted(str(key) for key in variables)
         stop_event = threading.Event()
         result = await _run_websocket_with_session_guard(
             websocket,
@@ -2222,6 +2235,7 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
 @app.websocket("/ws/shell/{site}/{vm}/{service}")
 async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> None:
     audit_target = audit.AuditTarget(resource_type="shell", site=site, vm=vm, service=service)
+    _populate_ssh_audit_target(audit_target)
     authenticated = await _authenticate_websocket(websocket, "websocket.service_shell", audit_target)
     if authenticated is None:
         return
@@ -2288,6 +2302,7 @@ async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> No
 @app.websocket("/ws/shell/{site}/{vm}")
 async def vm_shell_ws(websocket: WebSocket, site: str, vm: str) -> None:
     audit_target = audit.AuditTarget(resource_type="shell", site=site, vm=vm)
+    _populate_ssh_audit_target(audit_target)
     authenticated = await _authenticate_websocket(websocket, "websocket.vm_shell", audit_target)
     if authenticated is None:
         return

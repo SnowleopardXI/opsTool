@@ -13,6 +13,7 @@ import asyncpg
 import httpx
 
 from . import config_store
+from .operation_logging import log_operation
 
 AD_AUTH_URL_ENV = "MAINTAIN_TOOL_AD_AUTH_URL"
 AD_USER_URL_ENV = "MAINTAIN_TOOL_AD_USER_URL"
@@ -86,6 +87,9 @@ class AuditTarget:
     variable_names: Optional[list[str]] = None
     exit_code: Optional[int] = None
     client_disconnected: Optional[bool] = None
+    ssh_user: Optional[str] = None
+    ssh_host: Optional[str] = None
+    ssh_port: Optional[int] = None
 
 
 _pool: Optional[asyncpg.Pool] = None
@@ -1065,6 +1069,21 @@ async def record_operation(
     actor_domain = user.ad_domain if user is not None else ad_domain
     actor_username = user.username if user is not None else username
     audit_target = target or AuditTarget()
+
+    log_operation(
+        user=user,
+        method=method,
+        path=path,
+        route=route,
+        status_code=status_code,
+        success=success,
+        client_ip=client_ip,
+        duration_ms=duration_ms,
+        target=audit_target,
+        error_message=error_message,
+        ad_domain=ad_domain,
+        username=username,
+    )
 
     await _require_pool().execute(
         """
