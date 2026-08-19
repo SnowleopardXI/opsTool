@@ -1,0 +1,97 @@
+"""Shared authentication, authorization, and config-view dependencies."""
+
+from fastapi import HTTPException, Request
+
+from .. import audit
+from ..models import ActionConfig, HealthCheckConfig, ServiceConfig, SiteConfig, VMConfig
+
+
+def request_user(request: Request) -> audit.AuditUser:
+    user = getattr(request.state, "audit_user", None)
+    if not isinstance(user, audit.AuditUser):
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    return user
+
+
+def require_dev_user(request: Request) -> audit.AuditUser:
+    user = request_user(request)
+    if not user.is_dev:
+        raise HTTPException(status_code=403, detail="This feature requires dev permission.")
+    return user
+
+
+def require_site_access(request: Request, site: str) -> audit.AuditUser:
+    user = request_user(request)
+    if not user.can_access_site(site):
+        raise HTTPException(status_code=403, detail=f"You do not have access to site '{site}'.")
+    return user
+
+
+def require_remote_access(request: Request, site: str) -> audit.AuditUser:
+    user = require_site_access(request, site)
+    if not user.can_remote_access(site):
+        raise HTTPException(
+            status_code=403,
+            detail=f"File browsing and standalone SSH are not enabled for site '{site}'.",
+        )
+    return user
+
+
+def require_local_admin(request: Request) -> audit.AuditUser:
+    user = request_user(request)
+    if not user.is_local_admin or user.ad_domain.casefold() != audit.LOCAL_DOMAIN:
+        raise HTTPException(status_code=403, detail="Only the local administrator can manage users.")
+    return user
+
+
+def _action_variables(action: object) -> dict[str, str]:
+    if isinstance(action, str):
+        return {}
+    return dict(getattr(action, "variables", {}) or {})
+
+
+def public_config(config: SiteConfig, include_remote_details: bool = False) -> SiteConfig:
+    return SiteConfig(
+        site=config.site,
+        vms={
+            vm_name: VMConfig(
+                ip="",
+                user="",
+                port=0,
+                password=None,
+                key=None,
+                health_check=HealthCheckConfig(
+                    script="",
+                    variables=dict(vm.health_check.variables),
+                    timeout_seconds=vm.health_check.timeout_seconds,
+                )
+                if vm.health_check
+                else None,
+                services={
+                    service_name: ServiceConfig(
+                        location=service.location if include_remote_details else "",
+                        use_sudo=service.use_sudo if include_remote_details else False,
+                        health_check=HealthCheckConfig(
+                            script="",
+                            variables=dict(service.health_check.variables),
+                            timeout_seconds=service.health_check.timeout_seconds,
+                        )
+                        if service.health_check
+                        else None,
+                        actions={
+                            action_name: ActionConfig(script="", variables=_action_variables(action))
+                            for action_name, action in service.actions.items()
+                        },
+                    )
+                    for service_name, service in vm.services.items()
+                },
+            )
+            for vm_name, vm in config.vms.items()
+        },
+    )
+
+
+def visible_config(config: SiteConfig, user: audit.AuditUser) -> SiteConfig:
+    if user.is_dev:
+        return config
+    return public_config(config, include_remote_details=user.can_remote_access(config.site))

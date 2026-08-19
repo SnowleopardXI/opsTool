@@ -1,0 +1,187 @@
+"""SSH/SFTP connection inspection and connection-export endpoints."""
+
+from typing_extensions import Annotated
+
+from fastapi import APIRouter, HTTPException, Path as ApiPath, Query, Request
+from fastapi.responses import Response
+
+from ... import config_store
+from ...connection_debug import close_connection, list_connections
+from ...connection_exports import (
+    ConnectionExportError,
+    connection_info,
+    connection_script,
+    private_key_export,
+    safe_export_stem,
+)
+from ...models import VMConfig, VMConnectionInfo
+from ...sftp_pool import close_sftp_pool_connection, list_sftp_pool_connections
+from ..audit_context import set_audit_target
+from ..dependencies import require_dev_user, require_local_admin, require_site_access
+
+
+router = APIRouter()
+
+
+@router.get("/api/debug/connections", summary="List active SSH and pooled SFTP connections")
+def debug_connections(request: Request) -> dict[str, list[dict[str, object]]]:
+    user = require_dev_user(request)
+    return {
+        "ssh": [connection for connection in list_connections() if user.can_remote_access(str(connection.get("site") or ""))],
+        "sftp": [
+            connection
+            for connection in list_sftp_pool_connections()
+            if user.can_remote_access(str(connection.get("site") or ""))
+        ],
+    }
+
+
+@router.post("/api/debug/connections/ssh/{connection_id}/close", summary="Close one active SSH/action connection")
+def debug_close_ssh_connection(connection_id: str, request: Request) -> dict[str, object]:
+    user = require_dev_user(request)
+    connection = next((item for item in list_connections() if item.get("id") == connection_id), None)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="SSH connection not found.")
+    if not user.can_remote_access(str(connection.get("site") or "")):
+        raise HTTPException(status_code=403, detail="You do not have access to this connection.")
+    return {"closed": close_connection(connection_id)}
+
+
+@router.post("/api/debug/connections/sftp/{connection_id}/close", summary="Close one pooled SFTP connection")
+def debug_close_sftp_connection(connection_id: str, request: Request) -> dict[str, object]:
+    user = require_dev_user(request)
+    connection = next((item for item in list_sftp_pool_connections() if item.get("id") == connection_id), None)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="SFTP connection not found.")
+    if not user.can_remote_access(str(connection.get("site") or "")):
+        raise HTTPException(status_code=403, detail="You do not have access to this connection.")
+    return {"closed": close_sftp_pool_connection(connection_id)}
+
+
+@router.post("/api/debug/connections/close-all", summary="Close all debug-managed SSH and SFTP connections")
+def debug_close_all_connections(request: Request) -> dict[str, object]:
+    user = require_dev_user(request)
+    ssh_ids = [
+        str(connection["id"])
+        for connection in list_connections()
+        if connection.get("id") and user.can_remote_access(str(connection.get("site") or ""))
+    ]
+    sftp_ids = [
+        str(connection["id"])
+        for connection in list_sftp_pool_connections()
+        if connection.get("id") and user.can_remote_access(str(connection.get("site") or ""))
+    ]
+    closed_ssh = sum(1 for connection_id in ssh_ids if close_connection(connection_id))
+    closed_sftp = sum(1 for connection_id in sftp_ids if close_sftp_pool_connection(connection_id))
+    return {"closed_ssh": closed_ssh, "closed_sftp_pool": closed_sftp > 0}
+
+
+def _exportable_vm(site: str, vm_name: str, request: Request) -> VMConfig:
+    require_dev_user(request)
+    require_site_access(request, site)
+    try:
+        return config_store.load_config(site).vms[vm_name]
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"VM '{vm_name}' does not exist in site '{site}'.") from exc
+
+
+@router.get(
+    "/api/configs/{site}/vms/{vm}/connection",
+    response_model=VMConnectionInfo,
+    summary="Get VM connection methods and script links",
+    responses={
+        200: {
+            "description": "VM connection metadata without the password or private-key contents",
+        }
+    },
+)
+def get_vm_connection(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name")],
+    vm: Annotated[str, ApiPath(min_length=1, description="VM name", examples=["vm-web-01"])],
+    request: Request,
+) -> VMConnectionInfo:
+    set_audit_target(request, resource_type="vm_connection", site=site, vm=vm)
+    target_vm = _exportable_vm(site, vm, request)
+    try:
+        return connection_info(site, vm, target_vm)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get(
+    "/api/configs/{site}/vms/{vm}/connection/script",
+    summary="Dump a VM connection script for OpenSSH or PuTTY",
+    response_class=Response,
+)
+def dump_vm_connection_script(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name")],
+    vm: Annotated[str, ApiPath(min_length=1, description="VM name", examples=["vm-web-01"])],
+    request: Request,
+    client: Annotated[str, Query(pattern="^(openssh|putty)$", description="SSH client script format")] = "openssh",
+) -> Response:
+    set_audit_target(request, resource_type="vm_connection_script", site=site, vm=vm)
+    target_vm = _exportable_vm(site, vm, request)
+    try:
+        content = connection_script(site, vm, target_vm, client)
+    except ConnectionExportError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    stem = safe_export_stem(site, vm)
+    extension = "sh" if client == "openssh" else "cmd"
+    media_type = "text/x-shellscript" if client == "openssh" else "text/plain"
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{stem}.{client}.{extension}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get(
+    "/api/configs/{site}/vms/{vm}/connection/key",
+    summary="Dump a configured OpenSSH or PuTTY private key (local admin, opt-in)",
+    response_class=Response,
+    responses={
+        403: {
+            "description": "Private-key export is disabled or the caller is not the local administrator",
+        },
+        422: {
+            "description": "The requested key format is not configured for this VM",
+        },
+    },
+)
+def dump_vm_private_key(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name")],
+    vm: Annotated[str, ApiPath(min_length=1, description="VM name", examples=["vm-web-01"])],
+    request: Request,
+    key_format: Annotated[
+        str,
+        Query(alias="format", pattern="^(openssh|putty)$", description="Configured private-key format"),
+    ] = "openssh",
+) -> Response:
+    set_audit_target(request, resource_type="vm_private_key", site=site, vm=vm)
+    require_local_admin(request)
+    if not config_store.load_ssh_config().allow_private_key_export:
+        raise HTTPException(
+            status_code=403,
+            detail="Private-key export is disabled in configs/ssh.json.",
+        )
+    target_vm = _exportable_vm(site, vm, request)
+    try:
+        content = private_key_export(target_vm, key_format)
+    except ConnectionExportError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    stem = safe_export_stem(site, vm)
+    filename = f"{stem}.openssh.key" if key_format == "openssh" else f"{stem}.ppk"
+    return Response(
+        content=content,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store, private",
+            "Pragma": "no-cache",
+        },
+    )
