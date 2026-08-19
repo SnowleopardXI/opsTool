@@ -53,6 +53,9 @@ const darkConsoleTheme = {
   foreground: "#d1fae5",
 };
 
+const FORCED_CONSOLE_BACKGROUND = darkConsoleTheme.background;
+const FORCED_CONSOLE_FOREGROUND = darkConsoleTheme.foreground;
+
 const TERMINAL_DIVIDER = "=".repeat(72);
 
 type ConsoleSession = {
@@ -116,6 +119,35 @@ function formatActionCommandBlock(location: unknown, script: unknown) {
 function formatExitBlock(code: unknown) {
   const exitCode = typeof code === "number" || typeof code === "string" ? code : "unknown";
   return `${terminalSection(`SCRIPT FINISHED: EXIT ${exitCode}`)}`;
+}
+
+function lockConsoleWindowToDarkTheme(consoleWindow: Window) {
+  const { document } = consoleWindow;
+  document.documentElement.dataset.theme = "dark";
+  document.documentElement.style.setProperty("color-scheme", "dark", "important");
+  document.documentElement.style.setProperty("background-color", FORCED_CONSOLE_BACKGROUND, "important");
+
+  let colorSchemeMeta = document.head.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  if (!colorSchemeMeta) {
+    colorSchemeMeta = document.createElement("meta");
+    colorSchemeMeta.name = "color-scheme";
+    document.head.appendChild(colorSchemeMeta);
+  }
+  colorSchemeMeta.content = "dark";
+
+  let themeColorMeta = document.head.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (!themeColorMeta) {
+    themeColorMeta = document.createElement("meta");
+    themeColorMeta.name = "theme-color";
+    document.head.appendChild(themeColorMeta);
+  }
+  themeColorMeta.content = FORCED_CONSOLE_BACKGROUND;
+
+  if (document.body) {
+    document.body.dataset.theme = "dark";
+    document.body.style.setProperty("background-color", FORCED_CONSOLE_BACKGROUND, "important");
+    document.body.style.setProperty("color", FORCED_CONSOLE_FOREGROUND, "important");
+  }
 }
 
 export function ActionRunner({ config, selection, devMode, canRemoteAccess, onSaveConfig }: Props) {
@@ -277,6 +309,8 @@ export function ActionRunner({ config, selection, devMode, canRemoteAccess, onSa
   }
 
   function activateSession(session: ConsoleSession) {
+    lockConsoleWindowToDarkTheme(session.window);
+    session.terminal.options.theme = darkConsoleTheme;
     activeContextKeyRef.current = session.contextKey;
     setConsoleState(session.state);
     renderConsoleWindowTabs();
@@ -389,12 +423,14 @@ export function ActionRunner({ config, selection, devMode, canRemoteAccess, onSa
     if (needsDocument) {
       consoleWindow.document.open();
       consoleWindow.document.write(`<!doctype html>
-<html>
+<html data-theme="dark" style="background-color: #0f172a !important; color-scheme: dark !important;">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0f172a" />
   </head>
-  <body>
+  <body data-theme="dark" style="background-color: #0f172a !important; color: #d1fae5 !important;">
     <header class="console-header">
       <strong>Remote Console</strong>
       <span id="console-subtitle">Switch between console tabs below.</span>
@@ -413,6 +449,7 @@ export function ActionRunner({ config, selection, devMode, canRemoteAccess, onSa
       }
     }
 
+    lockConsoleWindowToDarkTheme(consoleWindow);
     consoleWindow.document.title = "Remote Console";
 
     if (!consoleWindow.document.getElementById("xterm-shell-style")) {
@@ -424,24 +461,29 @@ export function ActionRunner({ config, selection, devMode, canRemoteAccess, onSa
       shellStyle.id = "xterm-shell-style";
       shellStyle.textContent = `
       :root {
-        color-scheme: dark;
-        --console-bg: #0f172a;
-        --console-border: #334155;
-        --console-header-bg: #111827;
-        --console-muted: #94a3b8;
-        --console-text: #d1fae5;
-        --focus-ring: #60a5fa;
+        color-scheme: dark !important;
+        --console-bg: #0f172a !important;
+        --console-border: #334155 !important;
+        --console-header-bg: #111827 !important;
+        --console-muted: #94a3b8 !important;
+        --console-text: #d1fae5 !important;
+        --focus-ring: #60a5fa !important;
       }
       * { box-sizing: border-box; }
-      html, body { height: 100%; margin: 0; }
+      html, body {
+        background: #0f172a !important;
+        color-scheme: dark !important;
+        height: 100%;
+        margin: 0;
+      }
       body {
-        background: var(--console-bg);
-        color: var(--console-text);
+        background: #0f172a !important;
+        color: #d1fae5 !important;
         font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       }
       .console-header {
         align-items: center;
-        background: var(--console-header-bg);
+        background: #111827 !important;
         border-bottom: 1px solid var(--console-border);
         display: flex;
         gap: 12px;
@@ -462,7 +504,7 @@ export function ActionRunner({ config, selection, devMode, canRemoteAccess, onSa
       }
       .console-tabs {
         align-items: center;
-        background: var(--console-header-bg);
+        background: #111827 !important;
         border-bottom: 1px solid var(--console-border);
         display: flex;
         gap: 8px;
@@ -530,11 +572,13 @@ export function ActionRunner({ config, selection, devMode, canRemoteAccess, onSa
         padding: 0 8px;
       }
       .terminal-stack {
+        background: #0f172a !important;
         height: 100%;
         overflow: hidden;
         width: 100%;
       }
       .terminal-root {
+        background: #0f172a !important;
         display: none;
         height: 100%;
         overflow: hidden;
@@ -548,7 +592,12 @@ export function ActionRunner({ config, selection, devMode, canRemoteAccess, onSa
         outline-offset: -3px;
       }
       .terminal-root .xterm {
+        background: #0f172a !important;
         height: 100%;
+      }
+      .terminal-root .xterm-screen,
+      .terminal-root .xterm-viewport {
+        background-color: #0f172a !important;
       }
     `;
       consoleWindow.document.head.appendChild(shellStyle);

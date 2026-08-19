@@ -8,9 +8,10 @@ from ... import audit
 from ...models import AuthUserResponse, LoginRequest
 from ..audit_context import client_ip
 from ..dependencies import request_user
+from ..tags import AUTH
 
 
-router = APIRouter()
+router = APIRouter(tags=[AUTH])
 
 
 def _auth_user_response(user: audit.AuditUser) -> AuthUserResponse:

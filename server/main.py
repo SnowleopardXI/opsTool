@@ -52,6 +52,7 @@ from .api.dependencies import (
 )
 from .api.middleware import AuthenticationAuditMiddleware
 from .api.routers import auth, connections, files, users
+from .api.tags import AUDIT, CONFIGS, HEALTH, OPENAPI_TAGS, SYSTEM
 from .executor import StreamResult, stream_action, stream_service_shell, stream_vm_shell
 from .health_checks import run_site_health_checks, run_vm_health_checks
 from .models import (
@@ -94,6 +95,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="Ops Tool",
     lifespan=lifespan,
+    openapi_tags=OPENAPI_TAGS,
     swagger_ui_parameters={"withCredentials": True},
 )
 
@@ -171,6 +173,7 @@ async def _send_ws_error(websocket: WebSocket, message: str) -> None:
 @app.get(
     "/api/health",
     summary="Health check",
+    tags=[SYSTEM],
     responses={
         200: {
             "description": "Service status",
@@ -190,6 +193,7 @@ def health() -> dict[str, str]:
     "/api/audit/logs",
     response_model=list[AuditLogEntry],
     summary="List PostgreSQL operation audit logs",
+    tags=[AUDIT],
 )
 async def get_audit_logs(
     request: Request,
@@ -212,7 +216,7 @@ async def get_audit_logs(
     return [AuditLogEntry(**row) for row in rows]
 
 
-@app.get("/api/mode", summary="Get the authenticated user's feature mode")
+@app.get("/api/mode", summary="Get the authenticated user's feature mode", tags=[SYSTEM])
 def get_mode(request: Request) -> dict[str, object]:
     user = _request_user(request)
     return {"dev": user.is_dev, "mode": "dev" if user.is_dev else "standard"}
@@ -221,6 +225,7 @@ def get_mode(request: Request) -> dict[str, object]:
 @app.get(
     "/api/version",
     summary="Get frontend and backend version hashes",
+    tags=[SYSTEM],
     responses={
         200: {
             "description": "Version metadata",
@@ -250,6 +255,7 @@ def swagger() -> RedirectResponse:
     "/api/configs",
     response_model=list[ConfigSummary],
     summary="List config summaries",
+    tags=[CONFIGS],
     responses={200: {"description": "Config summary list"}},
 )
 def list_configs(request: Request) -> list[ConfigSummary]:
@@ -261,6 +267,7 @@ def list_configs(request: Request) -> list[ConfigSummary]:
     "/api/configs/combined",
     response_model=CombinedConfigsResponse,
     summary="Get all config JSON as one combined document",
+    tags=[CONFIGS],
     responses={200: {"description": "Combined configuration map"}},
 )
 def get_combined_configs(request: Request) -> CombinedConfigsResponse:
@@ -281,6 +288,7 @@ def get_combined_configs(request: Request) -> CombinedConfigsResponse:
     "/api/configs/{site}",
     response_model=SiteConfig,
     summary="Get one site config",
+    tags=[CONFIGS],
     responses={200: {"description": "Site config JSON"}},
 )
 def get_config(
@@ -295,7 +303,7 @@ def get_config(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@app.get("/api/scripts", response_model=ScriptsConfig, summary="Get shared action scripts")
+@app.get("/api/scripts", response_model=ScriptsConfig, summary="Get shared action scripts", tags=[CONFIGS])
 def get_scripts(request: Request) -> ScriptsConfig:
     _set_audit_target(request, resource_type="script", file_path="configs/scripts.json")
     require_dev_user(request)
@@ -305,7 +313,7 @@ def get_scripts(request: Request) -> ScriptsConfig:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.put("/api/scripts", response_model=ScriptsConfig, summary="Replace shared action scripts")
+@app.put("/api/scripts", response_model=ScriptsConfig, summary="Replace shared action scripts", tags=[CONFIGS])
 def put_scripts(config: ScriptsConfig, request: Request) -> ScriptsConfig:
     _set_audit_target(request, resource_type="script", file_path="configs/scripts.json")
     require_dev_user(request)
@@ -319,6 +327,7 @@ def put_scripts(config: ScriptsConfig, request: Request) -> ScriptsConfig:
     "/api/configs/{site}/health-checks",
     response_model=HealthChecksResponse,
     summary="Run configured service health checks for one site",
+    tags=[HEALTH],
     responses={200: {"description": "Service health check results"}},
 )
 async def run_health_checks(
@@ -338,6 +347,7 @@ async def run_health_checks(
     "/api/configs/{site}/vms/{vm}/health-checks",
     response_model=HealthChecksResponse,
     summary="Run configured health checks for one VM and its services",
+    tags=[HEALTH],
 )
 async def run_vm_health_check(
     site: Annotated[str, ApiPath(min_length=1, description="Site name")],
@@ -357,6 +367,7 @@ async def run_vm_health_check(
     "/api/configs/{site}",
     response_model=SiteConfig,
     summary="Replace one site config",
+    tags=[CONFIGS],
     responses={200: {"description": "Saved site config"}},
 )
 def put_config(
@@ -379,6 +390,7 @@ def put_config(
     "/api/configs",
     response_model=SiteConfig,
     summary="Create a site config",
+    tags=[CONFIGS],
     responses={200: {"description": "Created site config"}},
 )
 def create_config(
@@ -403,6 +415,7 @@ def create_config(
 @app.delete(
     "/api/configs/{site}",
     summary="Delete a site config",
+    tags=[CONFIGS],
     responses={
         200: {
             "description": "Delete result",

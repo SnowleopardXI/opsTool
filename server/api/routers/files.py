@@ -42,9 +42,10 @@ from ...sftp import (
 )
 from ..audit_context import set_audit_target
 from ..dependencies import require_remote_access
+from ..tags import FILES
 
 
-router = APIRouter()
+router = APIRouter(tags=[FILES])
 
 
 @router.post(

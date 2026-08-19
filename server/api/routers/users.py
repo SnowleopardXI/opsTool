@@ -17,6 +17,7 @@ from ...models import (
 )
 from ..audit_context import set_audit_target
 from ..dependencies import require_local_admin
+from ..tags import AD_CONFIG, GROUPS, USERS
 
 
 router = APIRouter()
@@ -34,27 +35,43 @@ def _canonical_group_sites(all_sites: bool, sites: list[str]) -> list[str]:
     return [canonical_by_key[key] for key in sorted(requested_keys)]
 
 
-@router.get("/api/ad-config", response_model=AdApiConfig, summary="Get the Active Directory API configuration")
+@router.get(
+    "/api/ad-config",
+    response_model=AdApiConfig,
+    summary="Get the Active Directory API configuration",
+    tags=[AD_CONFIG],
+)
 def get_ad_config(request: Request) -> AdApiConfig:
     require_local_admin(request)
     set_audit_target(request, resource_type="config", file_path="configs/ad.json")
     return config_store.load_ad_config()
 
 
-@router.put("/api/ad-config", response_model=AdApiConfig, summary="Update the Active Directory API configuration")
+@router.put(
+    "/api/ad-config",
+    response_model=AdApiConfig,
+    summary="Update the Active Directory API configuration",
+    tags=[AD_CONFIG],
+)
 def update_ad_config(config: AdApiConfig, request: Request) -> AdApiConfig:
     require_local_admin(request)
     set_audit_target(request, resource_type="config", file_path="configs/ad.json")
     return config_store.save_ad_config(config)
 
 
-@router.get("/api/groups", response_model=list[GroupResponse], summary="List access groups")
+@router.get("/api/groups", response_model=list[GroupResponse], summary="List access groups", tags=[GROUPS])
 async def get_groups(request: Request) -> list[GroupResponse]:
     require_local_admin(request)
     return [GroupResponse(**group) for group in await audit.list_groups()]
 
 
-@router.post("/api/groups", response_model=GroupResponse, status_code=201, summary="Create an access group")
+@router.post(
+    "/api/groups",
+    response_model=GroupResponse,
+    status_code=201,
+    summary="Create an access group",
+    tags=[GROUPS],
+)
 async def create_access_group(payload: GroupCreateRequest, request: Request) -> GroupResponse:
     require_local_admin(request)
     try:
@@ -71,7 +88,12 @@ async def create_access_group(payload: GroupCreateRequest, request: Request) -> 
     return GroupResponse(**group)
 
 
-@router.put("/api/groups/{group_id}", response_model=GroupResponse, summary="Update an access group")
+@router.put(
+    "/api/groups/{group_id}",
+    response_model=GroupResponse,
+    summary="Update an access group",
+    tags=[GROUPS],
+)
 async def update_access_group(
     group_id: int,
     payload: GroupUpdateRequest,
@@ -95,7 +117,7 @@ async def update_access_group(
     return GroupResponse(**group)
 
 
-@router.delete("/api/groups/{group_id}", summary="Delete an access group")
+@router.delete("/api/groups/{group_id}", summary="Delete an access group", tags=[GROUPS])
 async def delete_access_group(group_id: int, request: Request) -> dict[str, str]:
     require_local_admin(request)
     try:
@@ -107,13 +129,18 @@ async def delete_access_group(group_id: int, request: Request) -> dict[str, str]
     return {"status": "deleted"}
 
 
-@router.get("/api/users", response_model=list[UserResponse], summary="List managed users")
+@router.get("/api/users", response_model=list[UserResponse], summary="List managed users", tags=[USERS])
 async def get_users(request: Request) -> list[UserResponse]:
     require_local_admin(request)
     return [UserResponse(**user) for user in await audit.list_users()]
 
 
-@router.get("/api/users/ad-profile", response_model=AdUserProfile, summary="Look up an Active Directory user")
+@router.get(
+    "/api/users/ad-profile",
+    response_model=AdUserProfile,
+    summary="Look up an Active Directory user",
+    tags=[USERS],
+)
 async def get_user_ad_profile(
     request: Request,
     dc: Annotated[str, Query(min_length=1, max_length=128)],
@@ -140,7 +167,12 @@ async def get_user_ad_profile(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.get("/api/users/{user_id}", response_model=UserResponse, summary="Get one managed user")
+@router.get(
+    "/api/users/{user_id}",
+    response_model=UserResponse,
+    summary="Get one managed user",
+    tags=[USERS],
+)
 async def get_managed_user(user_id: int, request: Request) -> UserResponse:
     require_local_admin(request)
     user = await audit.get_user(user_id)
@@ -156,7 +188,13 @@ async def get_managed_user(user_id: int, request: Request) -> UserResponse:
     return UserResponse(**user)
 
 
-@router.post("/api/users", response_model=UserResponse, status_code=201, summary="Authorize an Active Directory user")
+@router.post(
+    "/api/users",
+    response_model=UserResponse,
+    status_code=201,
+    summary="Authorize an Active Directory user",
+    tags=[USERS],
+)
 async def create_managed_user(payload: UserCreateRequest, request: Request) -> UserResponse:
     require_local_admin(request)
     ad_domain = payload.dc.strip()
@@ -189,7 +227,12 @@ async def create_managed_user(payload: UserCreateRequest, request: Request) -> U
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.put("/api/users/{user_id}", response_model=UserResponse, summary="Update a managed user")
+@router.put(
+    "/api/users/{user_id}",
+    response_model=UserResponse,
+    summary="Update a managed user",
+    tags=[USERS],
+)
 async def update_managed_user(
     user_id: int,
     payload: UserUpdateRequest,
@@ -213,7 +256,12 @@ async def update_managed_user(
     return UserResponse(**user)
 
 
-@router.post("/api/users/{user_id}/refresh", response_model=UserResponse, summary="Refresh an Active Directory user profile")
+@router.post(
+    "/api/users/{user_id}/refresh",
+    response_model=UserResponse,
+    summary="Refresh an Active Directory user profile",
+    tags=[USERS],
+)
 async def refresh_managed_user(user_id: int, request: Request) -> UserResponse:
     require_local_admin(request)
     set_audit_target(request, resource_type="user", target_user_id=user_id)
@@ -231,7 +279,7 @@ async def refresh_managed_user(user_id: int, request: Request) -> UserResponse:
     return UserResponse(**user)
 
 
-@router.delete("/api/users/{user_id}", summary="Delete a managed user")
+@router.delete("/api/users/{user_id}", summary="Delete a managed user", tags=[USERS])
 async def delete_managed_user(user_id: int, request: Request) -> dict[str, str]:
     require_local_admin(request)
     set_audit_target(request, resource_type="user", target_user_id=user_id)

@@ -91,6 +91,11 @@ interface DiffRow {
 const MAX_BROWSER_OPEN_BYTES = 1 * 1024 * 1024;
 const MIN_FILE_NAME_COLUMN_WIDTH = 180;
 const MAX_FILE_NAME_COLUMN_WIDTH = 560;
+const DEFAULT_FILE_PANE_WIDTH = 240;
+const MIN_FILE_PANE_WIDTH = 200;
+const MAX_FILE_PANE_WIDTH = 720;
+const MIN_EDITOR_PANE_WIDTH = 360;
+const FILE_PANE_RESIZE_HANDLE_WIDTH = 14;
 const EDITOR_MIN_HEIGHT = 300;
 const VERSION_BACKUP_NAME_RE = /^(.*)\.(\d{8}_\d{6}(?:\.\d+)?)\.bak$/;
 
@@ -551,12 +556,47 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light",
         width: 100%;
       }
       .editor-grid {
+        --file-pane-width: 240px;
         align-items: start;
         display: grid;
-        gap: 14px;
-        grid-template-columns: 240px minmax(0, 1fr);
+        gap: 0;
+        grid-template-columns: clamp(200px, var(--file-pane-width), calc(100% - 374px)) 14px minmax(0, 1fr);
         min-height: 0;
         overflow: visible;
+      }
+      .file-pane-resize-handle {
+        align-self: stretch;
+        background: transparent;
+        border: 0;
+        border-radius: 0;
+        cursor: col-resize;
+        min-height: 240px;
+        padding: 0;
+        position: relative;
+        touch-action: none;
+        width: 14px;
+      }
+      .file-pane-resize-handle::before {
+        background: var(--panel-border);
+        border-radius: 999px;
+        bottom: 0;
+        content: "";
+        left: 50%;
+        position: absolute;
+        top: 0;
+        transform: translateX(-50%);
+        transition: background 120ms ease, width 120ms ease;
+        width: 2px;
+      }
+      .file-pane-resize-handle:hover::before,
+      .file-pane-resize-handle:focus-visible::before {
+        background: var(--primary);
+        width: 4px;
+      }
+      body.file-pane-resizing,
+      body.file-pane-resizing * {
+        cursor: col-resize !important;
+        user-select: none !important;
       }
       .file-pane {
         align-content: start;
@@ -894,6 +934,7 @@ export function RemoteFileEditor({ config, selection, onChange, theme = "light",
       }
       @media (max-width: 900px) {
         .editor-grid, .diff-input-grid { grid-template-columns: 1fr; }
+        .file-pane-resize-handle { display: none; }
         .file-browser-address { grid-template-columns: 1fr; }
         .file-list-header, .file-row { grid-template-columns: minmax(160px, var(--file-name-column)) 64px 108px; }
         .file-list-header.compact { grid-template-columns: minmax(0, 1fr); }
@@ -1641,6 +1682,7 @@ function RemoteEditorWindow({
   const [draftContent, setDraftContent] = useState(content);
   const [sort, setSort] = useState<FileSort>({ key: "name", direction: "asc" });
   const [nameColumnWidth, setNameColumnWidth] = useState(220);
+  const [filePaneWidth, setFilePaneWidth] = useState(DEFAULT_FILE_PANE_WIDTH);
   const [draftDirectoryPath, setDraftDirectoryPath] = useState(directoryInputPath || directoryPath || ".");
   const [treeRootPath, setTreeRootPath] = useState(directoryPath || ".");
   const [treeEntriesByPath, setTreeEntriesByPath] = useState<Record<string, SftpEntry[]>>({});
@@ -1656,6 +1698,7 @@ function RemoteEditorWindow({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const editorViewRef = useRef<EditorView | null>(null);
   const editorContentWrapRef = useRef<HTMLDivElement | null>(null);
+  const editorGridRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLElement | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const contextMenuTriggerRef = useRef<HTMLElement | null>(null);
@@ -1697,6 +1740,7 @@ function RemoteEditorWindow({
     [editorExtensions, searchHighlightExtension],
   );
   const fileListStyle = { "--file-name-column": `${nameColumnWidth}px` } as CSSProperties;
+  const editorGridStyle = { "--file-pane-width": `${filePaneWidth}px` } as CSSProperties;
 
   useEffect(() => {
     setDraftContent(content);
@@ -1889,6 +1933,45 @@ function RemoteEditorWindow({
     ownerWindow.addEventListener("pointerup", onPointerUp, { once: true });
   }
 
+  function maxFilePaneWidth() {
+    const availableWidth = editorGridRef.current?.clientWidth;
+    if (!availableWidth) return MAX_FILE_PANE_WIDTH;
+    return Math.max(
+      MIN_FILE_PANE_WIDTH,
+      Math.min(MAX_FILE_PANE_WIDTH, availableWidth - MIN_EDITOR_PANE_WIDTH - FILE_PANE_RESIZE_HANDLE_WIDTH),
+    );
+  }
+
+  function clampFilePaneWidth(width: number) {
+    return Math.min(maxFilePaneWidth(), Math.max(MIN_FILE_PANE_WIDTH, width));
+  }
+
+  function startFilePaneResize(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.focus();
+    const startX = event.clientX;
+    const startWidth = filePaneWidth;
+    const ownerDocument = event.currentTarget.ownerDocument;
+    const ownerWindow = ownerDocument.defaultView ?? window;
+    ownerDocument.body.classList.add("file-pane-resizing");
+
+    function finishResize() {
+      ownerDocument.body.classList.remove("file-pane-resizing");
+      ownerWindow.removeEventListener("pointermove", onPointerMove);
+      ownerWindow.removeEventListener("pointerup", finishResize);
+      ownerWindow.removeEventListener("pointercancel", finishResize);
+    }
+
+    function onPointerMove(moveEvent: PointerEvent) {
+      setFilePaneWidth(clampFilePaneWidth(startWidth + moveEvent.clientX - startX));
+    }
+
+    ownerWindow.addEventListener("pointermove", onPointerMove);
+    ownerWindow.addEventListener("pointerup", finishResize, { once: true });
+    ownerWindow.addEventListener("pointercancel", finishResize, { once: true });
+  }
+
   async function loadTreeDirectory(entry: SftpEntry) {
     if (!entry.is_dir || !canUse || !site || !vm || loadingTreePaths[entry.path]) return;
 
@@ -2075,7 +2158,7 @@ function RemoteEditorWindow({
           </button>
         </div>
       ) : null}
-      <div className="editor-grid">
+      <div className="editor-grid" ref={editorGridRef} style={editorGridStyle}>
         <section className="file-pane">
           <div className="file-list-shell" style={fileListStyle}>
             <div className="file-list-header compact">
@@ -2120,6 +2203,29 @@ function RemoteEditorWindow({
             </div>
           </div>
         </section>
+        <button
+          aria-label="Resize file browser pane"
+          aria-orientation="vertical"
+          aria-valuemax={MAX_FILE_PANE_WIDTH}
+          aria-valuemin={MIN_FILE_PANE_WIDTH}
+          aria-valuenow={Math.round(filePaneWidth)}
+          className="file-pane-resize-handle"
+          onDoubleClick={() => setFilePaneWidth(DEFAULT_FILE_PANE_WIDTH)}
+          onKeyDown={(event) => {
+            let nextWidth = filePaneWidth;
+            if (event.key === "ArrowLeft") nextWidth -= 24;
+            else if (event.key === "ArrowRight") nextWidth += 24;
+            else if (event.key === "Home") nextWidth = MIN_FILE_PANE_WIDTH;
+            else if (event.key === "End") nextWidth = maxFilePaneWidth();
+            else return;
+            event.preventDefault();
+            setFilePaneWidth(clampFilePaneWidth(nextWidth));
+          }}
+          onPointerDown={startFilePaneResize}
+          role="separator"
+          title="Drag to resize the file browser; double-click to reset"
+          type="button"
+        />
         <section className="edit-pane">
           <div className="path-row">
             <span className="field-prefix">File:</span>

@@ -18,9 +18,10 @@ from ...models import VMConfig, VMConnectionInfo
 from ...sftp_pool import close_sftp_pool_connection, list_sftp_pool_connections
 from ..audit_context import set_audit_target
 from ..dependencies import require_dev_user, require_local_admin, require_site_access
+from ..tags import CONNECTIONS
 
 
-router = APIRouter()
+router = APIRouter(tags=[CONNECTIONS])
 
 
 @router.get("/api/debug/connections", summary="List active SSH and pooled SFTP connections")
