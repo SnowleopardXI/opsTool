@@ -42,6 +42,22 @@ export function getActionVariables(action: ActionValue | undefined): Record<stri
   return isActionConfig(action) ? { ...action.variables } : {};
 }
 
+export function actionVariableValuesKey(site: string, vm: string, service: string, action: string): string {
+  return JSON.stringify([site, vm, service, action]);
+}
+
+export function resolveActionVariableValues(
+  action: ActionValue | undefined,
+  userValues: Record<string, string> = {},
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(getActionVariables(action)).map(([name, defaultValue]) => [
+      name,
+      Object.prototype.hasOwnProperty.call(userValues, name) ? userValues[name] : defaultValue,
+    ]),
+  );
+}
+
 export function withActionScript(action: ActionValue | undefined, script: string): ActionValue {
   const variables = getActionVariables(action);
   if (Object.keys(variables).length === 0 && typeof action === "string") {

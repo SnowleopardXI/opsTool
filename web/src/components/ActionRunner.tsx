@@ -25,7 +25,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import xtermStyles from "@xterm/xterm/css/xterm.css?inline";
 
-import { getActionVariables } from "../actionConfig";
+import { actionVariableValuesKey, resolveActionVariableValues } from "../actionConfig";
 import { executionSocket, serviceShellSocket, vmShellSocket } from "../api";
 import type { Selection, SiteConfig } from "../types";
 
@@ -34,6 +34,7 @@ interface Props {
   selection: Selection;
   devMode: boolean;
   canRemoteAccess: boolean;
+  actionVariableValues: Record<string, Record<string, string>>;
   onSaveConfig: () => Promise<SiteConfig | undefined>;
 }
 
@@ -150,7 +151,14 @@ function lockConsoleWindowToDarkTheme(consoleWindow: Window) {
   }
 }
 
-export function ActionRunner({ config, selection, devMode, canRemoteAccess, onSaveConfig }: Props) {
+export function ActionRunner({
+  config,
+  selection,
+  devMode,
+  canRemoteAccess,
+  actionVariableValues,
+  onSaveConfig,
+}: Props) {
   const [savingBeforeRun, setSavingBeforeRun] = useState(false);
   const [consoleState, setConsoleState] = useState<ConsoleState>("closed");
   const [consoleMessage, setConsoleMessage] = useState("");
@@ -812,7 +820,13 @@ export function ActionRunner({ config, selection, devMode, canRemoteAccess, onSa
     }
 
     const actionTitle = `${savedConfig.site} / ${selection.vm} / ${selection.service} / ${selection.action}`;
-    const variables = getActionVariables(savedAction);
+    const variablesKey = actionVariableValuesKey(
+      savedConfig.site,
+      selection.vm,
+      selection.service,
+      selection.action,
+    );
+    const variables = resolveActionVariableValues(savedAction, actionVariableValues[variablesKey]);
     const contextKey = getConsoleContextKey("action", savedConfig.site, selection.vm, selection.service, selection.action);
     const existingSession = sessionsRef.current.get(contextKey);
     if (existingSession?.state === "running") {

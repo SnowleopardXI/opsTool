@@ -33,7 +33,7 @@ from typing import Awaitable, Union
 from typing_extensions import Annotated
 
 from fastapi import FastAPI, HTTPException, Path as ApiPath, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -62,6 +62,7 @@ from .models import (
     HealthChecksResponse,
     ScriptsConfig,
     SiteConfig,
+    UserActionVariableValues,
 )
 from .sftp_pool import close_sftp_pool
 from .version import get_version_info
@@ -94,8 +95,10 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="Ops Tool",
+    docs_url="/swagger",
     lifespan=lifespan,
     openapi_tags=OPENAPI_TAGS,
+    swagger_ui_oauth2_redirect_url="/swagger/oauth2-redirect",
     swagger_ui_parameters={"withCredentials": True},
 )
 
@@ -246,11 +249,6 @@ def version() -> dict[str, str]:
     return get_version_info(ROOT_DIR)
 
 
-@app.get("/swagger", include_in_schema=False)
-def swagger() -> RedirectResponse:
-    return RedirectResponse(url="/docs")
-
-
 @app.get(
     "/api/configs",
     response_model=list[ConfigSummary],
@@ -301,6 +299,55 @@ def get_config(
         return visible_config(config_store.load_config(site), user)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get(
+    "/api/action-variable-values",
+    response_model=list[UserActionVariableValues],
+    summary="Get current user's saved action variable values",
+    tags=[CONFIGS],
+)
+async def get_user_action_variable_values(request: Request) -> list[UserActionVariableValues]:
+    user = _request_user(request)
+    _set_audit_target(request, resource_type="action_variable_values")
+    stored_values = await audit.list_user_action_variable_values(user.id)
+    stored_by_target = {
+        (item["site"], item["vm"], item["service"], item["action"]): item["variables"]
+        for item in stored_values
+    }
+    response: list[UserActionVariableValues] = []
+
+    for site, config in config_store.load_all_configs().items():
+        if not user.can_access_site(site):
+            continue
+        for vm_name, vm_config in config.vms.items():
+            for service_name, service_config in vm_config.services.items():
+                for action_name, action_config in service_config.actions.items():
+                    defaults = {} if isinstance(action_config, str) else dict(action_config.variables)
+                    if not defaults:
+                        continue
+                    target = (site, vm_name, service_name, action_name)
+                    personal_values = {**defaults, **stored_by_target.get(target, {})}
+                    if stored_by_target.get(target) != personal_values:
+                        await audit.save_user_action_variable_values(
+                            user.id,
+                            site,
+                            vm_name,
+                            service_name,
+                            action_name,
+                            personal_values,
+                        )
+                    response.append(
+                        UserActionVariableValues(
+                            site=site,
+                            vm=vm_name,
+                            service=service_name,
+                            action=action_name,
+                            variables=personal_values,
+                        )
+                    )
+
+    return response
 
 
 @app.get("/api/scripts", response_model=ScriptsConfig, summary="Get shared action scripts", tags=[CONFIGS])
@@ -612,7 +659,8 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
         variables = json.loads(raw_variables)
         if not isinstance(variables, dict):
             variables = {}
-        audit_target.variable_names = sorted(str(key) for key in variables)
+        normalized_variables = {str(k): str(v) for k, v in variables.items()}
+        audit_target.variable_names = sorted(f"{key}={value}" for key, value in normalized_variables.items())
         stop_event = threading.Event()
         result = await _run_websocket_with_session_guard(
             websocket,
@@ -624,10 +672,18 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
                 vm,
                 service,
                 action,
-                {str(k): str(v) for k, v in variables.items()},
+                normalized_variables,
                 reveal_command=user.is_dev,
                 stop_event=stop_event,
             ),
+        )
+        await audit.save_user_action_variable_values(
+            user.id,
+            site,
+            vm,
+            service,
+            action,
+            normalized_variables,
         )
         audit_target.exit_code = result.exit_code
         audit_target.client_disconnected = result.client_disconnected

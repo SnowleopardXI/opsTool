@@ -33,6 +33,7 @@ import {
   getCurrentUser,
   getDebugConnections,
   getScripts,
+  getUserActionVariableValues,
   getVersion,
   login as authenticate,
   listConfigs,
@@ -42,6 +43,7 @@ import {
   saveConfig,
   saveScripts,
 } from "./api";
+import { actionVariableValuesKey } from "./actionConfig";
 import { CommandPalette } from "./components/CommandPalette";
 import { showAlert, showConfirm, showPrompt } from "./components/Dialog";
 import { HomeOverview } from "./components/HomeOverview";
@@ -198,6 +200,7 @@ export function App() {
   const [healthByService, setHealthByService] = useState<Record<string, ServiceHealthDisplay>>({});
   const [healthCheckingSite, setHealthCheckingSite] = useState<string | null>(null);
   const [scriptsConfig, setScriptsConfig] = useState<ScriptsConfig>({ scripts: [] });
+  const [actionVariableValues, setActionVariableValues] = useState<Record<string, Record<string, string>>>({});
   const [scriptsDirty, setScriptsDirty] = useState(false);
   const [versionInfo, setVersionInfo] = useState<VersionInfo>();
   const [versionOpen, setVersionOpen] = useState(false);
@@ -669,6 +672,35 @@ export function App() {
     setDirty(true);
   }
 
+  function changeActionVariableValue(target: Selection, name: string, value: string) {
+    if (!target.site || !target.vm || !target.service || !target.action) return;
+    const key = actionVariableValuesKey(target.site, target.vm, target.service, target.action);
+    setActionVariableValues((current) => ({
+      ...current,
+      [key]: {
+        ...current[key],
+        [name]: value,
+      },
+    }));
+  }
+
+  function initializeActionVariableValues(target: Selection, defaults: Record<string, string>) {
+    if (!target.site || !target.vm || !target.service || !target.action) return;
+    const key = actionVariableValuesKey(target.site, target.vm, target.service, target.action);
+    setActionVariableValues((current) => {
+      const existing = current[key];
+      const initialized = { ...defaults, ...existing };
+      if (
+        existing &&
+        Object.keys(initialized).length === Object.keys(existing).length &&
+        Object.entries(initialized).every(([name, value]) => existing[name] === value)
+      ) {
+        return current;
+      }
+      return { ...current, [key]: initialized };
+    });
+  }
+
   function toggleHomeExpanded(key: string, defaultOpen: boolean) {
     setHomeExpanded((current) => ({ ...current, [key]: !(current[key] ?? defaultOpen) }));
   }
@@ -1107,7 +1139,10 @@ export function App() {
           selection={activeSelection}
           scripts={scriptsConfig.scripts}
           devMode={devMode}
+          actionVariableValues={actionVariableValues}
           onChange={changeConfig}
+          onChangeActionVariableValue={changeActionVariableValue}
+          onInitializeActionVariableValues={initializeActionVariableValues}
           onSelectAction={selectAction}
           onRenameService={renameService}
           onDeleteService={deleteService}
@@ -1135,9 +1170,21 @@ export function App() {
     async function loadInitialJson() {
       setAppLoading(true);
       try {
-        const [items, combined] = await Promise.all([refreshSummaries(), getCombinedConfigs()]);
+        const [items, combined, savedActionVariableValues] = await Promise.all([
+          refreshSummaries(),
+          getCombinedConfigs(),
+          getUserActionVariableValues(),
+        ]);
         setScriptsConfig(combined.scripts);
         setScriptsDirty(false);
+        setActionVariableValues(
+          Object.fromEntries(
+            savedActionVariableValues.map((item) => [
+              actionVariableValuesKey(item.site, item.vm, item.service, item.action),
+              item.variables,
+            ]),
+          ),
+        );
 
         if (activeTabKey === "users" && currentUser.is_local_admin) {
           setSelection({});
@@ -1424,6 +1471,7 @@ export function App() {
                   selection={activeSelection}
                   devMode={devMode}
                   canRemoteAccess={canRemoteAccess}
+                  actionVariableValues={actionVariableValues}
                   onSaveConfig={saveCurrentConfig}
                 />
               </Suspense>

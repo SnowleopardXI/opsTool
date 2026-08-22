@@ -23,10 +23,12 @@
 import { useEffect, useState } from "react";
 
 import {
+  actionVariableValuesKey,
   getActionScript,
   getActionScriptId,
   getActionVariables,
   isSharedAction,
+  resolveActionVariableValues,
   withActionScript,
   withActionScriptId,
   withActionVariables,
@@ -40,7 +42,10 @@ interface Props {
   selection: Selection;
   scripts: SharedScript[];
   devMode: boolean;
+  actionVariableValues: Record<string, Record<string, string>>;
   onChange: (config: SiteConfig) => void;
+  onChangeActionVariableValue: (selection: Selection, name: string, value: string) => void;
+  onInitializeActionVariableValues: (selection: Selection, defaults: Record<string, string>) => void;
   onSelectAction: (selection: Selection) => void;
   onRenameService: (vmName: string, oldName: string, newName: string) => void;
   onDeleteService: (vmName: string, serviceName: string) => void;
@@ -52,7 +57,10 @@ export function ServiceDetail({
   selection,
   scripts,
   devMode,
+  actionVariableValues,
   onChange,
+  onChangeActionVariableValue,
+  onInitializeActionVariableValues,
   onSelectAction,
   onRenameService,
   onDeleteService,
@@ -69,6 +77,23 @@ export function ServiceDetail({
     setExpandedActions({});
     setHealthCheckExpanded(false);
   }, [serviceKey]);
+
+  useEffect(() => {
+    if (!config || !selection.vm || !selection.service || !selectedService) return;
+    Object.entries(selectedService.actions).forEach(([actionName, action]) => {
+      const defaults = getActionVariables(action);
+      if (Object.keys(defaults).length === 0) return;
+      onInitializeActionVariableValues(
+        {
+          site: config.site,
+          vm: selection.vm,
+          service: selection.service,
+          action: actionName,
+        },
+        defaults,
+      );
+    });
+  }, [serviceKey, selectedService]);
 
   if (!config || !selection.vm || !selection.service || !selectedVm || !selectedService) {
     return (
@@ -566,6 +591,13 @@ export function ServiceDetail({
         {Object.keys(selectedService.actions).length > 0 ? (
           Object.entries(selectedService.actions).map(([actionName, action]) => {
             const variables = getActionVariables(action);
+            const variableValuesKey = actionVariableValuesKey(
+              currentConfig.site,
+              currentVmName,
+              currentServiceName,
+              actionName,
+            );
+            const runVariables = resolveActionVariableValues(action, actionVariableValues[variableValuesKey]);
             const expanded = Boolean(expandedActions[actionName]);
             return (
               <article className={expanded ? "action-content active" : "action-content"} key={actionName}>
@@ -658,19 +690,61 @@ export function ServiceDetail({
                         )}
                       </div>
                     </div>
-                  </div>
-                ) : expanded ? (
-                  <div className="action-content-body">
                     <div className="variable-editor action-variable-editor">
-                      <div className="subsection-title">Action Variables</div>
+                      <div className="subsection-title">My Run Values</div>
+                      <p className="muted">Copied once from global defaults, then kept separate for your user.</p>
                       <div className="variable-list">
-                        {Object.entries(variables).length > 0 ? (
-                          Object.entries(variables).map(([name, value]) => (
+                        {Object.entries(runVariables).length > 0 ? (
+                          Object.entries(runVariables).map(([name, value]) => (
                             <div className="variable-row" key={name}>
                               <span className="variable-name">{name}</span>
                               <input
                                 value={value}
-                                onChange={(event) => updateActionVariableDefault(actionName, name, event.target.value)}
+                                onChange={(event) =>
+                                  onChangeActionVariableValue(
+                                    {
+                                      site: currentConfig.site,
+                                      vm: currentVmName,
+                                      service: currentServiceName,
+                                      action: actionName,
+                                    },
+                                    name,
+                                    event.target.value,
+                                  )
+                                }
+                              />
+                            </div>
+                          ))
+                        ) : (
+                          <p className="muted">No variables defined.</p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ) : expanded ? (
+                  <div className="action-content-body">
+                    <div className="variable-editor action-variable-editor">
+                      <div className="subsection-title">My Run Values</div>
+                      <p className="muted">Copied once from global defaults, then kept separate for your user.</p>
+                      <div className="variable-list">
+                        {Object.entries(runVariables).length > 0 ? (
+                          Object.entries(runVariables).map(([name, value]) => (
+                            <div className="variable-row" key={name}>
+                              <span className="variable-name">{name}</span>
+                              <input
+                                value={value}
+                                onChange={(event) =>
+                                  onChangeActionVariableValue(
+                                    {
+                                      site: currentConfig.site,
+                                      vm: currentVmName,
+                                      service: currentServiceName,
+                                      action: actionName,
+                                    },
+                                    name,
+                                    event.target.value,
+                                  )
+                                }
                               />
                             </div>
                           ))

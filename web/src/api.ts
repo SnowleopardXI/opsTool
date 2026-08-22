@@ -32,6 +32,7 @@ import type {
   ScriptsConfig,
   SftpEntry,
   SiteConfig,
+  UserActionVariableValues,
   VersionInfo,
 } from "./types";
 
@@ -273,6 +274,10 @@ export function getConfig(site: string): Promise<SiteConfig> {
 
 export function getCombinedConfigs(): Promise<CombinedConfigsResponse> {
   return request<CombinedConfigsResponse>("/api/configs/combined");
+}
+
+export function getUserActionVariableValues(): Promise<UserActionVariableValues[]> {
+  return request<UserActionVariableValues[]>("/api/action-variable-values");
 }
 
 export function runHealthChecks(site: string): Promise<HealthChecksResponse> {

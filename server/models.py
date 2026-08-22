@@ -212,6 +212,14 @@ class ActionConfig(BaseModel):
     variables: Dict[str, str] = Field(default_factory=dict)
 
 
+class UserActionVariableValues(BaseModel):
+    site: str
+    vm: str
+    service: str
+    action: str
+    variables: Dict[str, str] = Field(default_factory=dict)
+
+
 class SharedScript(BaseModel):
     id: str
     name: str

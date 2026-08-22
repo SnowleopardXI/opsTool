@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
 import secrets
 from dataclasses import dataclass
@@ -301,7 +302,11 @@ async def initialize() -> None:
                         existing_admin["id"],
                         password_hash,
                     )
-                await _execute_sql_files(connection, "004_legacy_group_backfill.sql")
+                await _execute_sql_files(
+                    connection,
+                    "004_legacy_group_backfill.sql",
+                    "005_user_action_variable_values.sql",
+                )
     except Exception:
         await pool.close()
         raise
@@ -314,6 +319,58 @@ async def close() -> None:
     if _pool is not None:
         await _pool.close()
         _pool = None
+
+
+async def list_user_action_variable_values(user_id: int) -> list[dict[str, Any]]:
+    records = await _require_pool().fetch(
+        """
+        SELECT site, vm, service, target_action, variables
+        FROM maintain_tool_user_action_variable_values
+        WHERE user_id = $1
+        ORDER BY site, vm, service, target_action
+        """,
+        user_id,
+    )
+    return [
+        {
+            "site": record["site"],
+            "vm": record["vm"],
+            "service": record["service"],
+            "action": record["target_action"],
+            "variables": {
+                str(key): str(value)
+                for key, value in json.loads(record["variables"]).items()
+            },
+        }
+        for record in records
+    ]
+
+
+async def save_user_action_variable_values(
+    user_id: int,
+    site: str,
+    vm: str,
+    service: str,
+    action: str,
+    variables: dict[str, str],
+) -> None:
+    await _require_pool().execute(
+        """
+        INSERT INTO maintain_tool_user_action_variable_values (
+            user_id, site, vm, service, target_action, variables, updated_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6::JSONB, NOW())
+        ON CONFLICT (user_id, site, vm, service, target_action)
+        DO UPDATE SET variables = EXCLUDED.variables,
+                      updated_at = NOW()
+        """,
+        user_id,
+        site,
+        vm,
+        service,
+        action,
+        json.dumps(variables, ensure_ascii=False),
+    )
 
 
 def _ad_http_options() -> dict[str, object]:

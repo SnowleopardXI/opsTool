@@ -88,6 +88,14 @@ export interface ActionConfig {
 
 export type ActionValue = string | ActionConfig;
 
+export interface UserActionVariableValues {
+  site: string;
+  vm: string;
+  service: string;
+  action: string;
+  variables: Record<string, string>;
+}
+
 export interface SharedScript {
   id: string;
   name: string;
