@@ -11,5 +11,5 @@
   "keygen_timeout_seconds": 15.0,
   "keepalive_seconds": 30,
   "poll_interval_seconds": 0.2,
-  "allow_private_key_export": false
+  "allow_private_key_export": true
 }

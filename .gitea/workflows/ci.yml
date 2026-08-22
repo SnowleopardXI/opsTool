@@ -261,10 +261,7 @@ jobs:
         run: |
           set +e
 
-          echo "[cleanup] removing project directory..."
-          rm -rf project || true
-
           echo "[cleanup] removing generated release zip..."
-          rm -rf /output/maintainTool/*.zip || true
+          rm -f /output/maintainTool/*.zip || true
 
           echo "[cleanup] done"
