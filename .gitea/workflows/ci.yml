@@ -160,7 +160,6 @@ jobs:
           TAG_NAME="${ZIP_FILE%.zip}"
           RELEASE_RESPONSE="$(mktemp)"
           ASSET_RESPONSE="$(mktemp)"
-          trap 'rm -f "$RELEASE_RESPONSE" "$ASSET_RESPONSE"' EXIT
 
           if [ -z "$GITEA_TOKEN" ]; then
             echo "GITEA_TOKEN is empty" >&2
@@ -223,6 +222,8 @@ jobs:
 
           if [ -n "$EXISTING_ASSET_ID" ]; then
             echo "[release] asset already exists: $ZIP_FILE (id=$EXISTING_ASSET_ID)"
+            rm -f "$RELEASE_RESPONSE" "$ASSET_RESPONSE"
+            echo "[release] upload step complete"
             exit 0
           fi
 
@@ -245,6 +246,9 @@ jobs:
             200|201)
               ASSET_ID="$(jq -er '.id' "$ASSET_RESPONSE")"
               echo "[release] uploaded successfully (asset id=$ASSET_ID)"
+              rm -f "$RELEASE_RESPONSE" "$ASSET_RESPONSE"
+              echo "[release] upload step complete"
+              exit 0
               ;;
             *)
               echo "Asset upload failed with HTTP $ASSET_STATUS" >&2
