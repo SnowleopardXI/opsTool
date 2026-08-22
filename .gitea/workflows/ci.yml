@@ -5,7 +5,7 @@ on:
   push:
     paths:
       - ".gitea/workflows/ci.yml"
-      - "scripts/upload-gitea-release.sh"
+      - "scripts/ci.sh"
       - "web/**/*"
       - "server/**/*.py"
       - "run.py"
@@ -22,7 +22,7 @@ on:
     types: [ opened, synchronize, reopened ]
     paths:
       - ".gitea/workflows/ci.yml"
-      - "scripts/upload-gitea-release.sh"
+      - "scripts/ci.sh"
       - "web/**/*"
       - "server/**/*.py"
       - "run.py"
@@ -40,130 +40,13 @@ jobs:
     runs-on: [rpi, docker]
 
     steps:
-      - name: Setup Alpine environment
-        run: |
-          sed -i 's#https\?://dl-cdn.alpinelinux.org/alpine#https://mirrors.aliyun.com/alpine#g' /etc/apk/repositories
-          apk update
-          apk add --no-cache git curl wget busybox nodejs npm python3 py3-pip jq zip
-          
-      - name: Checkout repository
-        run: |
-          set -e
-
-          REPO_URL="http://172.18.0.1:59011/GlitchGuru/maintainTool"
-
-          echo "GITHUB_REF=$GITHUB_REF"
-          echo "GITHUB_REF_NAME=$GITHUB_REF_NAME"
-          echo "GITHUB_SHA=$GITHUB_SHA"
-
-          rm -rf project
-          git init project
-          cd project
-          git remote add origin "$REPO_URL"
-
-          echo "[checkout] fetch trigger ref: $GITHUB_REF"
-
-          if [ -n "$GITHUB_REF" ]; then
-            git fetch --depth=1 origin "$GITHUB_REF"
-            git checkout --force FETCH_HEAD
-          elif [ -n "$GITHUB_REF_NAME" ]; then
-            git fetch --depth=1 origin "$GITHUB_REF_NAME"
-            git checkout --force FETCH_HEAD
-          else
-            git fetch --depth=1 origin main
-            git checkout --force FETCH_HEAD
-          fi
-
-          echo "[checkout] current commit:"
-          git log -1 --oneline
-
-          echo "[checkout] current branch/ref:"
-          git status
-
-      - name: Configure npm registry
-        run: |
-          cd project
-          npm config set registry https://registry.npmmirror.com
-
-      - name: Install frontend dependencies 
-        run: |
-          cd project
-          export https_proxy=http://172.18.0.1:19132
-          npm ci
-          npm install
-
-      - name: Generate version metadata
-        run: |
-          cd project
-          COMMIT_SHA=$(git -C . rev-parse --short HEAD)
-          BUILD_TIME=$(date '+%Y-%m-%dT%H:%M:%S%z')
-          VERSION="$(date '+%Y%m%d_%H%M%S')-${COMMIT_SHA}"
-          cat > version.json <<EOF
-          {
-            "version": "${VERSION}",
-            "frontend_hash": "${COMMIT_SHA}",
-            "backend_hash": "${COMMIT_SHA}",
-            "build_time": "${BUILD_TIME}"
-          }
-          EOF
-
-      - name: Build frontend
-        run: |
-          cd project
-          export VITE_APP_VERSION="$(jq -r .version version.json)"
-          export VITE_FRONTEND_HASH="$(jq -r .frontend_hash version.json)"
-          export VITE_BUILD_TIME="$(jq -r .build_time version.json)"
-          npm run build:web
-
-      - name: Compile Python source
-        run: |
-          cd project
-          find . -path "./node_modules" -prune -o -path "./dist" -prune -o -name "*.py" -print0 | xargs -0 python3 -m py_compile
-
-      - name: Package release files
-        run: |
-          cd project
-          COMMIT_SHA=$(git -C . rev-parse --short HEAD)
-          PACKAGE_DIR="maintainTool"
-          ZIP_NAME="$(date '+%Y%m%d_%H%M%S')-${COMMIT_SHA}.zip"
-
-          rm -rf "$PACKAGE_DIR"
-          mkdir -p "$PACKAGE_DIR"
-          cp -r dist "$PACKAGE_DIR/"
-          cp README.md "$PACKAGE_DIR/"
-          cp requirements.txt "$PACKAGE_DIR/"
-          cp version.json "$PACKAGE_DIR/"
-          cp run.py "$PACKAGE_DIR/"
-          cp -r server "$PACKAGE_DIR/"
-          mkdir -p "$PACKAGE_DIR/configs"
-          cp configs/postgres.example.json "$PACKAGE_DIR/configs/"
-
-          find "$PACKAGE_DIR" -type d -name "__pycache__" -prune -exec rm -rf {} +
-          find "$PACKAGE_DIR" -type f \( -name "*.pyc" -o -name "*.pyo" \) -delete
-
-          mkdir -p /output/maintainTool/
-          zip -r "$ZIP_NAME" "$PACKAGE_DIR"
-          mv "$ZIP_NAME" /output/maintainTool/
-
-
-      - name: Upload zip to Gitea Release
-        timeout-minutes: 8
+      - name: Run CI
+        timeout-minutes: 20
         env:
           GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
           GITEA_URL: http://172.18.0.1:59011
           OWNER: GlitchGuru
           REPO: maintainTool
-        run: sh project/scripts/upload-gitea-release.sh /output/maintainTool
-
-            
-      - name: Cleanup
-        if: always()
-        timeout-minutes: 3
-        continue-on-error: true
         run: |
-          set +e
-
-          echo "[cleanup] removing generated release zip..."
-          rm -f /output/maintainTool/*.zip || true
-
-          echo "[cleanup] done"
+          busybox wget -qO /tmp/maintainTool-ci.sh "$GITEA_URL/$OWNER/$REPO/raw/commit/$GITHUB_SHA/scripts/ci.sh"
+          sh /tmp/maintainTool-ci.sh
