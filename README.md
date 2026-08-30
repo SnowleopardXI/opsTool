@@ -225,7 +225,7 @@ volumes:
 服务每天 UTC 零点轮转日志并保留 30 个备份：
 
 - `logs/application.log`：服务启动、运行异常等应用日志。
-- `logs/operations.jsonl`：每行一个 JSON 操作记录，包含调用用户、客户端地址、操作目标、结果和耗时。
+- `logs/operations.jsonl`：每行一个 JSON 操作记录，包含调用用户、客户端地址、操作目标、结果和耗时；`timestamp` 表示操作开始时间。
 - SSH action/shell 记录还包含 site、VM、service/action、远端 SSH 用户、主机和端口。
 - HTTP 记录包含方法和路由，但不记录请求体或响应体。
 - Action 记录会包含本次提交的 `变量名=变量值`，以便按用户追踪实际运行参数；仍不记录 WebSocket 路径、握手信息、帧内容、终端输入输出、命令正文、密码或私钥。
@@ -402,7 +402,7 @@ ENV={{env}}
 
 除 `POST /login` 和 Web 前端兼容登录入口外，所有 `/api/*`（包括健康检查）与 WebSocket
 连接都要求有效登录会话。
-HTTP 请求会记录请求方法、路由、状态码、客户端地址、耗时和用户信息；动作执行与
+HTTP 请求会记录请求方法、路由、状态码、客户端地址、耗时和用户信息；数据库 `created_at` 与文件日志 `timestamp` 均表示操作开始时间。动作执行与
 交互终端还会记录 site、VM、service、action 等目标信息，Action 还会按 `变量名=变量值`
 记录本次运行参数；密码、AD 令牌和远程文件内容不会进入审计。文件相关操作会分别记录 `file_path` 和
 `secondary_file_path`（例如重命名目标、diff 右侧文件或自动备份文件）。审计目标均使用

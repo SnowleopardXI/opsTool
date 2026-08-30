@@ -1,6 +1,7 @@
 """Session-cookie authentication endpoints."""
 
 import time
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
@@ -85,7 +86,8 @@ async def login(
     request: Request,
     response: Response,
 ) -> AuthUserResponse:
-    started_at = time.monotonic()
+    started_monotonic = time.monotonic()
+    operation_started_at = datetime.now(timezone.utc)
     login_path = request.url.path
     ad_domain = credentials.dc.strip()
     username = credentials.name.strip()
@@ -96,6 +98,7 @@ async def login(
         user = await audit.authenticate_user(ad_domain, username, credentials.pwd)
     except audit.AuthenticationServiceError as exc:
         await audit.record_operation(
+            started_at=operation_started_at,
             user=None,
             ad_domain=ad_domain,
             username=username,
@@ -105,7 +108,7 @@ async def login(
             status_code=502,
             success=False,
             client_ip=client_ip(request),
-            duration_ms=round((time.monotonic() - started_at) * 1000),
+            duration_ms=round((time.monotonic() - started_monotonic) * 1000),
             target=audit.AuditTarget(resource_type="authentication"),
             error_message=str(exc),
         )
@@ -113,6 +116,7 @@ async def login(
 
     if user is None:
         await audit.record_operation(
+            started_at=operation_started_at,
             user=None,
             ad_domain=ad_domain,
             username=username,
@@ -122,7 +126,7 @@ async def login(
             status_code=401,
             success=False,
             client_ip=client_ip(request),
-            duration_ms=round((time.monotonic() - started_at) * 1000),
+            duration_ms=round((time.monotonic() - started_monotonic) * 1000),
             target=audit.AuditTarget(resource_type="authentication"),
             error_message="Invalid credentials or account is not authorized.",
         )
@@ -130,6 +134,7 @@ async def login(
 
     user, token = await audit.create_session(user)
     await audit.record_operation(
+        started_at=operation_started_at,
         user=user,
         method="POST",
         path=login_path,
@@ -137,7 +142,7 @@ async def login(
         status_code=200,
         success=True,
         client_ip=client_ip(request),
-        duration_ms=round((time.monotonic() - started_at) * 1000),
+        duration_ms=round((time.monotonic() - started_monotonic) * 1000),
         target=audit.AuditTarget(resource_type="authentication"),
     )
     _set_session_cookie(response, token)

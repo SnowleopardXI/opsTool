@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import time
+from datetime import datetime, timezone
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -34,10 +35,12 @@ class AuthenticationAuditMiddleware:
             await self.app(scope, receive, send)
             return
 
-        started_at = time.monotonic()
+        started_monotonic = time.monotonic()
+        operation_started_at = datetime.now(timezone.utc)
         user = await audit.get_session_user(request.cookies.get(audit.session_cookie_name()))
         if user is None:
             await audit.record_operation(
+                started_at=operation_started_at,
                 user=None,
                 method=request.method,
                 path=request.url.path,
@@ -45,7 +48,7 @@ class AuthenticationAuditMiddleware:
                 status_code=401,
                 success=False,
                 client_ip=client_ip(request),
-                duration_ms=round((time.monotonic() - started_at) * 1000),
+                duration_ms=round((time.monotonic() - started_monotonic) * 1000),
                 target=audit.AuditTarget(resource_type=resource_type_for_path(request.url.path)),
             )
             response = JSONResponse(status_code=401, content={"detail": "Authentication required."})
@@ -110,6 +113,7 @@ class AuthenticationAuditMiddleware:
                 with contextlib.suppress(TypeError, ValueError):
                     target.target_user_id = int(path_params["user_id"])
             await audit.record_operation(
+                started_at=operation_started_at,
                 user=user,
                 method=request.method,
                 path=request.url.path,
@@ -117,7 +121,7 @@ class AuthenticationAuditMiddleware:
                 status_code=status_code,
                 success=response_complete and status_code < 400,
                 client_ip=client_ip(request),
-                duration_ms=round((time.monotonic() - started_at) * 1000),
+                duration_ms=round((time.monotonic() - started_monotonic) * 1000),
                 target=target,
                 error_message=error_message,
             )

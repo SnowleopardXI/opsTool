@@ -93,6 +93,9 @@ const WS_BASE = isViteDevServer
   ? `ws://${devBackendHost}:8000`
   : `${window.location.protocol === "https:" ? "wss" : "ws"}://${window.location.host}`;
 export const AUTH_REQUIRED_EVENT = "maintain-tool:auth-required";
+// Responses started before a successful login/logout belong to the previous session
+// and must not invalidate the browser's newly established authentication state.
+let authenticationGeneration = 0;
 
 export class ApiError extends Error {
   status: number;
@@ -104,13 +107,19 @@ export class ApiError extends Error {
   }
 }
 
-function notifyAuthenticationRequired(path: string, status: number) {
-  if (status === 401 && path !== "/api/auth/login" && path !== "/api/auth/me") {
+function notifyAuthenticationRequired(path: string, status: number, requestGeneration: number) {
+  if (
+    status === 401 &&
+    requestGeneration === authenticationGeneration &&
+    path !== "/api/auth/login" &&
+    path !== "/api/auth/me"
+  ) {
     window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
   }
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const requestGeneration = authenticationGeneration;
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,
     credentials: "include",
@@ -120,7 +129,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     },
   });
   if (!response.ok) {
-    notifyAuthenticationRequired(path, response.status);
+    notifyAuthenticationRequired(path, response.status, requestGeneration);
     const payload = await response.json().catch(() => undefined);
     throw new ApiError(payload?.detail ?? response.statusText, response.status);
   }
@@ -128,12 +137,13 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 function authenticatedWebSocket(url: string): WebSocket {
+  const requestGeneration = authenticationGeneration;
   const socket = new WebSocket(url);
   socket.addEventListener("close", (event) => {
     if (event.code === 4401 || event.code === 1006) {
       void getCurrentUser().catch((err) => {
         if (err instanceof ApiError && err.status === 401) {
-          window.dispatchEvent(new Event(AUTH_REQUIRED_EVENT));
+          notifyAuthenticationRequired("/api/websocket", err.status, requestGeneration);
         }
       });
     }
@@ -173,17 +183,21 @@ export function getCurrentUser(): Promise<AuthUser> {
   return request<AuthUser>("/api/auth/me");
 }
 
-export function login(dc: string, name: string, pwd: string): Promise<AuthUser> {
-  return request<AuthUser>("/api/auth/login", {
+export async function login(dc: string, name: string, pwd: string): Promise<AuthUser> {
+  const user = await request<AuthUser>("/api/auth/login", {
     method: "POST",
     body: JSON.stringify({ dc, name, pwd }),
   });
+  authenticationGeneration += 1;
+  return user;
 }
 
-export function logout(): Promise<{ status: string }> {
-  return request<{ status: string }>("/api/auth/logout", {
+export async function logout(): Promise<{ status: string }> {
+  const result = await request<{ status: string }>("/api/auth/logout", {
     method: "POST",
   });
+  authenticationGeneration += 1;
+  return result;
 }
 
 export function getVersion(): Promise<VersionInfo> {
@@ -341,6 +355,7 @@ export async function downloadSftp(
   onProgress?: (progress: SftpTransferProgress) => void,
   signal?: AbortSignal,
 ): Promise<{ filename: string; size: number }> {
+  const requestGeneration = authenticationGeneration;
   const response = await fetch(`${API_BASE}/api/sftp/download`, {
     credentials: "include",
     headers: {
@@ -352,7 +367,7 @@ export async function downloadSftp(
   });
 
   if (!response.ok) {
-    notifyAuthenticationRequired("/api/sftp/download", response.status);
+    notifyAuthenticationRequired("/api/sftp/download", response.status, requestGeneration);
     const payload = await response.json().catch(() => undefined);
     throw new ApiError(payload?.detail ?? response.statusText, response.status);
   }
@@ -409,6 +424,7 @@ export function uploadSftp(
   });
 
   return new Promise((resolve, reject) => {
+    const requestGeneration = authenticationGeneration;
     const request = new XMLHttpRequest();
     request.open("POST", `${API_BASE}/api/sftp/upload?${params.toString()}`);
     request.withCredentials = true;
@@ -420,7 +436,7 @@ export function uploadSftp(
 
     request.onload = () => {
       if (request.status < 200 || request.status >= 300) {
-        notifyAuthenticationRequired("/api/sftp/upload", request.status);
+        notifyAuthenticationRequired("/api/sftp/upload", request.status, requestGeneration);
         try {
           const payload = JSON.parse(request.responseText);
           reject(new ApiError(payload?.detail ?? request.statusText, request.status));

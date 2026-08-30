@@ -28,6 +28,7 @@ import json
 import os
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Awaitable, Union
 from typing_extensions import Annotated
@@ -511,9 +512,11 @@ async def _authenticate_websocket(
     websocket: WebSocket,
     action: str,
     target: audit.AuditTarget,
+    started_at: datetime,
 ) -> Union[tuple[audit.AuditUser, str], None]:
     if not _websocket_origin_allowed(websocket):
         await audit.record_operation(
+            started_at=started_at,
             user=None,
             method="WEBSOCKET",
             path=websocket.url.path,
@@ -533,6 +536,7 @@ async def _authenticate_websocket(
         return user, token
 
     await audit.record_operation(
+        started_at=started_at,
         user=None,
         method="WEBSOCKET",
         path=websocket.url.path,
@@ -551,6 +555,7 @@ async def _authorize_websocket_site(
     websocket: WebSocket,
     user: audit.AuditUser,
     target: audit.AuditTarget,
+    started_at: datetime,
     *,
     remote_access: bool,
 ) -> bool:
@@ -564,6 +569,7 @@ async def _authorize_websocket_site(
         else f"You do not have access to site '{site}'."
     )
     await audit.record_operation(
+        started_at=started_at,
         user=user,
         method="WEBSOCKET",
         path=websocket.url.path,
@@ -634,6 +640,8 @@ async def _run_websocket_with_session_guard(
 
 @app.websocket("/ws/execute/{site}/{vm}/{service}/{action}")
 async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, action: str) -> None:
+    started_monotonic = time.monotonic()
+    operation_started_at = datetime.now(timezone.utc)
     audit_target = audit.AuditTarget(
         resource_type="action",
         site=site,
@@ -642,14 +650,24 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
         target_action=action,
     )
     _populate_ssh_audit_target(audit_target)
-    authenticated = await _authenticate_websocket(websocket, "websocket.execute", audit_target)
+    authenticated = await _authenticate_websocket(
+        websocket,
+        "websocket.execute",
+        audit_target,
+        operation_started_at,
+    )
     if authenticated is None:
         return
     user, session_token = authenticated
-    if not await _authorize_websocket_site(websocket, user, audit_target, remote_access=False):
+    if not await _authorize_websocket_site(
+        websocket,
+        user,
+        audit_target,
+        operation_started_at,
+        remote_access=False,
+    ):
         return
 
-    started_at = time.monotonic()
     status_code = 200
     success = True
     error_message = None
@@ -721,6 +739,7 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
     finally:
         await _close_websocket(websocket)
         await audit.record_operation(
+            started_at=operation_started_at,
             user=user,
             method="WEBSOCKET",
             path=websocket.url.path,
@@ -728,7 +747,7 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
             status_code=status_code,
             success=success,
             client_ip=_client_ip(websocket),
-            duration_ms=round((time.monotonic() - started_at) * 1000),
+            duration_ms=round((time.monotonic() - started_monotonic) * 1000),
             target=audit_target,
             error_message=error_message,
         )
@@ -736,16 +755,28 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
 
 @app.websocket("/ws/shell/{site}/{vm}/{service}")
 async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> None:
+    started_monotonic = time.monotonic()
+    operation_started_at = datetime.now(timezone.utc)
     audit_target = audit.AuditTarget(resource_type="shell", site=site, vm=vm, service=service)
     _populate_ssh_audit_target(audit_target)
-    authenticated = await _authenticate_websocket(websocket, "websocket.service_shell", audit_target)
+    authenticated = await _authenticate_websocket(
+        websocket,
+        "websocket.service_shell",
+        audit_target,
+        operation_started_at,
+    )
     if authenticated is None:
         return
     user, session_token = authenticated
-    if not await _authorize_websocket_site(websocket, user, audit_target, remote_access=True):
+    if not await _authorize_websocket_site(
+        websocket,
+        user,
+        audit_target,
+        operation_started_at,
+        remote_access=True,
+    ):
         return
 
-    started_at = time.monotonic()
     status_code = 200
     success = True
     error_message = None
@@ -788,6 +819,7 @@ async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> No
     finally:
         await _close_websocket(websocket)
         await audit.record_operation(
+            started_at=operation_started_at,
             user=user,
             method="WEBSOCKET",
             path=websocket.url.path,
@@ -795,7 +827,7 @@ async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> No
             status_code=status_code,
             success=success,
             client_ip=_client_ip(websocket),
-            duration_ms=round((time.monotonic() - started_at) * 1000),
+            duration_ms=round((time.monotonic() - started_monotonic) * 1000),
             target=audit_target,
             error_message=error_message,
         )
@@ -803,16 +835,28 @@ async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> No
 
 @app.websocket("/ws/shell/{site}/{vm}")
 async def vm_shell_ws(websocket: WebSocket, site: str, vm: str) -> None:
+    started_monotonic = time.monotonic()
+    operation_started_at = datetime.now(timezone.utc)
     audit_target = audit.AuditTarget(resource_type="shell", site=site, vm=vm)
     _populate_ssh_audit_target(audit_target)
-    authenticated = await _authenticate_websocket(websocket, "websocket.vm_shell", audit_target)
+    authenticated = await _authenticate_websocket(
+        websocket,
+        "websocket.vm_shell",
+        audit_target,
+        operation_started_at,
+    )
     if authenticated is None:
         return
     user, session_token = authenticated
-    if not await _authorize_websocket_site(websocket, user, audit_target, remote_access=True):
+    if not await _authorize_websocket_site(
+        websocket,
+        user,
+        audit_target,
+        operation_started_at,
+        remote_access=True,
+    ):
         return
 
-    started_at = time.monotonic()
     status_code = 200
     success = True
     error_message = None
@@ -855,6 +899,7 @@ async def vm_shell_ws(websocket: WebSocket, site: str, vm: str) -> None:
     finally:
         await _close_websocket(websocket)
         await audit.record_operation(
+            started_at=operation_started_at,
             user=user,
             method="WEBSOCKET",
             path=websocket.url.path,
@@ -862,7 +907,7 @@ async def vm_shell_ws(websocket: WebSocket, site: str, vm: str) -> None:
             status_code=status_code,
             success=success,
             client_ip=_client_ip(websocket),
-            duration_ms=round((time.monotonic() - started_at) * 1000),
+            duration_ms=round((time.monotonic() - started_monotonic) * 1000),
             target=audit_target,
             error_message=error_message,
         )

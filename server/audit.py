@@ -1110,6 +1110,7 @@ async def delete_group(group_id: int) -> bool:
 
 async def record_operation(
     *,
+    started_at: Optional[datetime] = None,
     user: Optional[AuditUser],
     method: Optional[str],
     path: str,
@@ -1126,8 +1127,12 @@ async def record_operation(
     actor_domain = user.ad_domain if user is not None else ad_domain
     actor_username = user.username if user is not None else username
     audit_target = target or AuditTarget()
+    operation_started_at = started_at or datetime.now(timezone.utc)
+    if operation_started_at.tzinfo is None:
+        operation_started_at = operation_started_at.replace(tzinfo=timezone.utc)
 
     log_operation(
+        started_at=operation_started_at,
         user=user,
         method=method,
         path=path,
@@ -1169,12 +1174,13 @@ async def record_operation(
             success,
             client_ip,
             duration_ms,
-            error_message
+            error_message,
+            created_at
         )
         VALUES (
             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
             $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-            $21, $22, $23, $24, $25
+            $21, $22, $23, $24, $25, $26
         )
         """,
         user.id if user is not None else None,
@@ -1202,6 +1208,7 @@ async def record_operation(
         client_ip[:255] if client_ip else None,
         duration_ms,
         error_message[:2000] if error_message else None,
+        operation_started_at,
     )
 
 

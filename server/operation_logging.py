@@ -89,6 +89,7 @@ def _compact_mapping(values: Mapping[str, Any]) -> dict[str, Any]:
 
 def log_operation(
     *,
+    started_at: datetime,
     user: Any,
     method: Optional[str],
     path: str,
@@ -150,7 +151,7 @@ def log_operation(
         }
     )
     event = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": started_at.astimezone(timezone.utc).isoformat(),
         "event": "operation",
         "actor": actor,
         "request": request,
