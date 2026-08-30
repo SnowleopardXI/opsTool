@@ -44,15 +44,18 @@ import {
   saveScripts,
 } from "./api";
 import { actionVariableValuesKey } from "./actionConfig";
+import {
+  AppHeader,
+  AppLoadingScreen,
+  LoginScreen,
+  NavigationDrawer,
+  VersionDialog,
+  type ThemeMode,
+} from "./components/AppChrome";
 import { CommandPalette } from "./components/CommandPalette";
+import { buildConnectionDebugDocument } from "./components/connectionDebugDocument";
 import { showAlert, showConfirm, showPrompt } from "./components/Dialog";
-import { HomeOverview } from "./components/HomeOverview";
-import { ScriptsDetail } from "./components/ScriptsDetail";
-import { ServiceDetail } from "./components/ServiceDetail";
-import { SiteDetail } from "./components/SiteDetail";
-import { UserManagement } from "./components/UserManagement";
-import { VmDetail } from "./components/VmDetail";
-import type { DebugConnection, DebugConnectionsResponse } from "./api";
+import type { DebugConnectionsResponse } from "./api";
 import type {
   AuthUser,
   ConfigSummary,
@@ -66,10 +69,15 @@ import type {
 } from "./types";
 
 type AppTabKind = "site" | "vm" | "service" | "scripts";
-type ThemeMode = "light" | "dark";
 
 const LazyActionRunner = lazy(() => import("./components/ActionRunner").then((module) => ({ default: module.ActionRunner })));
 const LazyRemoteFileEditor = lazy(() => import("./components/RemoteFileEditor").then((module) => ({ default: module.RemoteFileEditor })));
+const LazyHomeOverview = lazy(() => import("./components/HomeOverview").then((module) => ({ default: module.HomeOverview })));
+const LazyScriptsDetail = lazy(() => import("./components/ScriptsDetail").then((module) => ({ default: module.ScriptsDetail })));
+const LazyServiceDetail = lazy(() => import("./components/ServiceDetail").then((module) => ({ default: module.ServiceDetail })));
+const LazySiteDetail = lazy(() => import("./components/SiteDetail").then((module) => ({ default: module.SiteDetail })));
+const LazyUserManagement = lazy(() => import("./components/UserManagement").then((module) => ({ default: module.UserManagement })));
+const LazyVmDetail = lazy(() => import("./components/VmDetail").then((module) => ({ default: module.VmDetail })));
 
 const TABS_STORAGE_KEY = "maintainTool.tabs";
 const ACTIVE_TAB_STORAGE_KEY = "maintainTool.activeTabKey";
@@ -136,47 +144,12 @@ function loadStoredTheme(): ThemeMode {
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
-function escapeHtml(value: unknown) {
-  return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-}
-
 function serviceHealthKey(site: string, vm: string, service: string) {
   return `${site}/${vm}/${service}`;
 }
 
 function vmHealthKey(site: string, vm: string) {
   return `${site}/${vm}`;
-}
-
-function connectionTitle(connection: DebugConnection) {
-  const service = connection.service ? ` / ${connection.service}` : "";
-  const action = connection.action ? ` / ${connection.action}` : "";
-  return `${connection.site || "-"} / ${connection.vm || "-"}${service}${action}`;
-}
-
-function renderConnectionRows(source: "ssh" | "sftp", connections: DebugConnection[]) {
-  if (connections.length === 0) {
-    return `<tr><td colspan="7" class="empty">No ${source.toUpperCase()} connections</td></tr>`;
-  }
-  return connections
-    .map(
-      (connection) => `
-        <tr>
-          <td><span class="state ${escapeHtml(connection.state)}" role="status" title="${escapeHtml(connection.state)}">${escapeHtml(connection.state)}</span></td>
-          <td>${escapeHtml(connection.kind)}</td>
-          <td>${escapeHtml(connectionTitle(connection))}</td>
-          <td>${escapeHtml(connection.user)}@${escapeHtml(connection.host)}:${escapeHtml(connection.port)}</td>
-          <td>${escapeHtml(connection.message)}</td>
-          <td>${escapeHtml(connection.updated_at || connection.started_at || "-")}</td>
-          <td><button type="button" data-source="${source}" data-id="${escapeHtml(connection.id)}">Close</button></td>
-        </tr>`,
-    )
-    .join("");
 }
 
 export function App() {
@@ -548,57 +521,7 @@ export function App() {
     if (!debugWindow || debugWindow.closed) return;
 
     debugWindow.document.title = "Connection Debug";
-    debugWindow.document.body.innerHTML = `
-      <style>
-        :root { color-scheme: light dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; --focus-ring: #0d6efd; }
-        body { margin: 0; background: #f8f9fa; color: #212529; }
-        @media (prefers-color-scheme: dark) { :root { --focus-ring: #6ea8fe; } body { background: #212529; color: #f8f9fa; } table, th, td { border-color: #495057; } button { background: #2b3035; border-color: #495057; color: #f8f9fa; } }
-        header { align-items: center; border-bottom: 1px solid #dee2e6; display: flex; gap: 8px; justify-content: space-between; padding: 12px 14px; }
-        h1 { font-size: 18px; margin: 0; }
-        main { display: grid; gap: 16px; padding: 14px; }
-        section { display: grid; gap: 8px; }
-        .actions { display: flex; flex-wrap: wrap; gap: 8px; }
-        button { border: 1px solid #dee2e6; border-radius: 6px; cursor: pointer; padding: 5px 10px; }
-        button:focus { outline: none; }
-        button:focus-visible:not(:disabled) { outline: 3px solid color-mix(in srgb, var(--focus-ring) 78%, transparent); outline-offset: 2px; }
-        button:disabled { cursor: not-allowed; opacity: 0.5; }
-        table { border-collapse: collapse; font-size: 13px; width: 100%; }
-        th, td { border: 1px solid #dee2e6; padding: 6px 8px; text-align: left; vertical-align: top; }
-        th { font-weight: 700; }
-        .state { border: 1px solid currentColor; border-radius: 999px; display: inline-block; font-weight: 700; max-width: min(100%, 16rem); overflow: hidden; padding: 3px 8px; text-overflow: ellipsis; white-space: nowrap; }
-        .connecting, .opening, .closing { background: #fff3cd; color: #664d03; }
-        .running, .connected { background: #d1e7dd; color: #0f5132; }
-        .error { background: #f8d7da; color: #842029; }
-        .empty, .message { color: #6c757d; }
-      </style>
-      <header>
-        <div>
-          <h1>Connection Debug</h1>
-          <div class="message">Auto refresh every 2s. Close can stop active shell/action sessions and clear pooled SFTP clients.</div>
-        </div>
-        <div class="actions">
-          <button type="button" id="refresh-connections">Refresh</button>
-          <button type="button" id="close-all-connections">Close All</button>
-        </div>
-      </header>
-      <main>
-        ${message ? `<div class="message">${escapeHtml(message)}</div>` : ""}
-        <section>
-          <h2>SSH / Action</h2>
-          <table>
-            <thead><tr><th>State</th><th>Kind</th><th>Target</th><th>Host</th><th>Message</th><th>Updated</th><th></th></tr></thead>
-            <tbody>${renderConnectionRows("ssh", data?.ssh ?? [])}</tbody>
-          </table>
-        </section>
-        <section>
-          <h2>SFTP Pool</h2>
-          <table>
-            <thead><tr><th>State</th><th>Kind</th><th>Target</th><th>Host</th><th>Message</th><th>Updated</th><th></th></tr></thead>
-            <tbody>${renderConnectionRows("sftp", data?.sftp ?? [])}</tbody>
-          </table>
-        </section>
-      </main>
-    `;
+    debugWindow.document.body.innerHTML = buildConnectionDebugDocument(data, message);
 
     debugWindow.document.getElementById("refresh-connections")?.addEventListener("click", () => void refreshConnectionDebugWindow());
     debugWindow.document.getElementById("close-all-connections")?.addEventListener("click", async () => {
@@ -1047,12 +970,12 @@ export function App() {
 
   function renderActiveTab() {
     if (activeTabKey === "users" && authUser?.is_local_admin) {
-      return <UserManagement />;
+      return <LazyUserManagement />;
     }
 
     if (activeTabKey === "home") {
       return (
-        <HomeOverview
+        <LazyHomeOverview
           summaries={summaries}
           config={config}
           selection={selection}
@@ -1075,7 +998,7 @@ export function App() {
 
     if (activeTab?.kind === "site") {
       return (
-        <SiteDetail
+        <LazySiteDetail
           config={config}
           devMode={devMode}
           healthByVm={healthByVm}
@@ -1095,7 +1018,7 @@ export function App() {
     if (activeTab?.kind === "vm") {
       return (
         <>
-          <VmDetail
+          <LazyVmDetail
             config={config}
             selection={activeSelection}
             devMode={devMode}
@@ -1119,7 +1042,7 @@ export function App() {
 
     if (activeTab?.kind === "scripts") {
       return (
-        <ScriptsDetail
+        <LazyScriptsDetail
           scripts={scriptsConfig.scripts}
           devMode={devMode}
           dirty={scriptsDirty}
@@ -1134,7 +1057,7 @@ export function App() {
 
     return (
       <>
-        <ServiceDetail
+        <LazyServiceDetail
           config={config}
           selection={activeSelection}
           scripts={scriptsConfig.scripts}
@@ -1239,146 +1162,54 @@ export function App() {
   }, [authUser]);
 
   if (authUser === undefined || (authUser && appLoading)) {
-    return (
-      <main className="auth-shell">
-        <section className="auth-card">
-          <h1>Ops Tool</h1>
-          <p className="muted">Loading...</p>
-        </section>
-      </main>
-    );
+    return <AppLoadingScreen />;
   }
 
   if (authUser === null) {
     return (
-      <main className="auth-shell">
-        <section className="auth-card">
-          <div className="auth-title">
-            <div>
-              <h1>Ops Tool</h1>
-              <p>Sign in with your local or Active Directory account.</p>
-            </div>
-            <button
-              type="button"
-              className="theme-toggle"
-              onClick={() => setTheme((current) => (current === "dark" ? "light" : "dark"))}
-            >
-              {theme === "dark" ? "Light" : "Dark"}
-            </button>
-          </div>
-          {loginError ? <div className="error-banner compact">{loginError}</div> : null}
-          <form className="auth-form" onSubmit={submitLogin}>
-            <label>
-              Domain
-              <input
-                autoComplete="organization"
-                autoFocus
-                value={loginDc}
-                onChange={(event) => setLoginDc(event.target.value)}
-                disabled={loginLoading}
-                required
-              />
-            </label>
-            <label>
-              Username
-              <input
-                autoComplete="username"
-                value={loginName}
-                onChange={(event) => setLoginName(event.target.value)}
-                disabled={loginLoading}
-                required
-              />
-            </label>
-            <label>
-              Password
-              <input
-                autoComplete="current-password"
-                type="password"
-                value={loginPassword}
-                onChange={(event) => setLoginPassword(event.target.value)}
-                disabled={loginLoading}
-                required
-              />
-            </label>
-            <button className="primary" type="submit" disabled={loginLoading}>
-              {loginLoading ? "Signing in..." : "Sign in"}
-            </button>
-          </form>
-        </section>
-      </main>
+      <LoginScreen
+        dc={loginDc}
+        error={loginError}
+        loading={loginLoading}
+        onChangeDc={setLoginDc}
+        onChangePassword={setLoginPassword}
+        onChangeUsername={setLoginName}
+        onSubmit={submitLogin}
+        onToggleTheme={() => setTheme((current) => (current === "dark" ? "light" : "dark"))}
+        password={loginPassword}
+        theme={theme}
+        username={loginName}
+      />
     );
   }
 
+  const closableTabKeys = new Set(
+    tabs.filter((tab) => tab.kind !== "scripts").map((tab) => tab.key),
+  );
+
   return (
     <main className="app-shell">
-      <header className="app-header">
-        <div className="app-brand">
-          <button
-            aria-controls="workspace-navigation"
-            aria-expanded={navigationOpen}
-            aria-label="Open navigation menu"
-            className="hamburger-button"
-            onClick={() => setNavigationOpen((current) => !current)}
-            ref={navigationButtonRef}
-            type="button"
-          >
-            <span aria-hidden="true" />
-            <span aria-hidden="true" />
-            <span aria-hidden="true" />
-          </button>
-          <div>
-            <h1>Ops Tool</h1>
-            <p>{devMode ? "Maintain JSON configs, run SSH actions, and manage remote files." : "Run configured actions in standard mode."}</p>
-          </div>
-        </div>
-        <div className="header-actions">
-          <span className="current-user">
-            {authUser.display_name || `${authUser.dc}\\${authUser.name}`} · {devMode ? "dev" : "non-dev"}
-          </span>
-          <button
-            aria-expanded={commandOpen}
-            aria-haspopup="dialog"
-            className="command-trigger"
-            onClick={() => void openCommandPalette()}
-            type="button"
-          >
-            <span>Commands</span>
-            <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
-          </button>
-          <button
-            type="button"
-            className="theme-toggle"
-            onClick={() => setTheme((current) => (current === "dark" ? "light" : "dark"))}
-          >
-            {theme === "dark" ? "Light" : "Dark"}
-          </button>
-          <button type="button" onClick={() => void openVersionDialog()}>
-            Version
-          </button>
-          <button type="button" onClick={() => void logout()}>
-            Sign out
-          </button>
-          {authUser.is_local_admin ? (
-            <button type="button" onClick={openUsersPage}>
-              Users
-            </button>
-          ) : null}
-          {devMode ? (
-            <>
-              <button type="button" onClick={openConnectionDebugWindow}>
-                Debug
-              </button>
-              <button onClick={reloadCurrentConfig} disabled={!config}>
-                Reload JSON
-              </button>
-              <button className="primary" onClick={saveCurrentConfig} disabled={!config || !dirty}>
-                Save JSON
-              </button>
-              {canCreateSite ? <button onClick={createSite}>New Site</button> : null}
-            </>
-          ) : null}
-        </div>
-      </header>
+      <AppHeader
+        authUser={authUser}
+        canCreateSite={canCreateSite}
+        commandOpen={commandOpen}
+        devMode={devMode}
+        dirty={dirty}
+        hasConfig={Boolean(config)}
+        navigationButtonRef={navigationButtonRef}
+        navigationOpen={navigationOpen}
+        onCreateSite={() => void createSite()}
+        onLogout={() => void logout()}
+        onOpenCommandPalette={() => void openCommandPalette()}
+        onOpenConnectionDebug={openConnectionDebugWindow}
+        onOpenUsers={openUsersPage}
+        onOpenVersion={() => void openVersionDialog()}
+        onReloadConfig={() => void reloadCurrentConfig()}
+        onSaveConfig={() => void saveCurrentConfig()}
+        onToggleNavigation={() => setNavigationOpen((current) => !current)}
+        onToggleTheme={() => setTheme((current) => (current === "dark" ? "light" : "dark"))}
+        theme={theme}
+      />
 
       <CommandPalette
         configs={commandConfigs}
@@ -1395,62 +1226,16 @@ export function App() {
         open={commandOpen}
       />
 
-      <div
-        className={navigationOpen ? "navigation-layer open" : "navigation-layer"}
-        onClick={(event) => {
-          if (event.target === event.currentTarget) setNavigationOpen(false);
-        }}
-        role="presentation"
-      >
-        <section
-          aria-hidden={!navigationOpen}
-          aria-label="Workspace navigation"
-          aria-modal="true"
-          className="navigation-drawer"
-          id="workspace-navigation"
-          ref={navigationDrawerRef}
-          role="dialog"
-        >
-          <div className="navigation-title">
-            <h2>Navigation</h2>
-            <button aria-label="Close navigation menu" onClick={() => setNavigationOpen(false)} type="button">
-              x
-            </button>
-          </div>
-          <nav aria-label="Workspace">
-            <ul className="navigation-list">
-              {workspaceTabs.map((tab) => {
-                const canClose = tabs.some((item) => item.key === tab.key && item.kind !== "scripts");
-                return (
-                  <li className={activeTabKey === tab.key ? "navigation-item active" : "navigation-item"} key={tab.key}>
-                    <a
-                      aria-current={activeTabKey === tab.key ? "page" : undefined}
-                      href="#workspace-tabpanel"
-                      onClick={(event) => {
-                        event.preventDefault();
-                        selectNavigationItem(tab.key);
-                      }}
-                    >
-                      {tab.label}
-                    </a>
-                    {canClose ? (
-                      <button
-                        aria-label={`Close ${tab.label}`}
-                        className="navigation-item-close"
-                        onClick={() => closeTab(tab.key)}
-                        title={`Close ${tab.label}`}
-                        type="button"
-                      >
-                        x
-                      </button>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          </nav>
-        </section>
-      </div>
+      <NavigationDrawer
+        activeTabKey={activeTabKey}
+        closableTabKeys={closableTabKeys}
+        navigationDrawerRef={navigationDrawerRef}
+        navigationOpen={navigationOpen}
+        onClose={() => setNavigationOpen(false)}
+        onCloseTab={closeTab}
+        onSelectTab={selectNavigationItem}
+        tabs={workspaceTabs}
+      />
 
       {error ? <div className="error-banner">{error}</div> : null}
 
@@ -1463,7 +1248,9 @@ export function App() {
             role="region"
             tabIndex={0}
           >
-            {renderActiveTab()}
+            <Suspense fallback={<section className="panel"><p className="muted">Loading workspace...</p></section>}>
+              {renderActiveTab()}
+            </Suspense>
             <div className={activeTabKey === "home" || activeTabKey === "users" ? "hidden-runner" : ""}>
               <Suspense fallback={<section className="panel"><p className="muted">Loading action runner...</p></section>}>
                 <LazyActionRunner
@@ -1481,36 +1268,14 @@ export function App() {
       </div>
 
       {versionOpen ? (
-        <div className="modal-backdrop" onClick={() => setVersionOpen(false)} role="presentation">
-          <section className="version-modal" onClick={(event) => event.stopPropagation()} role="dialog" aria-modal="true">
-            <div className="modal-title">
-              <h2>Version</h2>
-              <button type="button" onClick={() => setVersionOpen(false)} aria-label="Close version dialog">
-                x
-              </button>
-            </div>
-            {versionLoading ? <p className="muted">Loading version info...</p> : null}
-            {versionError ? <div className="error-banner compact">{versionError}</div> : null}
-            <dl className="version-list">
-              <div>
-                <dt>Version</dt>
-                <dd>{versionInfo?.version ?? displayedFrontendHash}</dd>
-              </div>
-              <div>
-                <dt>Frontend hash</dt>
-                <dd>{displayedFrontendHash}</dd>
-              </div>
-              <div>
-                <dt>Backend hash</dt>
-                <dd>{versionInfo?.backend_hash ?? "unknown"}</dd>
-              </div>
-              <div>
-                <dt>Build time</dt>
-                <dd>{displayedBuildTime}</dd>
-              </div>
-            </dl>
-          </section>
-        </div>
+        <VersionDialog
+          buildTime={displayedBuildTime}
+          error={versionError}
+          frontendHash={displayedFrontendHash}
+          info={versionInfo}
+          loading={versionLoading}
+          onClose={() => setVersionOpen(false)}
+        />
       ) : null}
     </main>
   );

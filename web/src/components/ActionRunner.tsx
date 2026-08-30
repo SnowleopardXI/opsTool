@@ -28,6 +28,7 @@ import xtermStyles from "@xterm/xterm/css/xterm.css?inline";
 import { actionVariableValuesKey, resolveActionVariableValues } from "../actionConfig";
 import { executionSocket, serviceShellSocket, vmShellSocket } from "../api";
 import type { Selection, SiteConfig } from "../types";
+import { ActionRunnerPanel, consoleStateText, type ConsoleState } from "./ActionRunnerPanel";
 
 interface Props {
   config?: SiteConfig;
@@ -38,16 +39,7 @@ interface Props {
   onSaveConfig: () => Promise<SiteConfig | undefined>;
 }
 
-type ConsoleState = "closed" | "opening" | "ready" | "running" | "finished";
 type ConsoleKind = "action" | "service" | "vm";
-
-const consoleStateText: Record<ConsoleState, string> = {
-  closed: "Closed",
-  opening: "Opening",
-  ready: "Ready",
-  running: "Running",
-  finished: "Finished",
-};
 
 const darkConsoleTheme = {
   background: "#0f172a",
@@ -911,44 +903,34 @@ export function ActionRunner({
     setConsoleMessage("Force stop requested.");
   }
 
+  const targetLabel = canRun
+    ? `${config?.site} / ${selection.vm} / ${selection.service} / ${selection.action}`
+    : canOpenServiceShell
+      ? `${config?.site} / ${selection.vm} / ${selection.service}`
+      : canOpenVmShell
+        ? `${config?.site} / ${selection.vm}`
+        : "Select a VM, service, or action to open SSH.";
+
   return (
-    <section className="panel">
-      <div className="panel-title">Action Runner</div>
-      <p className="muted">
-        {canRun
-          ? `${config?.site} / ${selection.vm} / ${selection.service} / ${selection.action}`
-          : canOpenServiceShell
-            ? `${config?.site} / ${selection.vm} / ${selection.service}`
-            : canOpenVmShell
-              ? `${config?.site} / ${selection.vm}`
-              : "Select a VM, service, or action to open SSH."}
-      </p>
-      <p className="muted">Console: {consoleStateText[consoleState]}</p>
-      <div className="button-row">
-        <button className="primary" disabled={!canRun || selectedActionRunning || savingBeforeRun} onClick={run}>
-          {runButtonText}
-        </button>
-        {canRemoteAccess ? (
-          <>
-            <button disabled={!canOpenServiceShell || savingBeforeRun} onClick={openServiceSsh}>
-              Open Service SSH
-            </button>
-            <button disabled={!canOpenVmShell || canOpenServiceShell || savingBeforeRun} onClick={openVmSsh}>
-              Open VM SSH
-            </button>
-          </>
-        ) : null}
-        <button disabled={!activeRunning} onClick={interrupt}>
-          Send Ctrl+C
-        </button>
-        <button className="small-button danger" disabled={!activeRunning} onClick={forceStop}>
-          Force Stop
-        </button>
-        <button disabled={!canFocusConsole} onClick={focusConsole}>
-          Focus Console
-        </button>
-      </div>
-      {consoleMessage ? <p className="message">{consoleMessage}</p> : null}
-    </section>
+    <ActionRunnerPanel
+      activeRunning={Boolean(activeRunning)}
+      canFocusConsole={canFocusConsole}
+      canOpenServiceShell={canOpenServiceShell}
+      canOpenVmShell={canOpenVmShell}
+      canRemoteAccess={canRemoteAccess}
+      canRun={canRun}
+      consoleMessage={consoleMessage}
+      consoleState={consoleState}
+      onFocusConsole={focusConsole}
+      onForceStop={forceStop}
+      onInterrupt={interrupt}
+      onOpenServiceSsh={openServiceSsh}
+      onOpenVmSsh={openVmSsh}
+      onRun={() => void run()}
+      runButtonText={runButtonText}
+      savingBeforeRun={savingBeforeRun}
+      selectedActionRunning={selectedActionRunning}
+      targetLabel={targetLabel}
+    />
   );
 }
