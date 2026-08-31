@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+import unittest
+
+from pydantic import ValidationError
+
+from server.models import (
+    HealthCheckConfig,
+    LocalAdminConfig,
+    PostgresConfig,
+    SharedScript,
+    ScriptsConfig,
+    SshRuntimeConfig,
+    UserUpdateRequest,
+)
+
+
+class ModelValidationTests(unittest.TestCase):
+    def test_postgres_pool_minimum_cannot_exceed_maximum(self) -> None:
+        with self.assertRaisesRegex(ValidationError, "min_pool_size"):
+            PostgresConfig(
+                host="db",
+                database="maintain",
+                user="ops",
+                min_pool_size=5,
+                max_pool_size=2,
+                local_admin=LocalAdminConfig(password="strong-pass"),
+            )
+
+    def test_user_update_requires_at_least_one_change(self) -> None:
+        with self.assertRaisesRegex(ValidationError, "at least one user field"):
+            UserUpdateRequest()
+        self.assertTrue(UserUpdateRequest(enabled=True).enabled)
+
+    def test_health_check_timeout_is_bounded(self) -> None:
+        with self.assertRaises(ValidationError):
+            HealthCheckConfig(timeout_seconds=0)
+        with self.assertRaises(ValidationError):
+            HealthCheckConfig(timeout_seconds=301)
+
+    def test_ssh_runtime_timeouts_must_be_positive(self) -> None:
+        with self.assertRaises(ValidationError):
+            SshRuntimeConfig(connect_timeout_seconds=0)
+
+    def test_mutable_defaults_are_not_shared(self) -> None:
+        first = ScriptsConfig()
+        second = ScriptsConfig()
+        first.scripts.append(SharedScript(id="one", name="One", body="true"))
+        self.assertEqual(second.scripts, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

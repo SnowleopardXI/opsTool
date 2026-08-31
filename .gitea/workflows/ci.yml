@@ -7,6 +7,7 @@ on:
       - ".gitea/workflows/ci.yml"
       - "web/**/*"
       - "server/**/*.py"
+      - "tests/**/*"
       - "run.py"
       - "package.json"
       - "package-lock.json"
@@ -23,6 +24,7 @@ on:
       - ".gitea/workflows/ci.yml"
       - "web/**/*"
       - "server/**/*.py"
+      - "tests/**/*"
       - "run.py"
       - "package.json"
       - "package-lock.json"
@@ -36,7 +38,7 @@ on:
 jobs:
   ci:
     runs-on: [rpi, docker]
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
       GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
       GITEA_URL: http://172.18.0.1:59011
@@ -44,6 +46,7 @@ jobs:
       REPO: maintainTool
       CI_WORK_ROOT: /tmp
       DEPS_CACHE_ROOT: /output/maintainTool-cache/npm
+      PIP_CACHE_DIR: /output/maintainTool-cache/pip
 
     steps:
       - name: Setup Alpine and work directories
@@ -68,7 +71,7 @@ jobs:
           echo "[setup] configuring Alpine repositories"
           sed -i 's#https\?://dl-cdn.alpinelinux.org/alpine#https://mirrors.aliyun.com/alpine#g' /etc/apk/repositories
           apk update
-          apk add --no-cache git curl wget busybox nodejs npm python3 py3-pip jq zip
+          apk add --no-cache git curl wget busybox nodejs npm python3 py3-pip py3-virtualenv jq zip
 
       - name: Checkout triggering revision
         run: |
@@ -93,6 +96,22 @@ jobs:
 
           git -C "$PROJECT_DIR" checkout --force FETCH_HEAD
           git -C "$PROJECT_DIR" log -1 --oneline
+
+      - name: Install backend dependencies
+        run: |
+          set -eu
+          cd "$PROJECT_DIR"
+
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -r requirements.txt
+
+      - name: Run backend tests
+        run: |
+          set -eu
+          cd "$PROJECT_DIR"
+
+          .venv/bin/python -m unittest discover -s tests -p "test_*.py" -v
 
       - name: Install frontend dependencies
         run: |
@@ -119,6 +138,13 @@ jobs:
           fi
 
           ln -s "$DEPS_CACHE_DIR/node_modules" node_modules
+
+      - name: Run frontend tests
+        run: |
+          set -eu
+          cd "$PROJECT_DIR"
+
+          npm run test:web
 
       - name: Generate version metadata
         run: |

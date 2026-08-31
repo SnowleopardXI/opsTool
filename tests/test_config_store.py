@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from server import config_store
+from server.models import AdApiConfig, ScriptsConfig, SharedScript
+from tests.factories import make_site
+
+
+class ConfigStoreTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary_directory.cleanup)
+        self.config_patch = patch.object(config_store, "CONFIG_DIR", Path(self.temporary_directory.name))
+        self.config_patch.start()
+        self.addCleanup(self.config_patch.stop)
+
+    def test_site_config_round_trip_and_summary(self) -> None:
+        config_store.save_config(make_site())
+        loaded = config_store.load_config("lab")
+        self.assertEqual(loaded.vms["vm1"].services["api"].location, "/srv/api")
+        self.assertEqual(
+            config_store.list_configs()[0].model_dump(),
+            {"site": "lab", "vm_count": 1, "service_count": 1, "action_count": 1},
+        )
+
+    def test_site_names_reject_path_traversal(self) -> None:
+        with self.assertRaises(config_store.ConfigStoreError):
+            config_store.load_config("../secret")
+
+    def test_scripts_round_trip_and_duplicate_ids_are_rejected(self) -> None:
+        scripts = ScriptsConfig(scripts=[SharedScript(id="restart", name="Restart", body="true")])
+        config_store.save_scripts(scripts)
+        self.assertEqual(config_store.load_scripts(), scripts)
+        with self.assertRaisesRegex(config_store.ConfigStoreError, "duplicate"):
+            config_store.save_scripts(
+                ScriptsConfig(
+                    scripts=[
+                        SharedScript(id="same", name="One"),
+                        SharedScript(id="same", name="Two"),
+                    ]
+                )
+            )
+
+    def test_missing_optional_configs_use_safe_defaults(self) -> None:
+        self.assertEqual(config_store.load_scripts(), ScriptsConfig())
+        self.assertEqual(config_store.load_ad_config(), AdApiConfig())
+        self.assertFalse(config_store.load_ssh_config().allow_private_key_export)
+
+    def test_delete_config_removes_only_the_requested_site(self) -> None:
+        config_store.save_config(make_site("lab"))
+        config_store.save_config(make_site("prod"))
+        config_store.delete_config("lab")
+        self.assertEqual(list(config_store.load_all_configs()), ["prod"])
+        with self.assertRaises(FileNotFoundError):
+            config_store.delete_config("missing")
+
+
+if __name__ == "__main__":
+    unittest.main()

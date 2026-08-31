@@ -1,7 +1,8 @@
 {
   "scripts": {
     "dev:web": "vite --host 127.0.0.1",
-    "build:web": "tsc && vite build"
+    "build:web": "tsc && vite build",
+    "test:web": "vitest run"
   },
   "dependencies": {
     "@codemirror/lang-css": "^6.3.1",
@@ -26,5 +27,8 @@
     "react-dom": "latest",
     "typescript": "latest",
     "vite": "latest"
+  },
+  "devDependencies": {
+    "vitest": "^4.1.11"
   }
 }
