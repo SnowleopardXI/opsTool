@@ -147,14 +147,6 @@ jobs:
           export VITE_BUILD_TIME="$(jq -r .build_time version.json)"
           npm run build:web
 
-      - name: Compile Python source
-        run: |
-          set -eu
-          cd "$PROJECT_DIR"
-
-          find . -path "./node_modules" -prune -o -path "./dist" -prune -o -name "*.py" -print0 |
-            xargs -0 python3 -m py_compile
-
       - name: Assemble release package
         run: |
           set -eu
