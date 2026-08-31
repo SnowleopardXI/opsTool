@@ -41,7 +41,7 @@ jobs:
 
     steps:
       - name: Run CI
-        timeout-minutes: 20
+        timeout-minutes: 10
         env:
           GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
           GITEA_URL: http://172.18.0.1:59011

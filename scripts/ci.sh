@@ -7,13 +7,29 @@ set -eu
 : "${OWNER:?OWNER is empty}"
 : "${REPO:?REPO is empty}"
 
-OUTPUT_DIR="${OUTPUT_DIR:-/output/maintainTool}"
 REPO_URL="${REPO_URL:-$GITEA_URL/$OWNER/$REPO}"
-PROJECT_DIR="$(mktemp -d /tmp/maintainTool-ci.XXXXXX)"
-PACKAGE_ROOT="$(mktemp -d /tmp/maintainTool-package.XXXXXX)"
+DEPS_CACHE_ROOT="${DEPS_CACHE_ROOT:-/output/maintainTool-cache/npm}"
+CI_WORK_ROOT="${CI_WORK_ROOT:-/tmp}"
+mkdir -p "$CI_WORK_ROOT"
+PROJECT_DIR="$(mktemp -d "$CI_WORK_ROOT/maintainTool-ci.XXXXXX")"
+PACKAGE_ROOT="$(mktemp -d "$CI_WORK_ROOT/maintainTool-package.XXXXXX")"
 PACKAGE_DIR="$PACKAGE_ROOT/maintainTool"
 RELEASE_RESPONSE="$(mktemp)"
 ASSET_RESPONSE="$(mktemp)"
+CI_STARTED_AT="$(date +%s)"
+
+on_exit() {
+  exit_status=$?
+  trap - 0
+
+  # Only remove small metadata files here. The mounted work directories can
+  # contain thousands of node_modules files and are cleaned by the host.
+  rm -f "$RELEASE_RESPONSE" "$ASSET_RESPONSE" || true
+  echo "[cleanup] deferred to host: $PROJECT_DIR $PACKAGE_ROOT"
+  exit "$exit_status"
+}
+
+trap on_exit 0
 
 echo "[setup] configuring Alpine repositories"
 sed -i 's#https\?://dl-cdn.alpinelinux.org/alpine#https://mirrors.aliyun.com/alpine#g' /etc/apk/repositories
@@ -43,8 +59,24 @@ echo "[frontend] installing dependencies"
 cd "$PROJECT_DIR"
 npm config set registry https://registry.npmmirror.com
 export https_proxy="${https_proxy:-http://172.18.0.1:19132}"
-npm ci
-npm install
+
+LOCK_HASH="$(sha256sum package-lock.json | awk '{print $1}')"
+DEPS_CACHE_DIR="$DEPS_CACHE_ROOT/$LOCK_HASH"
+
+if [ ! -f "$DEPS_CACHE_DIR/.complete" ]; then
+  echo "[frontend] dependency cache miss: $LOCK_HASH"
+  mkdir -p "$DEPS_CACHE_DIR"
+  cp package.json package-lock.json "$DEPS_CACHE_DIR/"
+  (
+    cd "$DEPS_CACHE_DIR"
+    npm ci
+    touch .complete
+  )
+else
+  echo "[frontend] dependency cache hit: $LOCK_HASH"
+fi
+
+ln -s "$DEPS_CACHE_DIR/node_modules" node_modules
 
 echo "[build] generating version metadata"
 COMMIT_SHA="$(git rev-parse --short HEAD)"
@@ -79,16 +111,15 @@ cp configs/postgres.example.json "$PACKAGE_DIR/configs/"
 find "$PACKAGE_DIR" -type d -name "__pycache__" -prune -exec rm -rf {} +
 find "$PACKAGE_DIR" -type f \( -name "*.pyc" -o -name "*.pyo" \) -delete
 
-mkdir -p "$OUTPUT_DIR"
-rm -f "$OUTPUT_DIR"/*.zip
 ZIP_FILE="${VERSION}.zip"
+ZIP_PATH="$PACKAGE_ROOT/$ZIP_FILE"
 (
   cd "$PACKAGE_ROOT"
-  zip -r "$OUTPUT_DIR/$ZIP_FILE" maintainTool
+  zip -r "$ZIP_PATH" maintainTool
 )
 
-if [ ! -s "$OUTPUT_DIR/$ZIP_FILE" ]; then
-  echo "Release zip is missing or empty: $OUTPUT_DIR/$ZIP_FILE" >&2
+if [ ! -s "$ZIP_PATH" ]; then
+  echo "Release zip is missing or empty: $ZIP_PATH" >&2
   exit 1
 fi
 
@@ -145,7 +176,7 @@ EXISTING_ASSET_ID="$(jq -r --arg name "$ZIP_FILE" \
 if [ -n "$EXISTING_ASSET_ID" ]; then
   echo "[release] asset already exists: $ZIP_FILE (id=$EXISTING_ASSET_ID)"
 else
-  ZIP_SIZE="$(wc -c < "$OUTPUT_DIR/$ZIP_FILE" | tr -d ' ')"
+  ZIP_SIZE="$(wc -c < "$ZIP_PATH" | tr -d ' ')"
   echo "[release] uploading $ZIP_FILE ($ZIP_SIZE bytes)"
   ASSET_STATUS="$(curl --show-error \
     --connect-timeout 10 \
@@ -158,7 +189,7 @@ else
     "$GITEA_URL/api/v1/repos/$OWNER/$REPO/releases/$RELEASE_ID/assets?name=$ZIP_FILE" \
     -H "Authorization: token $GITEA_TOKEN" \
     -H "Expect:" \
-    -F "attachment=@$OUTPUT_DIR/$ZIP_FILE;type=application/zip")"
+    -F "attachment=@$ZIP_PATH;type=application/zip")"
 
   case "$ASSET_STATUS" in
     200|201)
@@ -173,7 +204,6 @@ else
   esac
 fi
 
-echo "[cleanup] removing generated release zip"
-rm -f "$OUTPUT_DIR/$ZIP_FILE" "$RELEASE_RESPONSE" "$ASSET_RESPONSE"
-echo "[ci] complete"
+CI_FINISHED_AT="$(date +%s)"
+echo "[ci] complete in $((CI_FINISHED_AT - CI_STARTED_AT))s"
 exit 0
