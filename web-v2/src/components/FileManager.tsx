@@ -1,4 +1,5 @@
 import { type CSSProperties, type MouseEvent as ReactMouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import CodeMirror from "@uiw/react-codemirror";
 
 import {
   createSftpEntry,
@@ -27,6 +28,7 @@ interface FileManagerProps {
   initialPath: string;
   serviceName?: string;
   useSudo: boolean;
+  theme: "light" | "dark";
   onDirtyChange: (dirty: boolean) => void;
 }
 
@@ -47,7 +49,7 @@ function sortedVisibleEntries(entries: SftpEntry[] | undefined) {
   return sortEntries(visibleEntries(entries ?? []), { key: "name", direction: "asc" });
 }
 
-export function FileManager({ site, vm, initialPath, serviceName, useSudo, onDirtyChange }: FileManagerProps) {
+export function FileManager({ site, vm, initialPath, serviceName, useSudo, theme, onDirtyChange }: FileManagerProps) {
   const uploadRef = useRef<HTMLInputElement | null>(null);
   const uploadTargetRef = useRef("");
   const requestSerialRef = useRef(0);
@@ -663,14 +665,22 @@ export function FileManager({ site, vm, initialPath, serviceName, useSudo, onDir
         {serviceName && <div className={useSudo ? "file-permission-note sudo" : "file-permission-note"}>
           当前使用服务 <strong>{serviceName}</strong> 的权限策略：{useSudo ? "保存文件时自动使用 sudo" : "使用 SSH 用户权限保存"}。
         </div>}
-        <textarea
-          className="file-editor"
-          value={content}
-          readOnly={!openedPath || busy}
-          onChange={(event) => setContent(event.target.value)}
-          placeholder="双击左侧文件后在此编辑"
-          spellCheck={false}
-        />
+        <div className="file-editor">
+          <CodeMirror
+            value={content}
+            height="100%"
+            theme={theme}
+            editable={Boolean(openedPath) && !busy}
+            basicSetup={{
+              lineNumbers: true,
+              foldGutter: true,
+              highlightActiveLine: true,
+              searchKeymap: true,
+            }}
+            onChange={setContent}
+            placeholder="双击左侧文件后在此编辑"
+          />
+        </div>
         {dirty && <div className="unsaved-indicator">有未保存修改</div>}
         {diff && <pre className="diff-preview">{diff}</pre>}
       </section>

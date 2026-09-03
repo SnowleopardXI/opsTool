@@ -59,7 +59,7 @@ class SftpTests(unittest.TestCase):
         remote_file = io.BytesIO(payload)
         remote_file.close = Mock()  # type: ignore[method-assign]
         fake = Mock()
-        fake.stat.return_value = SimpleNamespace(st_mode=stat.S_IFREG, st_size=len(payload))
+        fake.stat.return_value = SimpleNamespace(st_mode=stat.S_IFREG, st_size=len(payload) + 10)
         fake.open.return_value.__enter__ = Mock(return_value=remote_file)
         fake.open.return_value.__exit__ = Mock(return_value=False)
         lease_active = False

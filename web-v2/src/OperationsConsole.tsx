@@ -1093,6 +1093,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
             initialPath={defaultFilePath}
             serviceName={shellTarget === "vm" ? undefined : shellTarget}
             useSudo={Boolean(fileService?.use_sudo)}
+            theme={theme}
             onDirtyChange={onEditorDirty}
           />
         </Suspense>

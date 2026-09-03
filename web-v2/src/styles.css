@@ -1690,17 +1690,24 @@ label {
 .file-editor {
   border: 0;
   border-radius: 0;
-  display: block;
+  display: flex;
+  flex: 1 1 0;
   font: 11px/1.55 "SFMono-Regular", Consolas, monospace;
-  flex: 1;
   min-height: 0;
-  padding: 13px;
-  resize: none;
+  overflow: hidden;
   width: 100%;
 }
 
-.file-editor:focus {
-  outline: none;
+.file-editor > div,
+.file-editor .cm-editor {
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+}
+
+.file-editor .cm-scroller {
+  font: 11px/1.55 "SFMono-Regular", Consolas, monospace;
+  overflow: auto;
 }
 
 .unsaved-indicator {

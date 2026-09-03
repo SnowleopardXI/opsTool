@@ -92,6 +92,7 @@ def open_remote_file_download(
     normalized_path = posixpath.normpath(path)
     filename = _safe_local_name(normalized_path, local_name)
     local_file = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
+    copied_size = 0
     try:
         with lease_sftp_connection(site, vm_name, pool_owner) as (_, sftp):
             attrs = sftp.stat(normalized_path)
@@ -103,6 +104,7 @@ def open_remote_file_download(
                     if not data:
                         break
                     local_file.write(data)
+                    copied_size += len(data)
         local_file.seek(0)
     except Exception:
         local_file.close()
@@ -118,7 +120,7 @@ def open_remote_file_download(
         finally:
             local_file.close()
 
-    return normalized_path, filename, attrs.st_size or 0, chunks()
+    return normalized_path, filename, copied_size, chunks()
 
 
 def upload_remote_file(
