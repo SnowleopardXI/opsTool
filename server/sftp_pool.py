@@ -22,13 +22,13 @@ Miku Guardian in VsCode
 """
 from __future__ import annotations
 
-import base64
 import socket
+import threading
 from contextlib import contextmanager
-from dataclasses import dataclass
-from threading import RLock
+from dataclasses import dataclass, field
 from time import monotonic
 from typing import Iterator, Optional
+from uuid import uuid4
 
 import paramiko
 
@@ -41,20 +41,13 @@ def _vm_signature(vm: VMConfig) -> tuple[str, str, int, Optional[str], Optional[
     return (vm.ip, vm.user, vm.port, vm.password, vm.key)
 
 
-def _pool_id(key: str) -> str:
-    return base64.urlsafe_b64encode(key.encode("utf-8")).decode("ascii").rstrip("=")
-
-
-def _key_from_pool_id(pool_id: str) -> str:
-    padded = pool_id + ("=" * (-len(pool_id) % 4))
-    return base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
-
-
 @dataclass
 class PooledSftpConnection:
     signature: tuple[str, str, int, Optional[str], Optional[str]]
+    id: str = field(default_factory=lambda: uuid4().hex)
     client: Optional[paramiko.SSHClient] = None
     last_used: float = 0
+    close_requested: bool = False
 
     def close(self) -> None:
         if self.client is not None:
@@ -103,70 +96,129 @@ def _open_timed_sftp(client: paramiko.SSHClient) -> paramiko.SFTPClient:
         raise
 
 
-_pool_lock = RLock()
-_connection_locks: dict[str, RLock] = {}
+_pool_lock = threading.RLock()
+_connection_locks: dict[str, threading.Lock] = {}
 _connections: dict[str, PooledSftpConnection] = {}
 
 
+def _connection_key(pool_owner: object, site: str, vm_name: str) -> str:
+    return f"{pool_owner}\0{site}\0{vm_name}"
+
+
+def _acquire_connection(
+    key: str,
+    signature: tuple[str, str, int, Optional[str], Optional[str]],
+) -> tuple[threading.Lock, PooledSftpConnection]:
+    while True:
+        with _pool_lock:
+            connection_lock = _connection_locks.setdefault(key, threading.Lock())
+            connection = _connections.get(key)
+            if connection is None:
+                connection = PooledSftpConnection(signature=signature)
+                _connections[key] = connection
+
+        connection_lock.acquire()
+        should_retry = False
+        should_close = False
+        with _pool_lock:
+            if (
+                _connections.get(key) is not connection
+                or _connection_locks.get(key) is not connection_lock
+            ):
+                should_retry = True
+            elif connection.close_requested:
+                _connections.pop(key, None)
+                _connection_locks.pop(key, None)
+                should_retry = True
+                should_close = True
+            elif connection.signature != signature:
+                connection.close()
+                connection.signature = signature
+
+        if should_retry:
+            if should_close:
+                connection.close()
+            connection_lock.release()
+            continue
+        return connection_lock, connection
+
+
+def _release_connection(
+    key: str,
+    connection_lock: threading.Lock,
+    connection: PooledSftpConnection,
+) -> None:
+    should_close = False
+    try:
+        connection.last_used = monotonic()
+        with _pool_lock:
+            if connection.close_requested and _connections.get(key) is connection:
+                _connections.pop(key, None)
+                _connection_locks.pop(key, None)
+                should_close = True
+        if should_close:
+            connection.close()
+    finally:
+        connection_lock.release()
+
+
 @contextmanager
-def lease_sftp_connection(site: str, vm_name: str) -> Iterator[tuple[paramiko.SSHClient, paramiko.SFTPClient]]:
+def lease_sftp_connection(
+    site: str,
+    vm_name: str,
+    pool_owner: object = "shared",
+) -> Iterator[tuple[paramiko.SSHClient, paramiko.SFTPClient]]:
     config = load_config(site)
     vm = config.vms[vm_name]
-    key = f"{site}\0{vm_name}"
+    key = _connection_key(pool_owner, site, vm_name)
     signature = _vm_signature(vm)
-
-    with _pool_lock:
-        connection_lock = _connection_locks.setdefault(key, RLock())
-        connection = _connections.get(key)
-        if connection is None:
-            connection = PooledSftpConnection(signature=signature)
-            _connections[key] = connection
-        elif connection.signature != signature:
+    connection_lock, connection = _acquire_connection(key, signature)
+    sftp: Optional[paramiko.SFTPClient] = None
+    try:
+        client, sftp = connection.open_sftp(vm)
+        yield client, sftp
+    except (EOFError, OSError, socket.timeout, paramiko.SSHException) as exc:
+        transport = connection.client.get_transport() if connection.client is not None else None
+        if (
+            isinstance(exc, (EOFError, socket.timeout, paramiko.SSHException))
+            or transport is None
+            or not transport.is_active()
+        ):
             connection.close()
-            connection.signature = signature
-
-    with connection_lock:
-        sftp: Optional[paramiko.SFTPClient] = None
-        try:
-            client, sftp = connection.open_sftp(vm)
-            yield client, sftp
-        except (EOFError, OSError, socket.timeout, paramiko.SSHException):
-            connection.close()
-            raise
-        finally:
-            if sftp is not None:
-                try:
-                    sftp.close()
-                except Exception:
-                    pass
-            connection.last_used = monotonic()
+        raise
+    finally:
+        if sftp is not None:
+            try:
+                sftp.close()
+            except Exception:
+                pass
+        _release_connection(key, connection_lock, connection)
 
 
 @contextmanager
-def lease_ssh_client(site: str, vm_name: str) -> Iterator[paramiko.SSHClient]:
+def lease_ssh_client(
+    site: str,
+    vm_name: str,
+    pool_owner: object = "shared",
+) -> Iterator[paramiko.SSHClient]:
     config = load_config(site)
     vm = config.vms[vm_name]
-    key = f"{site}\0{vm_name}"
+    key = _connection_key(pool_owner, site, vm_name)
     signature = _vm_signature(vm)
-
-    with _pool_lock:
-        connection_lock = _connection_locks.setdefault(key, RLock())
-        connection = _connections.get(key)
-        if connection is None:
-            connection = PooledSftpConnection(signature=signature)
-            _connections[key] = connection
-        elif connection.signature != signature:
+    connection_lock, connection = _acquire_connection(key, signature)
+    try:
+        yield connection.ensure_open(vm)
+    except (EOFError, OSError, socket.timeout, paramiko.SSHException) as exc:
+        transport = connection.client.get_transport() if connection.client is not None else None
+        if (
+            isinstance(exc, (EOFError, socket.timeout, paramiko.SSHException))
+            or transport is None
+            or not transport.is_active()
+        ):
             connection.close()
-            connection.signature = signature
-
-    with connection_lock:
-        try:
-            yield connection.ensure_open(vm)
-        except (EOFError, OSError, socket.timeout, paramiko.SSHException):
-            connection.close()
-            raise
-        finally:
-            connection.last_used = monotonic()
+        raise
+    finally:
+        _release_connection(key, connection_lock, connection)
 
 
 def close_sftp_pool() -> None:
@@ -179,6 +231,18 @@ def close_sftp_pool() -> None:
         connection.close()
 
 
+def close_idle_sftp_pool_connections() -> int:
+    now = monotonic()
+    max_idle_seconds = load_ssh_config().sftp_pool_idle_seconds
+    with _pool_lock:
+        keys = [
+            key
+            for key, connection in _connections.items()
+            if connection.last_used and now - connection.last_used >= max_idle_seconds
+        ]
+    return sum(1 for key in keys if _close_sftp_pool_key(key))
+
+
 def list_sftp_pool_connections() -> list[dict[str, object]]:
     now = monotonic()
     with _pool_lock:
@@ -186,13 +250,18 @@ def list_sftp_pool_connections() -> list[dict[str, object]]:
 
     result = []
     for key, connection in items:
-        site, _, vm_name = key.partition("\0")
-        transport = connection.client.get_transport() if connection.client is not None else None
+        parts = key.split("\0", 2)
+        if len(parts) == 3:
+            _, site, vm_name = parts
+        else:
+            site, vm_name = parts[0], parts[-1]
+        client = connection.client
+        transport = client.get_transport() if client is not None else None
         connected = bool(transport and transport.is_active())
         host, user, port, _, _ = connection.signature
         result.append(
             {
-                "id": _pool_id(key),
+                "id": connection.id,
                 "kind": "sftp-pool",
                 "site": site,
                 "vm": vm_name,
@@ -211,17 +280,44 @@ def list_sftp_pool_connections() -> list[dict[str, object]]:
 
 
 def close_sftp_pool_connection(pool_id: str) -> bool:
-    try:
-        key = _key_from_pool_id(pool_id)
-    except Exception:
-        return False
-
     with _pool_lock:
-        connection = _connections.pop(key, None)
-        _connection_locks.pop(key, None)
+        key = next((key for key, connection in _connections.items() if connection.id == pool_id), "")
+    if not key:
+        return False
+    return _close_sftp_pool_key(key)
+
+
+def close_sftp_pool_target(pool_owner: object, site: str, vm_name: str) -> bool:
+    return _close_sftp_pool_key(_connection_key(pool_owner, site, vm_name))
+
+
+def _close_sftp_pool_key(key: str) -> bool:
+    with _pool_lock:
+        connection = _connections.get(key)
+        connection_lock = _connection_locks.get(key)
+        if connection is not None:
+            connection.close_requested = True
 
     if connection is None:
         return False
 
-    connection.close()
+    if connection_lock is None:
+        with _pool_lock:
+            if _connections.get(key) is connection:
+                _connections.pop(key, None)
+                _connection_locks.pop(key, None)
+        connection.close()
+        return True
+
+    if not connection_lock.acquire(blocking=False):
+        return True
+
+    try:
+        with _pool_lock:
+            if _connections.get(key) is connection:
+                _connections.pop(key, None)
+                _connection_locks.pop(key, None)
+        connection.close()
+    finally:
+        connection_lock.release()
     return True

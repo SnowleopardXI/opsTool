@@ -16,6 +16,6 @@
     "noEmit": true,
     "jsx": "react-jsx"
   },
-  "include": ["web/src"],
+  "include": ["web-v2/src"],
   "references": []
 }

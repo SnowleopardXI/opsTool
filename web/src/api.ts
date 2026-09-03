@@ -118,7 +118,11 @@ function notifyAuthenticationRequired(path: string, status: number, requestGener
   }
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
+async function request<T>(
+  path: string,
+  options?: RequestInit,
+  notifyOnAuthenticationFailure = true,
+): Promise<T> {
   const requestGeneration = authenticationGeneration;
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,
@@ -129,7 +133,9 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     },
   });
   if (!response.ok) {
-    notifyAuthenticationRequired(path, response.status, requestGeneration);
+    if (notifyOnAuthenticationFailure) {
+      notifyAuthenticationRequired(path, response.status, requestGeneration);
+    }
     const payload = await response.json().catch(() => undefined);
     throw new ApiError(payload?.detail ?? response.statusText, response.status);
   }
@@ -345,6 +351,14 @@ export function listSftp(site: string, vm: string, path: string): Promise<SftpEn
     method: "POST",
     body: JSON.stringify({ site, vm, path }),
   });
+}
+
+export function disconnectSftp(site: string, vm: string, keepalive = false): Promise<{ closed: boolean }> {
+  return request<{ closed: boolean }>("/api/sftp/disconnect", {
+    method: "POST",
+    body: JSON.stringify({ site, vm }),
+    keepalive,
+  }, false);
 }
 
 export async function downloadSftp(

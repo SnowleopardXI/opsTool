@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import threading
 import time
@@ -65,13 +66,15 @@ from .models import (
     SiteConfig,
     UserActionVariableValues,
 )
-from .sftp_pool import close_sftp_pool
+from .sftp_pool import close_idle_sftp_pool_connections, close_sftp_pool
 from .version import get_version_info
 
 
+logger = logging.getLogger(__name__)
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DIST_DIR = ROOT_DIR / "dist"
 WEBSOCKET_SESSION_CHECK_SECONDS = 15
+SFTP_POOL_REAPER_SECONDS = 15
 DEFAULT_FRONTEND_ORIGINS = {
     "http://127.0.0.1:5173",
     "http://localhost:5173",
@@ -87,9 +90,21 @@ ALLOWED_FRONTEND_ORIGINS = DEFAULT_FRONTEND_ORIGINS | {
 async def lifespan(_app: FastAPI):
     config_store.ensure_config_dir()
     await audit.initialize()
+    async def reap_idle_sftp_connections() -> None:
+        while True:
+            await asyncio.sleep(SFTP_POOL_REAPER_SECONDS)
+            try:
+                await asyncio.to_thread(close_idle_sftp_pool_connections)
+            except Exception:
+                logger.exception("Failed to reap idle SFTP connections.")
+
+    reaper_task = asyncio.create_task(reap_idle_sftp_connections())
     try:
         yield
     finally:
+        reaper_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await reaper_task
         close_sftp_pool()
         await audit.close()
 

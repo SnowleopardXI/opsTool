@@ -58,6 +58,7 @@ class SshRuntimeConfig(BaseModel):
     channel_io_timeout_seconds: float = Field(default=60.0, gt=0)
     sftp_channel_open_timeout_seconds: float = Field(default=30.0, gt=0)
     sftp_channel_timeout_seconds: float = Field(default=60.0, gt=0)
+    sftp_pool_idle_seconds: int = Field(default=60, ge=5)
     remote_command_timeout_seconds: float = Field(default=60.0, gt=0)
     keygen_timeout_seconds: float = Field(default=15.0, gt=0)
     keepalive_seconds: int = Field(default=30, ge=0)
@@ -331,6 +332,11 @@ class SftpListRequest(BaseModel):
     site: str
     vm: str
     path: str = "."
+
+
+class SftpDisconnectRequest(BaseModel):
+    site: str
+    vm: str
 
 
 class SftpDownloadRequest(BaseModel):

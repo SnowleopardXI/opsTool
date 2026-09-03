@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import posixpath
 import stat
+import tempfile
 from pathlib import PurePosixPath
 from typing import BinaryIO, Iterator, Optional
 
@@ -47,8 +48,8 @@ def _safe_local_name(remote_path: str, local_name: Optional[str]) -> str:
     return candidate
 
 
-def list_remote_path(site: str, vm_name: str, remote_path: str) -> list[SftpEntry]:
-    with lease_sftp_connection(site, vm_name) as (_, sftp):
+def list_remote_path(site: str, vm_name: str, remote_path: str, pool_owner: object = "shared") -> list[SftpEntry]:
+    with lease_sftp_connection(site, vm_name, pool_owner) as (_, sftp):
         entries = []
         for attr in sftp.listdir_attr(remote_path):
             name = attr.filename
@@ -83,34 +84,39 @@ def open_remote_file_download(
     vm_name: str,
     remote_path: str,
     local_name: Optional[str],
+    pool_owner: object = "shared",
 ) -> tuple[str, str, int, Iterator[bytes]]:
     path = remote_path.strip()
     if not path:
         raise ValueError("remote_path is required")
     normalized_path = posixpath.normpath(path)
     filename = _safe_local_name(normalized_path, local_name)
-
-    lease = lease_sftp_connection(site, vm_name)
-    _, sftp = lease.__enter__()
+    local_file = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
     try:
-        attrs = sftp.stat(normalized_path)
-        if attrs.st_mode is not None and stat.S_ISDIR(attrs.st_mode):
-            raise ValueError("remote_path must be a file")
-        remote_file = sftp.open(normalized_path, "rb")
+        with lease_sftp_connection(site, vm_name, pool_owner) as (_, sftp):
+            attrs = sftp.stat(normalized_path)
+            if attrs.st_mode is not None and stat.S_ISDIR(attrs.st_mode):
+                raise ValueError("remote_path must be a file")
+            with sftp.open(normalized_path, "rb") as remote_file:
+                while True:
+                    data = remote_file.read(DOWNLOAD_CHUNK_SIZE)
+                    if not data:
+                        break
+                    local_file.write(data)
+        local_file.seek(0)
     except Exception:
-        lease.__exit__(None, None, None)
+        local_file.close()
         raise
 
     def chunks() -> Iterator[bytes]:
         try:
             while True:
-                data = remote_file.read(DOWNLOAD_CHUNK_SIZE)
+                data = local_file.read(DOWNLOAD_CHUNK_SIZE)
                 if not data:
                     break
                 yield data
         finally:
-            remote_file.close()
-            lease.__exit__(None, None, None)
+            local_file.close()
 
     return normalized_path, filename, attrs.st_size or 0, chunks()
 
@@ -121,12 +127,13 @@ def upload_remote_file(
     remote_dir: str,
     filename: str,
     source: BinaryIO,
+    pool_owner: object = "shared",
 ) -> tuple[str, int]:
     safe_name = _safe_local_name(filename, filename)
     remote_path = _remote_join(remote_dir, safe_name)
 
     size = 0
-    with lease_sftp_connection(site, vm_name) as (_, sftp):
+    with lease_sftp_connection(site, vm_name, pool_owner) as (_, sftp):
         with sftp.open(remote_path, "wb") as remote_file:
             while True:
                 data = source.read(DOWNLOAD_CHUNK_SIZE)
@@ -138,14 +145,21 @@ def upload_remote_file(
     return remote_path, size
 
 
-def create_remote_entry(site: str, vm_name: str, parent_dir: str, name: str, kind: str) -> tuple[str, bool]:
+def create_remote_entry(
+    site: str,
+    vm_name: str,
+    parent_dir: str,
+    name: str,
+    kind: str,
+    pool_owner: object = "shared",
+) -> tuple[str, bool]:
     if kind not in ("file", "directory"):
         raise ValueError("kind must be 'file' or 'directory'")
     safe_name = _safe_local_name(name, name)
     parent = parent_dir.strip() or "."
     remote_path = _remote_join(parent, safe_name)
 
-    with lease_sftp_connection(site, vm_name) as (_, sftp):
+    with lease_sftp_connection(site, vm_name, pool_owner) as (_, sftp):
         try:
             sftp.stat(remote_path)
             raise ValueError(f"'{safe_name}' already exists")
@@ -161,24 +175,35 @@ def create_remote_entry(site: str, vm_name: str, parent_dir: str, name: str, kin
     return remote_path, kind == "directory"
 
 
-def rename_remote_path(site: str, vm_name: str, remote_path: str, new_name: str) -> str:
+def rename_remote_path(
+    site: str,
+    vm_name: str,
+    remote_path: str,
+    new_name: str,
+    pool_owner: object = "shared",
+) -> str:
     safe_name = _safe_local_name(remote_path, new_name)
     parent = posixpath.dirname(remote_path)
     new_path = _remote_join(parent, safe_name)
 
-    with lease_sftp_connection(site, vm_name) as (_, sftp):
+    with lease_sftp_connection(site, vm_name, pool_owner) as (_, sftp):
         sftp.rename(remote_path, new_path)
 
     return new_path
 
 
-def delete_remote_path(site: str, vm_name: str, remote_path: str) -> str:
+def delete_remote_path(
+    site: str,
+    vm_name: str,
+    remote_path: str,
+    pool_owner: object = "shared",
+) -> str:
     path = remote_path.strip()
     if not path:
         raise ValueError("remote_path is required")
     path = posixpath.normpath(path)
 
-    with lease_sftp_connection(site, vm_name) as (_, sftp):
+    with lease_sftp_connection(site, vm_name, pool_owner) as (_, sftp):
         attrs = sftp.lstat(path)
         mode = attrs.st_mode or 0
         is_symlink = stat.S_ISLNK(mode)

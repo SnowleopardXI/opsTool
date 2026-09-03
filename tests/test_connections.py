@@ -78,10 +78,22 @@ class SftpPoolTests(unittest.TestCase):
     def tearDown(self) -> None:
         sftp_pool.close_sftp_pool()
 
-    def test_pool_ids_round_trip_and_invalid_close_is_safe(self) -> None:
-        key = "lab\0vm1"
-        self.assertEqual(sftp_pool._key_from_pool_id(sftp_pool._pool_id(key)), key)
+    def test_invalid_pool_close_is_safe(self) -> None:
         self.assertFalse(sftp_pool.close_sftp_pool_connection("%%%"))
+
+    def test_pool_connection_closes_by_opaque_id(self) -> None:
+        key = sftp_pool._connection_key("session-hash", "lab", "vm1")
+        connection = sftp_pool.PooledSftpConnection(
+            signature=sftp_pool._vm_signature(make_vm()),
+            client=Mock(),
+        )
+        with sftp_pool._pool_lock:
+            sftp_pool._connections[key] = connection
+            sftp_pool._connection_locks[key] = sftp_pool.threading.Lock()
+
+        self.assertNotIn("session-hash", connection.id)
+        self.assertTrue(sftp_pool.close_sftp_pool_connection(connection.id))
+        self.assertNotIn(key, sftp_pool._connections)
 
     def test_pooled_connection_reuses_active_client(self) -> None:
         transport = Mock()
@@ -103,6 +115,108 @@ class SftpPoolTests(unittest.TestCase):
         with patch("server.sftp_pool.open_ssh_client", return_value=new_client):
             self.assertIs(pooled.ensure_open(make_vm()), new_client)
         old_client.close.assert_called_once_with()
+
+    def test_close_target_removes_and_closes_one_pooled_connection(self) -> None:
+        key = sftp_pool._connection_key("7", "lab", "vm1")
+        client = Mock()
+        connection = sftp_pool.PooledSftpConnection(
+            signature=sftp_pool._vm_signature(make_vm()),
+            client=client,
+        )
+        with sftp_pool._pool_lock:
+            sftp_pool._connections[key] = connection
+            sftp_pool._connection_locks[key] = sftp_pool.threading.Lock()
+
+        self.assertTrue(sftp_pool.close_sftp_pool_target("7", "lab", "vm1"))
+        client.close.assert_called_once_with()
+        self.assertFalse(sftp_pool.close_sftp_pool_target("7", "lab", "vm1"))
+
+    def test_close_target_isolated_by_pool_owner(self) -> None:
+        first_key = sftp_pool._connection_key("7", "lab", "vm1")
+        second_key = sftp_pool._connection_key("8", "lab", "vm1")
+        first = sftp_pool.PooledSftpConnection(signature=sftp_pool._vm_signature(make_vm()), client=Mock())
+        second = sftp_pool.PooledSftpConnection(signature=sftp_pool._vm_signature(make_vm()), client=Mock())
+        with sftp_pool._pool_lock:
+            sftp_pool._connections.update({first_key: first, second_key: second})
+            sftp_pool._connection_locks.update({
+                first_key: sftp_pool.threading.Lock(),
+                second_key: sftp_pool.threading.Lock(),
+            })
+
+        self.assertTrue(sftp_pool.close_sftp_pool_target("7", "lab", "vm1"))
+        self.assertNotIn(first_key, sftp_pool._connections)
+        self.assertIn(second_key, sftp_pool._connections)
+
+    def test_waiting_lease_does_not_reopen_closed_orphan(self) -> None:
+        signature = sftp_pool._vm_signature(make_vm())
+        key = sftp_pool._connection_key("7", "lab", "vm1")
+        old_client = Mock()
+        old = sftp_pool.PooledSftpConnection(signature=signature, client=old_client)
+        lock = sftp_pool.threading.Lock()
+        lock.acquire()
+        with sftp_pool._pool_lock:
+            sftp_pool._connections[key] = old
+            sftp_pool._connection_locks[key] = lock
+
+        self.assertTrue(sftp_pool.close_sftp_pool_target("7", "lab", "vm1"))
+        lock.release()
+        next_lock, replacement = sftp_pool._acquire_connection(key, signature)
+        try:
+            self.assertIsNot(replacement, old)
+            self.assertIs(sftp_pool._connections[key], replacement)
+            old_client.close.assert_called_once_with()
+        finally:
+            sftp_pool._release_connection(key, next_lock, replacement)
+
+    def test_connection_lock_can_be_released_by_streaming_thread(self) -> None:
+        signature = sftp_pool._vm_signature(make_vm())
+        key = sftp_pool._connection_key("7", "lab", "vm1")
+        connection_lock, connection = sftp_pool._acquire_connection(key, signature)
+        errors = []
+
+        def release() -> None:
+            try:
+                sftp_pool._release_connection(key, connection_lock, connection)
+            except Exception as error:
+                errors.append(error)
+
+        thread = sftp_pool.threading.Thread(target=release)
+        thread.start()
+        thread.join(timeout=1)
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(errors, [])
+        self.assertTrue(connection_lock.acquire(blocking=False))
+        connection_lock.release()
+
+    def test_idle_reaper_closes_only_expired_connections(self) -> None:
+        expired_key = sftp_pool._connection_key("7", "lab", "vm1")
+        recent_key = sftp_pool._connection_key("7", "lab", "vm2")
+        expired = sftp_pool.PooledSftpConnection(
+            signature=sftp_pool._vm_signature(make_vm()),
+            client=Mock(),
+            last_used=10,
+        )
+        recent = sftp_pool.PooledSftpConnection(
+            signature=sftp_pool._vm_signature(make_vm()),
+            client=Mock(),
+            last_used=80,
+        )
+        with sftp_pool._pool_lock:
+            sftp_pool._connections.update({expired_key: expired, recent_key: recent})
+            sftp_pool._connection_locks.update({
+                expired_key: sftp_pool.threading.Lock(),
+                recent_key: sftp_pool.threading.Lock(),
+            })
+
+        with (
+            patch("server.sftp_pool.monotonic", return_value=100),
+            patch("server.sftp_pool.load_ssh_config", return_value=Mock(sftp_pool_idle_seconds=60)),
+        ):
+            self.assertEqual(sftp_pool.close_idle_sftp_pool_connections(), 1)
+
+        self.assertNotIn(expired_key, sftp_pool._connections)
+        self.assertIn(recent_key, sftp_pool._connections)
 
 
 if __name__ == "__main__":

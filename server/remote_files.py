@@ -79,9 +79,10 @@ def read_remote_text_file(
     vm_name: str,
     remote_path: str,
     force_text: bool = False,
+    pool_owner: object = "shared",
 ) -> tuple[str, str, int, Optional[int], bool, bool, Optional[str], Optional[str]]:
     path = _ensure_plain_remote_path(remote_path)
-    with lease_sftp_connection(site, vm_name) as (_, sftp):
+    with lease_sftp_connection(site, vm_name, pool_owner) as (_, sftp):
         data, size, modified_at = _read_file_bytes(sftp, path)
         try:
             content = data.decode(TEXT_ENCODING)
@@ -177,18 +178,19 @@ def _save_remote_text_file_sudo(
     vm_password: Optional[str],
     path: str,
     payload: bytes,
+    pool_owner: object,
 ) -> tuple[str, Optional[str], int]:
     temp_path = f"/tmp/maintain-tool-{uuid4().hex}.tmp"
     backup_path: Optional[str] = None
 
     try:
-        with lease_sftp_connection(site, vm_name) as (_, sftp):
+        with lease_sftp_connection(site, vm_name, pool_owner) as (_, sftp):
             with sftp.open(temp_path, "wb") as temp_file:
                 temp_file.write(payload)
             with contextlib.suppress(OSError):
                 sftp.chmod(temp_path, 0o600)
 
-        with lease_ssh_client(site, vm_name) as client:
+        with lease_ssh_client(site, vm_name, pool_owner) as client:
             parent = posixpath.dirname(path)
             if parent and parent != "." and not _sudo_path_exists(client, vm_password, parent):
                 raise FileNotFoundError(parent)
@@ -213,7 +215,7 @@ def _save_remote_text_file_sudo(
         raise SudoSaveError(_manual_permission_message("Sudo save failed.")) from exc
     finally:
         with contextlib.suppress(Exception):
-            with lease_sftp_connection(site, vm_name) as (_, sftp):
+            with lease_sftp_connection(site, vm_name, pool_owner) as (_, sftp):
                 sftp.remove(temp_path)
 
     return path, backup_path, len(payload)
@@ -225,6 +227,7 @@ def save_remote_text_file(
     remote_path: str,
     content: str,
     use_sudo: bool = False,
+    pool_owner: object = "shared",
 ) -> tuple[str, Optional[str], int]:
     path = _ensure_plain_remote_path(remote_path)
     payload = content.encode(TEXT_ENCODING)
@@ -232,17 +235,23 @@ def save_remote_text_file(
     vm = config.vms[vm_name]
 
     if use_sudo:
-        return _save_remote_text_file_sudo(site, vm_name, vm.password, path, payload)
+        return _save_remote_text_file_sudo(site, vm_name, vm.password, path, payload, pool_owner)
 
-    with lease_sftp_connection(site, vm_name) as (_, sftp):
+    with lease_sftp_connection(site, vm_name, pool_owner) as (_, sftp):
         return _save_remote_text_file_sftp(sftp, path, payload)
 
 
-def diff_remote_text_files(site: str, vm_name: str, left_path: str, right_path: str) -> tuple[str, str, str]:
+def diff_remote_text_files(
+    site: str,
+    vm_name: str,
+    left_path: str,
+    right_path: str,
+    pool_owner: object = "shared",
+) -> tuple[str, str, str]:
     left = _ensure_plain_remote_path(left_path)
     right = _ensure_plain_remote_path(right_path)
 
-    with lease_sftp_connection(site, vm_name) as (_, sftp):
+    with lease_sftp_connection(site, vm_name, pool_owner) as (_, sftp):
         left_data, _, _ = _read_file_bytes(sftp, left)
         right_data, _, _ = _read_file_bytes(sftp, right)
 
@@ -258,11 +267,12 @@ def diff_remote_text_with_content(
     left_path: str,
     right_label: str,
     content: str,
+    pool_owner: object = "shared",
 ) -> tuple[str, str, str]:
     left = _ensure_plain_remote_path(left_path)
     label = right_label.strip() or "browser content"
 
-    with lease_sftp_connection(site, vm_name) as (_, sftp):
+    with lease_sftp_connection(site, vm_name, pool_owner) as (_, sftp):
         left_data, _, _ = _read_file_bytes(sftp, left)
 
     left_text = _decode_text(left_data, left)

@@ -54,6 +54,37 @@ class SftpTests(unittest.TestCase):
         self.assertEqual((path, size), ("/tmp/data.bin", 7))
         self.assertEqual(destination.getvalue(), b"payload")
 
+    def test_download_releases_remote_lease_before_streaming_local_copy(self) -> None:
+        payload = b"download payload"
+        remote_file = io.BytesIO(payload)
+        remote_file.close = Mock()  # type: ignore[method-assign]
+        fake = Mock()
+        fake.stat.return_value = SimpleNamespace(st_mode=stat.S_IFREG, st_size=len(payload))
+        fake.open.return_value.__enter__ = Mock(return_value=remote_file)
+        fake.open.return_value.__exit__ = Mock(return_value=False)
+        lease_active = False
+
+        @contextmanager
+        def tracked_lease(*_args):
+            nonlocal lease_active
+            lease_active = True
+            try:
+                yield Mock(), fake
+            finally:
+                lease_active = False
+
+        with patch("server.sftp.lease_sftp_connection", tracked_lease):
+            path, filename, size, chunks = sftp.open_remote_file_download(
+                "lab",
+                "vm1",
+                "/tmp/data.bin",
+                None,
+            )
+
+        self.assertFalse(lease_active)
+        self.assertEqual((path, filename, size), ("/tmp/data.bin", "data.bin", len(payload)))
+        self.assertEqual(b"".join(chunks), payload)
+
     def test_create_file_and_directory_use_expected_sftp_operations(self) -> None:
         fake = Mock()
         fake.stat.side_effect = IOError

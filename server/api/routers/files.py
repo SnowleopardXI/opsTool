@@ -1,6 +1,7 @@
 """SFTP browsing and remote text-file endpoints."""
 
 import asyncio
+import hashlib
 import posixpath
 import tempfile
 from typing import Dict, Union
@@ -11,6 +12,7 @@ from typing_extensions import Annotated
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
+from ... import audit
 from ...models import (
     RemoteFileContent,
     RemoteFileDiffContentRequest,
@@ -21,6 +23,7 @@ from ...models import (
     RemoteFileSaveResult,
     SftpCreateRequest,
     SftpDeleteRequest,
+    SftpDisconnectRequest,
     SftpDownloadRequest,
     SftpEntry,
     SftpListRequest,
@@ -40,12 +43,19 @@ from ...sftp import (
     rename_remote_path,
     upload_remote_file,
 )
+from ...sftp_pool import close_sftp_pool_target
 from ..audit_context import set_audit_target
 from ..dependencies import require_remote_access
 from ..tags import FILES
 
 
 router = APIRouter(tags=[FILES])
+
+
+def _sftp_pool_owner(request: Request, site: str) -> str:
+    require_remote_access(request, site)
+    token = request.cookies.get(audit.session_cookie_name(), "")
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 @router.post(
@@ -89,13 +99,28 @@ async def sftp_list(
         vm=request.vm,
         file_path=request.path,
     )
-    require_remote_access(http_request, request.site)
+    pool_owner = _sftp_pool_owner(http_request, request.site)
     try:
-        return await asyncio.to_thread(list_remote_path, request.site, request.vm, request.path)
+        return await asyncio.to_thread(list_remote_path, request.site, request.vm, request.path, pool_owner)
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/api/sftp/disconnect", summary="Close the pooled SFTP/SSH connection for one VM")
+def sftp_disconnect(
+    payload: SftpDisconnectRequest,
+    request: Request,
+) -> dict[str, bool]:
+    set_audit_target(
+        request,
+        resource_type="connection",
+        site=payload.site,
+        vm=payload.vm,
+    )
+    pool_owner = _sftp_pool_owner(request, payload.site)
+    return {"closed": close_sftp_pool_target(pool_owner, payload.site, payload.vm)}
 
 
 @router.post(
@@ -123,13 +148,14 @@ def sftp_download(
         vm=request.vm,
         file_path=request.remote_path,
     )
-    require_remote_access(http_request, request.site)
+    pool_owner = _sftp_pool_owner(http_request, request.site)
     try:
         normalized_path, filename, size, chunks = open_remote_file_download(
             request.site,
             request.vm,
             request.remote_path,
             request.local_name,
+            pool_owner,
         )
         set_audit_target(http_request, file_path=normalized_path)
     except (FileNotFoundError, KeyError) as exc:
@@ -175,13 +201,21 @@ async def sftp_upload(
         vm=vm,
         file_path=requested_path,
     )
-    require_remote_access(request, site)
+    pool_owner = _sftp_pool_owner(request, site)
     source = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
     try:
         async for chunk in request.stream():
             source.write(chunk)
         source.seek(0)
-        remote_path, size = await asyncio.to_thread(upload_remote_file, site, vm, remote_dir, filename, source)
+        remote_path, size = await asyncio.to_thread(
+            upload_remote_file,
+            site,
+            vm,
+            remote_dir,
+            filename,
+            source,
+            pool_owner,
+        )
         set_audit_target(request, file_path=remote_path)
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -208,7 +242,7 @@ async def sftp_create(
         vm=payload.vm,
         file_path=requested_path,
     )
-    require_remote_access(request, payload.site)
+    pool_owner = _sftp_pool_owner(request, payload.site)
     try:
         remote_path, is_dir = await asyncio.to_thread(
             create_remote_entry,
@@ -217,6 +251,7 @@ async def sftp_create(
             payload.parent_dir,
             payload.name,
             payload.kind,
+            pool_owner,
         )
         set_audit_target(request, file_path=remote_path)
     except (FileNotFoundError, KeyError) as exc:
@@ -255,9 +290,9 @@ def sftp_rename(
         file_path=request.remote_path,
         secondary_file_path=requested_new_path,
     )
-    require_remote_access(http_request, request.site)
+    pool_owner = _sftp_pool_owner(http_request, request.site)
     try:
-        new_path = rename_remote_path(request.site, request.vm, request.remote_path, request.new_name)
+        new_path = rename_remote_path(request.site, request.vm, request.remote_path, request.new_name, pool_owner)
         set_audit_target(http_request, secondary_file_path=new_path)
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -294,9 +329,9 @@ def sftp_delete(
         vm=request.vm,
         file_path=request.remote_path,
     )
-    require_remote_access(http_request, request.site)
+    pool_owner = _sftp_pool_owner(http_request, request.site)
     try:
-        deleted_path = delete_remote_path(request.site, request.vm, request.remote_path)
+        deleted_path = delete_remote_path(request.site, request.vm, request.remote_path, pool_owner)
         set_audit_target(http_request, file_path=deleted_path)
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -341,7 +376,7 @@ async def remote_file_read(
         vm=request.vm,
         file_path=request.remote_path,
     )
-    require_remote_access(http_request, request.site)
+    pool_owner = _sftp_pool_owner(http_request, request.site)
     try:
         path, content, size, modified_at, is_utf8, requires_confirmation, preview_bytes_hex, preview_text = await asyncio.to_thread(
             read_remote_text_file,
@@ -349,6 +384,7 @@ async def remote_file_read(
             request.vm,
             request.remote_path,
             request.force_text,
+            pool_owner,
         )
         set_audit_target(http_request, file_path=path)
     except (FileNotFoundError, KeyError) as exc:
@@ -399,7 +435,7 @@ async def remote_file_save(
         vm=request.vm,
         file_path=request.remote_path,
     )
-    require_remote_access(http_request, request.site)
+    pool_owner = _sftp_pool_owner(http_request, request.site)
     try:
         path, backup_path, size = await asyncio.to_thread(
             save_remote_text_file,
@@ -408,6 +444,7 @@ async def remote_file_save(
             request.remote_path,
             request.content,
             request.use_sudo,
+            pool_owner,
         )
         set_audit_target(http_request, file_path=path, secondary_file_path=backup_path)
     except (FileNotFoundError, KeyError) as exc:
@@ -450,7 +487,7 @@ async def remote_file_diff(
         file_path=request.left_path,
         secondary_file_path=request.right_path,
     )
-    require_remote_access(http_request, request.site)
+    pool_owner = _sftp_pool_owner(http_request, request.site)
     try:
         left_path, right_path, diff = await asyncio.to_thread(
             diff_remote_text_files,
@@ -458,6 +495,7 @@ async def remote_file_diff(
             request.vm,
             request.left_path,
             request.right_path,
+            pool_owner,
         )
         set_audit_target(http_request, file_path=left_path, secondary_file_path=right_path)
     except (FileNotFoundError, KeyError) as exc:
@@ -499,7 +537,7 @@ async def remote_file_diff_content(
         vm=request.vm,
         file_path=request.left_path,
     )
-    require_remote_access(http_request, request.site)
+    pool_owner = _sftp_pool_owner(http_request, request.site)
     try:
         left_path, right_path, diff = await asyncio.to_thread(
             diff_remote_text_with_content,
@@ -508,6 +546,7 @@ async def remote_file_diff_content(
             request.left_path,
             request.right_label,
             request.content,
+            pool_owner,
         )
         set_audit_target(http_request, file_path=left_path)
     except (FileNotFoundError, KeyError) as exc:
