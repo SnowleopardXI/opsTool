@@ -34,6 +34,8 @@ interface DialogRequest {
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
+  confirmDelaySeconds?: number;
+  confirmTone?: "default" | "action";
 }
 
 interface DialogResult {
@@ -103,6 +105,22 @@ const DIALOG_CSS = `
   border-color: #dc3545;
   color: #ffffff;
 }
+.mt-dialog-actions button.mt-dialog-action {
+  background: var(--run-action, #c2410c);
+  border-color: var(--run-action, #c2410c);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--run-action, #c2410c) 22%, transparent);
+  color: #ffffff;
+  font-weight: 750;
+}
+.mt-dialog-actions button.mt-dialog-action:hover:not(:disabled) {
+  background: var(--run-action-hover, #9a3412);
+  border-color: var(--run-action-hover, #9a3412);
+}
+.mt-dialog-actions button.mt-dialog-action:disabled {
+  background: color-mix(in srgb, var(--run-action, #c2410c) 68%, var(--button-bg, #ffffff));
+  border-color: color-mix(in srgb, var(--run-action, #c2410c) 68%, var(--button-bg, #ffffff));
+  color: #ffffff;
+}
 .mt-dialog :where(button, input):focus {
   outline: none;
 }
@@ -114,19 +132,39 @@ const DIALOG_CSS = `
 
 function DialogView({ request, onClose }: { request: DialogRequest; onClose: (result: DialogResult) => void }) {
   const [value, setValue] = useState(request.defaultValue ?? "");
+  const [remainingSeconds, setRemainingSeconds] = useState(Math.max(0, Math.ceil(request.confirmDelaySeconds ?? 0)));
   const inputRef = useRef<HTMLInputElement | null>(null);
   const confirmRef = useRef<HTMLButtonElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const confirmReady = remainingSeconds === 0;
 
   useEffect(() => {
     if (request.kind === "prompt") {
       inputRef.current?.focus();
       inputRef.current?.select();
+    } else if ((request.confirmDelaySeconds ?? 0) > 0) {
+      cancelRef.current?.focus();
     } else {
       confirmRef.current?.focus();
     }
-  }, [request.kind]);
+  }, [request.kind, request.confirmDelaySeconds]);
+
+  useEffect(() => {
+    if ((request.confirmDelaySeconds ?? 0) <= 0) return;
+    const timer = window.setInterval(() => {
+      setRemainingSeconds((current) => {
+        if (current <= 1) {
+          window.clearInterval(timer);
+          return 0;
+        }
+        return current - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [request.confirmDelaySeconds]);
 
   function confirm() {
+    if (!confirmReady) return;
     onClose({ confirmed: true, value });
   }
 
@@ -168,17 +206,19 @@ function DialogView({ request, onClose }: { request: DialogRequest; onClose: (re
         ) : null}
         <div className="mt-dialog-actions">
           {request.kind !== "alert" ? (
-            <button type="button" onClick={cancel}>
+            <button ref={cancelRef} type="button" onClick={cancel}>
               {request.cancelLabel ?? "Cancel"}
             </button>
           ) : null}
           <button
             ref={confirmRef}
             type="button"
-            className={request.danger ? "mt-dialog-danger" : "mt-dialog-primary"}
+            className={request.danger ? "mt-dialog-danger" : request.confirmTone === "action" ? "mt-dialog-action" : "mt-dialog-primary"}
+            disabled={!confirmReady}
             onClick={confirm}
+            aria-live={remainingSeconds > 0 ? "polite" : undefined}
           >
-            {request.confirmLabel ?? "OK"}
+            {request.confirmLabel ?? "OK"}{remainingSeconds > 0 ? ` (${remainingSeconds}s)` : ""}
           </button>
         </div>
       </section>
@@ -222,6 +262,8 @@ export interface AlertOptions {
 export interface ConfirmOptions extends AlertOptions {
   cancelLabel?: string;
   danger?: boolean;
+  confirmDelaySeconds?: number;
+  confirmTone?: "default" | "action";
 }
 
 export interface PromptOptions extends ConfirmOptions {
@@ -244,6 +286,8 @@ export async function showConfirm(message: string, options: ConfirmOptions = {})
       confirmLabel: options.confirmLabel,
       cancelLabel: options.cancelLabel,
       danger: options.danger,
+      confirmDelaySeconds: options.confirmDelaySeconds,
+      confirmTone: options.confirmTone,
     },
     options.targetWindow,
   );

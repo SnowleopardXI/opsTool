@@ -26,7 +26,7 @@ import { Terminal } from "@xterm/xterm";
 import xtermStyles from "@xterm/xterm/css/xterm.css?inline";
 
 import { actionVariableValuesKey, resolveActionVariableValues } from "../actionConfig";
-import { actionRunConfirmationMessage } from "../actionRunConfirmation";
+import { ACTION_RUN_CONFIRM_DELAY_SECONDS, actionRunConfirmationMessage } from "../actionRunConfirmation";
 import { executionSocket, serviceShellSocket, vmShellSocket } from "../api";
 import type { Selection, SiteConfig } from "../types";
 import { ActionRunnerPanel, consoleStateText, type ConsoleState } from "./ActionRunnerPanel";
@@ -809,6 +809,8 @@ export function ActionRunner({
       {
         title: "Confirm action execution",
         confirmLabel: "Run Action",
+        confirmDelaySeconds: ACTION_RUN_CONFIRM_DELAY_SECONDS,
+        confirmTone: "action",
       },
     );
     setConfirmingRun(false);

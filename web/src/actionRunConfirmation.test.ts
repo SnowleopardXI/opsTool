@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { actionRunConfirmationMessage } from "./actionRunConfirmation";
+import { ACTION_RUN_CONFIRM_DELAY_SECONDS, actionRunConfirmationMessage } from "./actionRunConfirmation";
 
 describe("action run confirmation", () => {
+  it("requires a three-second safety delay", () => {
+    expect(ACTION_RUN_CONFIRM_DELAY_SECONDS).toBe(3);
+  });
+
   it("identifies the action and its site, VM, and service", () => {
     expect(
       actionRunConfirmationMessage({ site: "prod-cn", vm: "web-01", service: "api", action: "restart" }),

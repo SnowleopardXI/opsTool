@@ -5,6 +5,8 @@ export interface ActionRunTarget {
   action: string;
 }
 
+export const ACTION_RUN_CONFIRM_DELAY_SECONDS = 3;
+
 export function actionRunConfirmationMessage(target: ActionRunTarget) {
   return [
     `Run action "${target.action}" on this target?`,
