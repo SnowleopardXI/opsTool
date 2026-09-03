@@ -21,6 +21,13 @@ class ExecutorTests(unittest.TestCase):
         self.assertIn("cd '/srv/my app'", command)
         self.assertIn("bash -lc", command)
 
+    def test_build_command_wraps_location_and_action_in_sudo(self) -> None:
+        command = executor._build_command("/srv/my app", "systemctl restart api", use_sudo=True)
+        self.assertTrue(command.startswith("sudo -S -- sh -c "))
+        self.assertIn("cd", command)
+        self.assertIn("/srv/my app", command)
+        self.assertIn("systemctl restart api", command)
+
     def test_shared_action_uses_saved_script_body(self) -> None:
         scripts = ScriptsConfig(scripts=[SharedScript(id="restart", name="Restart", body="systemctl restart api")])
         with patch("server.executor.load_scripts", return_value=scripts):

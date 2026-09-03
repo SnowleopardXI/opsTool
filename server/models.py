@@ -239,7 +239,7 @@ class HealthCheckConfig(BaseModel):
 
 class ServiceConfig(BaseModel):
     location: str = Field(default=".", description="Remote working directory for actions")
-    use_sudo: bool = Field(default=False, description="Save remote files through sudo")
+    use_sudo: bool = Field(default=False, description="Run actions and save remote files through sudo")
     health_check: Optional[HealthCheckConfig] = None
     actions: Dict[str, Union[str, ActionConfig]] = Field(default_factory=dict)
 

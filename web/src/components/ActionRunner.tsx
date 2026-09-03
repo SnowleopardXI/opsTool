@@ -105,10 +105,11 @@ function terminalSection(title: string) {
   return `\r\n${TERMINAL_DIVIDER}\r\n${title}\r\n${TERMINAL_DIVIDER}\r\n`;
 }
 
-function formatActionCommandBlock(location: unknown, script: unknown) {
+function formatActionCommandBlock(location: unknown, script: unknown, useSudo: unknown = false) {
   const workingDirectory = typeof location === "string" && location.trim() ? location : ".";
   const commandText = typeof script === "string" && script.trim() ? script : "(empty action script)";
-  return `${terminalSection("ACTION COMMAND DEFINED IN CONFIG")}Working directory: ${workingDirectory}\r\n\r\n${normalizeTerminalLineEndings(commandText)}\r\n${terminalSection("SCRIPT OUTPUT STARTS BELOW")}`;
+  const executionMode = useSudo === true ? "sudo" : "SSH user";
+  return `${terminalSection("ACTION COMMAND DEFINED IN CONFIG")}Working directory: ${workingDirectory}\r\nExecution mode: ${executionMode}\r\n\r\n${normalizeTerminalLineEndings(commandText)}\r\n${terminalSection("SCRIPT OUTPUT STARTS BELOW")}`;
 }
 
 function formatExitBlock(code: unknown) {
@@ -771,7 +772,7 @@ export function ActionRunner({
       if (message.type === "stdout" || message.type === "stderr") {
         writeTerminal(message.data, session);
       } else if (message.type === "command") {
-        writeTerminal(formatActionCommandBlock(message.location, message.script), session);
+        writeTerminal(formatActionCommandBlock(message.location, message.script, message.use_sudo), session);
       } else if (message.type === "meta") {
         writeTerminal(`\r\n[meta] ${message.message}\r\n`, session);
       } else if (message.type === "error") {

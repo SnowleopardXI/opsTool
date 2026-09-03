@@ -1,4 +1,4 @@
-import { type FormEvent, lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { type FormEvent, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   AUTH_REQUIRED_EVENT,
@@ -18,6 +18,7 @@ import {
   vmShellSocket,
 } from "../../web/src/api";
 import { actionVariableValuesKey, getActionVariables, resolveActionVariableValues } from "../../web/src/actionConfig";
+import { ACTION_RUN_CONFIRM_DELAY_SECONDS } from "../../web/src/actionRunConfirmation";
 import { summarizeVmHealth, type HealthDisplayStatus, type ServiceHealthDisplay, type VMHealthDisplay } from "../../web/src/health";
 import type {
   ActionValue,
@@ -36,6 +37,7 @@ import {
   openConsoleSession,
 } from "./consoleWorkspace";
 import { releaseActiveConnections } from "./connectionCleanup";
+import { buildSidebarTree, UNTAGGED_SIDEBAR_GROUP } from "./sidebarTree";
 const LazyAccessManagement = lazy(() =>
   import("./components/AccessManagement").then((module) => ({ default: module.AccessManagement })),
 );
@@ -222,10 +224,16 @@ export function OperationsConsole() {
         item.variables,
       ])));
       setVersionInfo(version);
-      setExpandedSites((current) => Object.keys(combined.configs).reduce((next, site, index) => ({
-        ...next,
-        [site]: current[site] ?? index === 0,
-      }), {}));
+      setExpandedSites((current) => {
+        const next = { ...current };
+        buildSidebarTree(combined.configs).forEach((group, groupIndex) => {
+          next[`tag:${group.tag}`] ??= true;
+          group.sites.forEach(({ config }, siteIndex) => {
+            next[`site:${config.site}`] ??= groupIndex === 0 && siteIndex === 0;
+          });
+        });
+        return next;
+      });
       setUser(currentUser);
     } catch (reason) {
       setData({ configs: {}, scripts: { scripts: [] } });
@@ -276,6 +284,8 @@ export function OperationsConsole() {
     });
   }, [search, statusFilter, vmRows]);
 
+  const sidebarGroups = useMemo(() => buildSidebarTree(data.configs, search), [data.configs, search]);
+
   const selectedConfig = selection.site ? data.configs[selection.site] : undefined;
   const selectedVm = selection.vm ? selectedConfig?.vms[selection.vm] : undefined;
   const selectedRemoteAccess = Boolean(user && selectedConfig && canRemoteAccess(user, selectedConfig.site));
@@ -293,6 +303,40 @@ export function OperationsConsole() {
     setVmTab(tab);
     setSelectedAction(null);
     setShellTarget("vm");
+  }
+
+  function openService(site: string, vm: string, service: string) {
+    const sameTarget =
+      workspace === "vm" &&
+      vmTab === "services" &&
+      selection.site === site &&
+      selection.vm === vm &&
+      selectedAction === null &&
+      shellTarget === service;
+    if (editorDirty && !sameTarget && !confirmDiscard()) return;
+    setEditorDirty(false);
+    setSelection({ site, vm, service });
+    setWorkspace("vm");
+    setVmTab("services");
+    setSelectedAction(null);
+    setShellTarget(service);
+  }
+
+  function openAction(site: string, vm: string, service: string, action: string) {
+    const sameTarget =
+      workspace === "vm" &&
+      vmTab === "services" &&
+      selection.site === site &&
+      selection.vm === vm &&
+      selectedAction?.service === service &&
+      selectedAction.action === action;
+    if (editorDirty && !sameTarget && !confirmDiscard()) return;
+    setEditorDirty(false);
+    setSelection({ site, vm, service, action });
+    setWorkspace("vm");
+    setVmTab("services");
+    setSelectedAction({ site, vm, service, action });
+    setShellTarget(service);
   }
 
   async function checkSite(site: string) {
@@ -345,7 +389,11 @@ export function OperationsConsole() {
     try {
       const created = await createConfig({ site: site.trim(), tag: "", vms: {} });
       setData((current) => ({ ...current, configs: { ...current.configs, [created.site]: created } }));
-      setExpandedSites((current) => ({ ...current, [created.site]: true }));
+      setExpandedSites((current) => ({
+        ...current,
+        [`tag:${created.tag.trim() || UNTAGGED_SIDEBAR_GROUP}`]: true,
+        [`site:${created.site}`]: true,
+      }));
     } catch (reason) {
       setError(errorMessage(reason));
     }
@@ -462,20 +510,68 @@ export function OperationsConsole() {
           {checkingCount > 0 && <button type="button" className={statusFilter === "checking" ? "status-nav active" : "status-nav"} onClick={() => { if (!confirmDiscard()) return; setEditorDirty(false); setStatusFilter("checking"); setWorkspace("dashboard"); }}><span><i className="status-dot checking" />检查中</span><strong>{checkingCount}</strong></button>}
         </div>
         <div className="sidebar-section vm-tree-section">
-          <div className="sidebar-label"><span>VM 分组</span><span>{Object.keys(data.configs).length}</span></div>
-          <div className="sidebar-search"><span>⌕</span><input aria-label="搜索 VM" placeholder="搜索 VM / IP" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
+          <div className="sidebar-label"><span>TAG 资源树</span><span>{Object.keys(data.configs).length}</span></div>
+          <div className="sidebar-search"><span>⌕</span><input aria-label="搜索资源" placeholder="搜索 VM / 服务 / 动作" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
           <div className="vm-tree">
-            {Object.values(data.configs).map((config) => {
-              const rows = vmRows.filter((row) => row.site === config.site && (!search.trim() || [row.name, row.vm.ip].some((value) => value.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))));
-              const expanded = expandedSites[config.site] ?? false;
-              return <div className="tree-group" key={config.site}>
-                <button className="tree-group-header" type="button" onClick={() => setExpandedSites((current) => ({ ...current, [config.site]: !expanded }))}><span><i>{expanded ? "▾" : "▸"}</i><strong>{config.site}</strong>{config.tag && <small>{config.tag}</small>}</span><b>{Object.keys(config.vms).length}</b></button>
-                {expanded && <div className="tree-vms">
-                  {rows.map((row) => <button className={selection.site === row.site && selection.vm === row.name ? "tree-vm active" : "tree-vm"} type="button" key={row.name} onClick={() => openVm(row.site, row.name)} title={row.statusTitle}><span><i className={`status-dot ${row.status}`} />{row.name}</span><small>{statusText[row.status]}</small></button>)}
-                  {rows.length === 0 && <span className="tree-empty">没有匹配的 VM</span>}
+            {sidebarGroups.map((group) => {
+              const tagKey = `tag:${group.tag}`;
+              const tagExpanded = search.trim() ? true : expandedSites[tagKey] ?? true;
+              return <div className="tree-tag-group" key={group.tag}>
+                <button className="tree-tag-header" type="button" onClick={() => setExpandedSites((current) => ({ ...current, [tagKey]: !tagExpanded }))}>
+                  <span><i>{tagExpanded ? "▾" : "▸"}</i><strong>{group.tag}</strong></span><b>{group.sites.length}</b>
+                </button>
+                {tagExpanded && <div className="tree-sites">
+                  {group.sites.map(({ config, vms }) => {
+                    const siteKey = `site:${config.site}`;
+                    const siteExpanded = search.trim() ? true : expandedSites[siteKey] ?? false;
+                    return <div className="tree-group" key={config.site}>
+                      <button className="tree-group-header" type="button" onClick={() => setExpandedSites((current) => ({ ...current, [siteKey]: !siteExpanded }))}>
+                        <span><i>{siteExpanded ? "▾" : "▸"}</i><strong>{config.site}</strong></span><b>{Object.keys(config.vms).length}</b>
+                      </button>
+                      {siteExpanded && <div className="tree-vms">
+                        {vms.map(({ name: vmName, vm, services }) => {
+                          const row = vmRows.find((item) => item.site === config.site && item.name === vmName);
+                          const vmTreeKey = `vm:${config.site}/${vmName}`;
+                          const vmExpanded = search.trim() ? true : expandedSites[vmTreeKey] ?? false;
+                          const vmActive = selection.site === config.site && selection.vm === vmName && !selectedAction;
+                          return <div className="tree-resource-node" key={vmName}>
+                            <div className={vmActive ? "tree-resource-row vm active" : "tree-resource-row vm"}>
+                              <button className="tree-node-toggle" type="button" aria-label={`${vmExpanded ? "收起" : "展开"} ${vmName}`} onClick={() => setExpandedSites((current) => ({ ...current, [vmTreeKey]: !vmExpanded }))}>{vmExpanded ? "▾" : "▸"}</button>
+                              <button className="tree-node-main" type="button" onClick={() => openVm(config.site, vmName)} title={row?.statusTitle}>
+                                <span><i className={`status-dot ${row?.status ?? "unknown"}`} />{vmName}</span><small>{statusText[row?.status ?? "unknown"]}</small>
+                              </button>
+                            </div>
+                            {vmExpanded && <div className="tree-services">
+                              {services.map(({ name: serviceName, service, actions }) => {
+                                const serviceTreeKey = `service:${config.site}/${vmName}/${serviceName}`;
+                                const serviceExpanded = search.trim() ? true : expandedSites[serviceTreeKey] ?? false;
+                                const serviceActive = selection.site === config.site && selection.vm === vmName && selection.service === serviceName && !selectedAction;
+                                return <div className="tree-resource-node" key={serviceName}>
+                                  <div className={serviceActive ? "tree-resource-row service active" : "tree-resource-row service"}>
+                                    <button className="tree-node-toggle" type="button" aria-label={`${serviceExpanded ? "收起" : "展开"} ${serviceName}`} onClick={() => setExpandedSites((current) => ({ ...current, [serviceTreeKey]: !serviceExpanded }))}>{serviceExpanded ? "▾" : "▸"}</button>
+                                    <button className="tree-node-main" type="button" onClick={() => openService(config.site, vmName, serviceName)}><span>{serviceName}</span><small>{service.use_sudo ? `sudo · ${actions.length}` : actions.length}</small></button>
+                                  </div>
+                                  {serviceExpanded && <div className="tree-actions">
+                                    {actions.map((actionName) => {
+                                      const actionActive = selectedAction?.site === config.site && selectedAction.vm === vmName && selectedAction.service === serviceName && selectedAction.action === actionName;
+                                      return <button className={actionActive ? "tree-action active" : "tree-action"} type="button" key={actionName} onClick={() => openAction(config.site, vmName, serviceName, actionName)}><span aria-hidden>▶</span>{actionName}</button>;
+                                    })}
+                                    {actions.length === 0 && <span className="tree-empty">没有动作</span>}
+                                  </div>}
+                                </div>;
+                              })}
+                              {services.length === 0 && <span className="tree-empty">没有服务</span>}
+                            </div>}
+                          </div>;
+                        })}
+                        {vms.length === 0 && <span className="tree-empty">没有匹配的 VM</span>}
+                      </div>}
+                    </div>;
+                  })}
                 </div>}
               </div>;
             })}
+            {sidebarGroups.length === 0 && <span className="tree-empty">没有匹配的资源</span>}
           </div>
         </div>
         <div className="sidebar-system">
@@ -684,8 +780,73 @@ interface VmWorkspaceProps {
   theme: ThemeMode;
 }
 
+interface ActionExecutionDialogProps {
+  action: string;
+  target: string;
+  useSudo: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}
+
+function ActionExecutionDialog({ action, target, useSudo, onCancel, onConfirm }: ActionExecutionDialogProps) {
+  const [remainingSeconds, setRemainingSeconds] = useState(ACTION_RUN_CONFIRM_DELAY_SECONDS);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const ready = remainingSeconds === 0;
+
+  useEffect(() => {
+    setRemainingSeconds(ACTION_RUN_CONFIRM_DELAY_SECONDS);
+    cancelRef.current?.focus();
+    const timer = window.setInterval(() => {
+      setRemainingSeconds((current) => {
+        if (current <= 1) {
+          window.clearInterval(timer);
+          return 0;
+        }
+        return current - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [action, target]);
+
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onCancel();
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [onCancel]);
+
+  return (
+    <div className="action-confirm-backdrop" role="presentation" onMouseDown={(event) => {
+      if (event.target === event.currentTarget) onCancel();
+    }}>
+      <section className="action-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="action-confirm-title" aria-describedby="action-confirm-description">
+        <div className="action-confirm-icon" aria-hidden>!</div>
+        <div className="action-confirm-copy">
+          <span className="eyebrow danger-copy">高风险操作</span>
+          <h2 id="action-confirm-title">确定执行动作？</h2>
+          <p id="action-confirm-description">远程命令可能改变服务状态，请核对目标后再继续。</p>
+        </div>
+        <dl className="action-confirm-target">
+          <div><dt>目标</dt><dd>{target}</dd></div>
+          <div><dt>动作</dt><dd>{action}</dd></div>
+          <div><dt>权限</dt><dd>{useSudo ? "sudo（按服务配置自动提权）" : "SSH 用户权限"}</dd></div>
+        </dl>
+        <div className="action-confirm-actions">
+          <button className="button" type="button" onClick={onCancel} ref={cancelRef}>取消</button>
+          <button className="button danger-solid action-confirm-button" type="button" disabled={!ready} onClick={onConfirm} aria-live="polite">
+            {ready ? "确定执行" : `请等待 ${remainingSeconds} 秒`}
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 function VmWorkspace(props: VmWorkspaceProps) {
   const [actionLaunching, setActionLaunching] = useState(false);
+  const [actionConfirmOpen, setActionConfirmOpen] = useState(false);
+  const [actionNotice, setActionNotice] = useState("");
   const {
     user, config, vmName, vm, tab, healthByVm, healthByService, checking, canRemote, selectedAction,
     actionValues, scripts, shellTarget, saving, onTab, onCheck, onSelectAction, onActionValue, onShellTarget,
@@ -701,10 +862,13 @@ function VmWorkspace(props: VmWorkspaceProps) {
   const effectiveAction = actionDraft ?? action;
   const resolvedValues = resolveActionVariableValues(effectiveAction, actionValues[actionValueKey]);
   const defaultFilePath = shellTarget !== "vm" ? vm.services[shellTarget]?.location || "." : ".";
+  const fileService = shellTarget !== "vm" ? vm.services[shellTarget] : undefined;
 
   useEffect(() => {
     setActionDraft(action);
     setActionDraftDirty(false);
+    setActionConfirmOpen(false);
+    setActionNotice("");
     onEditorDirty(false);
   }, [actionValueKey]);
 
@@ -760,14 +924,25 @@ function VmWorkspace(props: VmWorkspaceProps) {
     onSelectAction(nextSelection);
   }
 
-  async function runSelectedAction() {
+  function requestActionRun() {
     if (!selectedAction || effectiveAction === undefined || actionLaunching) return;
     const consoleKey = `action:${actionValueKey}`;
     if (isConsoleSessionActive(consoleKey)) {
-      window.alert("该动作已经在终端工作区中准备或执行，请先查看现有虚拟标签。");
+      setActionNotice("该动作已经在终端工作区中准备或执行，请先查看现有虚拟标签。");
       return;
     }
-    if (!window.confirm(`确认执行动作？\n\n目标：${config.site} / ${vmName} / ${selectedAction.service}\n动作：${selectedAction.action}\n\n远程命令可能改变服务状态。`)) return;
+    setActionNotice("");
+    setActionConfirmOpen(true);
+  }
+
+  async function runSelectedAction() {
+    if (!selectedAction || effectiveAction === undefined || actionLaunching) return;
+    setActionConfirmOpen(false);
+    const consoleKey = `action:${actionValueKey}`;
+    if (isConsoleSessionActive(consoleKey)) {
+      setActionNotice("该动作已经在终端工作区中准备或执行，请先查看现有虚拟标签。");
+      return;
+    }
 
     const session = openConsoleSession({
       key: consoleKey,
@@ -775,11 +950,12 @@ function VmWorkspace(props: VmWorkspaceProps) {
       context: `${config.site} / ${vmName} · Action execution`,
     });
     if (!session) {
-      window.alert("浏览器阻止了终端标签页，请允许本站打开新标签页后重试。");
+      setActionNotice("浏览器阻止了终端标签页，请允许本站打开新标签页后重试。");
       return;
     }
 
     setActionLaunching(true);
+    setActionNotice("");
     try {
       if (user.is_dev && actionDraftDirty) await saveActionDraft();
       session.connect(() =>
@@ -842,14 +1018,15 @@ function VmWorkspace(props: VmWorkspaceProps) {
             <div className="panel-heading"><div><h3>服务</h3><p>服务状态只来自已配置的健康检查；操作只来自服务 actions。</p></div><span>{services.length} 个服务</span></div>
             <div className="table-wrap">
               <table>
-                <thead><tr><th>服务</th><th>状态</th><th>工作目录</th><th>动作</th><th>Shell</th></tr></thead>
+                <thead><tr><th>服务</th><th>状态</th><th>权限</th><th>工作目录</th><th>动作</th><th>Shell</th></tr></thead>
                 <tbody>
-                  {services.length === 0 ? <tr><td colSpan={5} className="empty-cell">该 VM 未配置服务</td></tr> : services.map(([serviceName, service]) => {
+                  {services.length === 0 ? <tr><td colSpan={6} className="empty-cell">该 VM 未配置服务</td></tr> : services.map(([serviceName, service]) => {
                     const health = healthByService[serviceKey(config.site, vmName, serviceName)];
                     const status = service.health_check ? health?.status ?? "unknown" : "unknown";
                     return <tr key={serviceName}>
                       <td><strong>{serviceName}</strong><small>{service.health_check ? "已配置健康检查" : "未配置健康检查"}</small></td>
                       <td><span className={`status-pill ${status}`}><i className={`status-dot ${status}`} />{statusText[status]}</span></td>
+                      <td><span className={service.use_sudo ? "permission-badge sudo" : "permission-badge"}>{service.use_sudo ? "sudo" : "普通"}</span></td>
                       <td className="monospace">{service.location || "无远程详情权限"}</td>
                       <td><div className="action-buttons">{Object.keys(service.actions).map((actionName) => <button className={selectedAction?.service === serviceName && selectedAction.action === actionName ? "action-chip active" : "action-chip"} type="button" key={actionName} onClick={() => selectActionForDrawer({ site: config.site, vm: vmName, service: serviceName, action: actionName })}>{actionName}</button>)}{Object.keys(service.actions).length === 0 && <span className="muted-text">无动作</span>}</div></td>
                       <td>{canRemote && <button className="text-button" type="button" onClick={() => { onShellTarget(serviceName); onTab("shell"); }}>进入服务目录</button>}</td>
@@ -861,7 +1038,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
           </section>
           {selectedAction && selectedService && action !== undefined && (
             <section className="action-drawer">
-              <div className="drawer-heading"><div><span className="eyebrow">动作执行</span><h3>{selectedAction.action}</h3><p>{config.site} / {vmName} / {selectedAction.service}</p></div><button className="icon-close" type="button" onClick={() => selectActionForDrawer(null)}>×</button></div>
+              <div className="drawer-heading"><div><span className="eyebrow">动作执行</span><h3>{selectedAction.action} {selectedService.use_sudo && <span className="permission-badge sudo">sudo</span>}</h3><p>{config.site} / {vmName} / {selectedAction.service}</p></div><button className="icon-close" type="button" onClick={() => selectActionForDrawer(null)}>×</button></div>
               {user.is_dev && actionDraft !== undefined && (
                 <Suspense fallback={<div className="empty-state">正在加载动作编辑器...</div>}>
                   <LazyActionEditor
@@ -881,10 +1058,11 @@ function VmWorkspace(props: VmWorkspaceProps) {
                   <span>›_</span>
                   <div><strong>外部终端工作区</strong><small>动作输出将在独立浏览器标签页中打开，并作为一个虚拟终端标签保留。</small></div>
                 </div>
-                <button className="button primary" type="button" onClick={() => void runSelectedAction()} disabled={actionLaunching}>
-                  {actionLaunching ? "正在准备..." : "确认并在终端标签页执行"}
+                <button className="button primary action-run-button" type="button" onClick={requestActionRun} disabled={actionLaunching}>
+                  {actionLaunching ? "正在准备..." : "在终端标签页执行"}
                 </button>
               </div>
+              {actionNotice && <div className="action-inline-notice" role="status">{actionNotice}</div>}
             </section>
           )}
         </div>
@@ -909,7 +1087,14 @@ function VmWorkspace(props: VmWorkspaceProps) {
       )}
       {tab === "files" && canRemote && (
         <Suspense fallback={<div className="panel empty-state">正在加载文件管理器...</div>}>
-          <LazyFileManager site={config.site} vm={vmName} initialPath={defaultFilePath} onDirtyChange={onEditorDirty} />
+          <LazyFileManager
+            site={config.site}
+            vm={vmName}
+            initialPath={defaultFilePath}
+            serviceName={shellTarget === "vm" ? undefined : shellTarget}
+            useSudo={Boolean(fileService?.use_sudo)}
+            onDirtyChange={onEditorDirty}
+          />
         </Suspense>
       )}
       {tab === "config" && (user.is_local_admin || user.is_dev) && <>
@@ -918,6 +1103,15 @@ function VmWorkspace(props: VmWorkspaceProps) {
         </Suspense>
         <div className="danger-zone"><div><strong>删除站点</strong><p>删除后端站点配置文件及其入口。</p></div><button className="button danger-text" type="button" onClick={onDeleteSite}>删除 {config.site}</button></div>
       </>}
+      {actionConfirmOpen && selectedAction && (
+        <ActionExecutionDialog
+          action={selectedAction.action}
+          target={`${config.site} / ${vmName} / ${selectedAction.service}`}
+          useSudo={Boolean(selectedService?.use_sudo)}
+          onCancel={() => setActionConfirmOpen(false)}
+          onConfirm={() => void runSelectedAction()}
+        />
+      )}
     </>
   );
 }

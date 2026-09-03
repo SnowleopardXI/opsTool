@@ -322,7 +322,7 @@ AD 用户必须由 local 管理员通过用户页面添加。创建时后端调�
 - `key`：SSH 私钥（优先，建议为 base64）
 - `putty_key`：可选 PuTTY `.ppk` 私钥（原文、base64 或文件路径，仅用于受控导出）
 - `services.<service>.location`：执行动作时先进入的目录
-- `services.<service>.use_sudo`：是否默认使用 sudo 保存远程文件
+- `services.<service>.use_sudo`：是否使用 sudo 执行该 Service 的 Action，并默认使用 sudo 保存其远程文件
 - `actions`：
   - 字符串：直接作为命令执行
   - 对象：`{ script, variables }`，支持 `{{name}}` 占位符

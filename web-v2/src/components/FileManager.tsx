@@ -25,6 +25,8 @@ interface FileManagerProps {
   site: string;
   vm: string;
   initialPath: string;
+  serviceName?: string;
+  useSudo: boolean;
   onDirtyChange: (dirty: boolean) => void;
 }
 
@@ -45,7 +47,7 @@ function sortedVisibleEntries(entries: SftpEntry[] | undefined) {
   return sortEntries(visibleEntries(entries ?? []), { key: "name", direction: "asc" });
 }
 
-export function FileManager({ site, vm, initialPath, onDirtyChange }: FileManagerProps) {
+export function FileManager({ site, vm, initialPath, serviceName, useSudo, onDirtyChange }: FileManagerProps) {
   const uploadRef = useRef<HTMLInputElement | null>(null);
   const uploadTargetRef = useRef("");
   const requestSerialRef = useRef(0);
@@ -64,7 +66,6 @@ export function FileManager({ site, vm, initialPath, onDirtyChange }: FileManage
   const [content, setContent] = useState("");
   const [originalContent, setOriginalContent] = useState("");
   const [diff, setDiff] = useState("");
-  const [useSudo, setUseSudo] = useState(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
   const busy = Boolean(busyLabel);
@@ -647,8 +648,8 @@ export function FileManager({ site, vm, initialPath, onDirtyChange }: FileManage
           </div>
           <div className="button-row">
             <label className="checkbox-control">
-              <input type="checkbox" checked={useSudo} disabled={busy} onChange={(event) => setUseSudo(event.target.checked)} />
-              sudo 保存
+              <input type="checkbox" checked={useSudo} disabled readOnly />
+              {useSudo ? "sudo 保存" : "普通权限保存"}
             </label>
             <button className="button" type="button" onClick={() => void previewDiff()} disabled={!openedPath || !dirty || busy}>
               预览差异
@@ -659,6 +660,9 @@ export function FileManager({ site, vm, initialPath, onDirtyChange }: FileManage
           </div>
         </div>
         {message && <div className="inline-message file-manager-message">{message}</div>}
+        {serviceName && <div className={useSudo ? "file-permission-note sudo" : "file-permission-note"}>
+          当前使用服务 <strong>{serviceName}</strong> 的权限策略：{useSudo ? "保存文件时自动使用 sudo" : "使用 SSH 用户权限保存"}。
+        </div>}
         <textarea
           className="file-editor"
           value={content}

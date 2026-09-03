@@ -117,8 +117,11 @@ def _build_action_script(action: Any, variables: Dict[str, str]) -> str:
     return _render_script(_action_script(action), _action_variables(action), variables)
 
 
-def _build_command(location: str, script: str) -> str:
-    return f"cd {shlex.quote(location or '.')} && bash -lc {shlex.quote(script)}"
+def _build_command(location: str, script: str, use_sudo: bool = False) -> str:
+    command = f"cd {shlex.quote(location or '.')} && bash -lc {shlex.quote(script)}"
+    if not use_sudo:
+        return command
+    return f"sudo -S -- sh -c {shlex.quote(command)}"
 
 
 def _contains_sudo_prompt(buffer: str) -> bool:
@@ -154,7 +157,8 @@ async def stream_action(
     action = service.actions[action_name]
     location = service.location or "."
     script = _build_action_script(action, variables or {})
-    command = _build_command(location, script)
+    use_sudo = bool(service.use_sudo)
+    command = _build_command(location, script, use_sudo)
     ssh_settings = load_ssh_config()
 
     loop = asyncio.get_running_loop()
@@ -205,7 +209,7 @@ async def stream_action(
         exit_code = None
         try:
             if reveal_command:
-                publish({"type": "command", "location": location, "script": script, "use_sudo": False})
+                publish({"type": "command", "location": location, "script": script, "use_sudo": use_sudo})
                 publish({"type": "meta", "message": f"connecting to {vm.user}@{vm.ip}:{vm.port}"})
             else:
                 publish({"type": "meta", "message": "action command is hidden in standard mode"})

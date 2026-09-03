@@ -323,11 +323,13 @@ function writeMessage(session: ConsoleSession, raw: string) {
       code?: number | string;
       location?: string;
       script?: string;
+      use_sudo?: boolean;
     };
     if (message.type === "stdout" || message.type === "stderr") {
       session.terminal.write(message.data ?? "");
     } else if (message.type === "command") {
       session.terminal.writeln(`\r\n\x1b[36m[working directory] ${message.location || "."}\x1b[0m`);
+      session.terminal.writeln(`\x1b[36m[execution mode] ${message.use_sudo ? "sudo" : "SSH user"}\x1b[0m`);
       session.terminal.writeln(message.script || "");
       session.terminal.writeln("\x1b[36m[output]\x1b[0m");
     } else if (message.type === "meta") {
