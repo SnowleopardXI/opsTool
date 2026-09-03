@@ -66,6 +66,7 @@ class ApiDependencyTests(unittest.TestCase):
     def test_public_config_redacts_secrets_scripts_and_remote_paths(self) -> None:
         config = SiteConfig(
             site="lab",
+            tag="Production",
             vms={
                 "vm1": VMConfig(
                     ip="10.0.0.1",
@@ -84,6 +85,7 @@ class ApiDependencyTests(unittest.TestCase):
             },
         )
         public = dependencies.public_config(config)
+        self.assertEqual(public.tag, "Production")
         vm = public.vms["vm1"]
         self.assertEqual((vm.ip, vm.user, vm.password, vm.key), ("", "", None, None))
         self.assertEqual(vm.services["api"].location, "")

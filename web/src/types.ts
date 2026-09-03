@@ -137,11 +137,13 @@ export interface VMConfig {
 
 export interface SiteConfig {
   site: string;
+  tag: string;
   vms: Record<string, VMConfig>;
 }
 
 export interface ConfigSummary {
   site: string;
+  tag: string;
   vm_count: number;
   service_count: number;
   action_count: number;

@@ -22,6 +22,7 @@
  */
 import type { ConfigSummary, Selection, ServiceHealthResult, ServiceHealthStatus, SiteConfig, VMHealthResult } from "../types";
 import { healthTitle, summarizeVmHealth } from "../health";
+import { groupSiteSummariesByTag } from "../siteTags";
 
 type ServiceHealthDisplay = Omit<ServiceHealthResult, "status"> & { status: ServiceHealthStatus };
 type VMHealthDisplay = Omit<VMHealthResult, "status"> & { status: ServiceHealthStatus };
@@ -107,7 +108,14 @@ export function HomeOverview({
         </div>
       </div>
       <div className="overview-tree">
-        {summaries.map((summary) => {
+        {groupSiteSummariesByTag(summaries).map((group) => (
+          <section className="overview-tag-group" key={group.tag} aria-label={`${group.tag} sites`}>
+            <div className="overview-tag-heading">
+              <span>{group.tag}</span>
+              <small>{group.summaries.length} {group.summaries.length === 1 ? "site" : "sites"}</small>
+            </div>
+            <div className="overview-tag-sites">
+              {group.summaries.map((summary) => {
           const loaded = config?.site === summary.site;
           const siteKey = `site:${summary.site}`;
           const siteOpen = loaded && isOpen(siteKey, true);
@@ -214,7 +222,10 @@ export function HomeOverview({
               ) : null}
             </div>
           );
-        })}
+              })}
+            </div>
+          </section>
+        ))}
       </div>
     </section>
   );

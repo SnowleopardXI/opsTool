@@ -22,6 +22,7 @@
  */
 import { Command } from "cmdk";
 
+import { groupSitesByTag } from "../siteTags";
 import type { Selection, SiteConfig } from "../types";
 
 interface Props {
@@ -35,6 +36,7 @@ interface Props {
 
 export function CommandPalette({ configs, error, loading, onOpenChange, onSelect, open }: Props) {
   const sites = Object.values(configs).sort((left, right) => left.site.localeCompare(right.site));
+  const siteGroups = groupSitesByTag(sites);
   const vms = sites.flatMap((site) =>
     Object.keys(site.vms)
       .sort((left, right) => left.localeCompare(right))
@@ -78,24 +80,26 @@ export function CommandPalette({ configs, error, loading, onOpenChange, onSelect
         ) : null}
         {!loading && !error ? <Command.Empty>No matching site, VM, or service.</Command.Empty> : null}
 
-        {!loading && !error && sites.length > 0 ? (
-          <Command.Group heading="Sites">
-            {sites.map((site) => (
-              <Command.Item
-                key={`site:${site.site}`}
-                keywords={["site", site.site]}
-                onSelect={() => onSelect({ site: site.site })}
-                value={`site ${site.site}`}
-              >
-                <span className="command-kind">Site</span>
-                <span className="command-item-copy">
-                  <span className="command-item-label">{site.site}</span>
-                  <span className="command-item-path">{Object.keys(site.vms).length} VMs</span>
-                </span>
-              </Command.Item>
-            ))}
-          </Command.Group>
-        ) : null}
+        {!loading && !error && sites.length > 0
+          ? siteGroups.map((group) => (
+              <Command.Group heading={`Sites · ${group.tag}`} key={group.tag}>
+                {group.sites.map((site) => (
+                  <Command.Item
+                    key={`site:${site.site}`}
+                    keywords={["site", site.site, group.tag]}
+                    onSelect={() => onSelect({ site: site.site })}
+                    value={`site ${site.site}`}
+                  >
+                    <span className="command-kind">Site</span>
+                    <span className="command-item-copy">
+                      <span className="command-item-label">{site.site}</span>
+                      <span className="command-item-path">{Object.keys(site.vms).length} VMs</span>
+                    </span>
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            ))
+          : null}
 
         {!loading && !error && vms.length > 0 ? (
           <Command.Group heading="VMs">

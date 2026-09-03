@@ -21,6 +21,8 @@
   --primary: #0d6efd;
   --primary-hover: #0b5ed7;
   --primary-text: #ffffff;
+  --run-action: #c2410c;
+  --run-action-hover: #9a3412;
   --shadow: rgba(0, 0, 0, 0.075);
   --soft-border: #e9ecef;
   --success: #198754;
@@ -51,6 +53,8 @@
   --primary: #0d6efd;
   --primary-hover: #3d8bfd;
   --primary-text: #ffffff;
+  --run-action: #c2410c;
+  --run-action-hover: #ea580c;
   --shadow: rgba(0, 0, 0, 0.22);
   --soft-border: #343a40;
   --success: #75b798;
@@ -128,6 +132,20 @@ button.primary {
 button.primary:hover:not(:disabled) {
   background: var(--primary-hover);
   border-color: var(--primary-hover);
+}
+
+button.run-action-button {
+  background: var(--run-action);
+  border-color: var(--run-action);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--run-action) 22%, transparent);
+  color: #ffffff;
+  font-weight: 750;
+}
+
+button.run-action-button:hover:not(:disabled) {
+  background: var(--run-action-hover);
+  border-color: var(--run-action-hover);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--run-action) 28%, transparent);
 }
 
 button.danger {
@@ -1227,6 +1245,35 @@ kbd {
   gap: 4px;
 }
 
+.overview-tag-group,
+.overview-tag-sites {
+  display: grid;
+  gap: 6px;
+}
+
+.overview-tag-group + .overview-tag-group {
+  border-top: 1px solid var(--soft-border);
+  margin-top: 6px;
+  padding-top: 12px;
+}
+
+.overview-tag-heading {
+  align-items: baseline;
+  color: var(--text);
+  display: flex;
+  font-size: 13px;
+  font-weight: 750;
+  gap: 8px;
+  letter-spacing: 0.02em;
+  padding: 0 4px;
+}
+
+.overview-tag-heading small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
 .overview-tree-row {
   align-items: center;
   border: 1px solid var(--soft-border);
@@ -1512,6 +1559,17 @@ kbd {
 .summary-list {
   display: grid;
   gap: 8px;
+}
+
+.site-tag-row {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.site-tag-row .muted {
+  font-size: 12px;
 }
 
 .summary-row {

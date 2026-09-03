@@ -10,6 +10,7 @@ from server.models import (
     PostgresConfig,
     SharedScript,
     ScriptsConfig,
+    SiteConfig,
     SshRuntimeConfig,
     UserUpdateRequest,
 )
@@ -47,6 +48,12 @@ class ModelValidationTests(unittest.TestCase):
         second = ScriptsConfig()
         first.scripts.append(SharedScript(id="one", name="One", body="true"))
         self.assertEqual(second.scripts, [])
+
+    def test_site_tag_is_optional_trimmed_and_length_limited(self) -> None:
+        self.assertEqual(SiteConfig(site="legacy").tag, "")
+        self.assertEqual(SiteConfig(site="prod", tag="  Production  ").tag, "Production")
+        with self.assertRaises(ValidationError):
+            SiteConfig(site="too-long", tag="x" * 101)
 
 
 if __name__ == "__main__":

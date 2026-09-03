@@ -26,9 +26,11 @@ import { Terminal } from "@xterm/xterm";
 import xtermStyles from "@xterm/xterm/css/xterm.css?inline";
 
 import { actionVariableValuesKey, resolveActionVariableValues } from "../actionConfig";
+import { actionRunConfirmationMessage } from "../actionRunConfirmation";
 import { executionSocket, serviceShellSocket, vmShellSocket } from "../api";
 import type { Selection, SiteConfig } from "../types";
 import { ActionRunnerPanel, consoleStateText, type ConsoleState } from "./ActionRunnerPanel";
+import { showConfirm } from "./Dialog";
 
 interface Props {
   config?: SiteConfig;
@@ -151,6 +153,7 @@ export function ActionRunner({
   actionVariableValues,
   onSaveConfig,
 }: Props) {
+  const [confirmingRun, setConfirmingRun] = useState(false);
   const [savingBeforeRun, setSavingBeforeRun] = useState(false);
   const [consoleState, setConsoleState] = useState<ConsoleState>("closed");
   const [consoleMessage, setConsoleMessage] = useState("");
@@ -200,7 +203,13 @@ export function ActionRunner({
   const selectedActionRunning = Boolean(selectedContextKey && selectedSession?.state === "running");
   const activeSession = getActiveSession();
   const activeRunning = activeSession?.state === "running";
-  const runButtonText = savingBeforeRun ? "Saving..." : selectedActionRunning ? "Running" : "Run in Console";
+  const runButtonText = confirmingRun
+    ? "Confirming..."
+    : savingBeforeRun
+      ? "Saving..."
+      : selectedActionRunning
+        ? "Running"
+        : "Run in Terminal";
 
   function getActiveSession() {
     const contextKey = activeContextKeyRef.current;
@@ -787,7 +796,23 @@ export function ActionRunner({
   }
 
   async function run() {
-    if (!config || !selection.vm || !selection.service || !selection.action || selectedAction === undefined || selectedActionRunning || savingBeforeRun) return;
+    if (!config || !selection.vm || !selection.service || !selection.action || selectedAction === undefined || selectedActionRunning || confirmingRun || savingBeforeRun) return;
+
+    setConfirmingRun(true);
+    const confirmed = await showConfirm(
+      actionRunConfirmationMessage({
+        site: config.site,
+        vm: selection.vm,
+        service: selection.service,
+        action: selection.action,
+      }),
+      {
+        title: "Confirm action execution",
+        confirmLabel: "Run Action",
+      },
+    );
+    setConfirmingRun(false);
+    if (!confirmed) return;
 
     let savedConfig: SiteConfig | undefined = config;
     if (devMode) {
@@ -919,6 +944,7 @@ export function ActionRunner({
       canOpenVmShell={canOpenVmShell}
       canRemoteAccess={canRemoteAccess}
       canRun={canRun}
+      confirmingRun={confirmingRun}
       consoleMessage={consoleMessage}
       consoleState={consoleState}
       onFocusConsole={focusConsole}

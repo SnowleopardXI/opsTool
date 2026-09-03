@@ -98,6 +98,7 @@ type VMHealthDisplay = Omit<VMHealthResult, "status"> & { status: ServiceHealthS
 function newSiteConfig(site: string): SiteConfig {
   return {
     site,
+    tag: "",
     vms: {},
   };
 }

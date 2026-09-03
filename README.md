@@ -285,6 +285,7 @@ AD 用户必须由 local 管理员通过用户页面添加。创建时后端调�
 ```json
 {
   "site": "example",
+  "tag": "Production",
   "vms": {
     "vm1": {
       "ip": "127.0.0.1",
@@ -315,6 +316,7 @@ AD 用户必须由 local 管理员通过用户页面添加。创建时后端调�
 ### 字段说明
 
 - `site`：站点名，同时用于配置文件名
+- `tag`：站点分组标签；留空时前端归入 `Untagged`
 - `vms.<vm>.ip/user/port`：远程主机连接信息
 - `password`：SSH 登录密码（可选）
 - `key`：SSH 私钥（优先，建议为 base64）

@@ -21,6 +21,7 @@
  *         ♪ Miku Miku ni shite ageru ♪
  */
 import { summarizeVmHealth, type ServiceHealthDisplay } from "../health";
+import { siteTagLabel } from "../siteTags";
 import { showAlert, showPrompt } from "./Dialog";
 import type { Selection, ServiceHealthStatus, SiteConfig, VMHealthResult } from "../types";
 
@@ -104,6 +105,21 @@ export function SiteDetail({
     onRenameSite(name);
   }
 
+  async function editSiteTag() {
+    const tag = await showPrompt("Site tag (leave blank for Untagged)", currentConfig.tag, {
+      title: "Edit site tag",
+      confirmLabel: "Update tag",
+      placeholder: "For example: Production",
+    });
+    if (tag === null) return;
+    const normalizedTag = tag.trim();
+    if (normalizedTag.length > 100) {
+      void showAlert("Site tag must be 100 characters or fewer.");
+      return;
+    }
+    onChange({ ...currentConfig, tag: normalizedTag });
+  }
+
   async function renameVm(vmName: string) {
     const name = await showPrompt("New VM name", vmName);
     if (!name || name === vmName) return;
@@ -123,6 +139,9 @@ export function SiteDetail({
             <button type="button" className="small-button" onClick={renameSite}>
               Rename
             </button>
+            <button type="button" className="small-button" onClick={editSiteTag}>
+              Edit Tag
+            </button>
             <button type="button" className="small-button danger" onClick={onDeleteSite}>
               Delete
             </button>
@@ -132,6 +151,12 @@ export function SiteDetail({
             </>
           ) : null}
         </div>
+      </div>
+      <div className="site-tag-row">
+        <span className="pill" title={`Site tag: ${siteTagLabel(currentConfig.tag)}`}>
+          Tag: {siteTagLabel(currentConfig.tag)}
+        </span>
+        {devMode ? <span className="muted">Changes are applied when the site config is saved.</span> : null}
       </div>
       <div className="summary-list">
         {Object.entries(currentConfig.vms).length > 0 ? (

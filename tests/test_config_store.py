@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from server import config_store
-from server.models import AdApiConfig, ScriptsConfig, SharedScript
+from server.models import AdApiConfig, ScriptsConfig, SharedScript, SiteConfig
 from tests.factories import make_site
 
 
@@ -24,8 +24,15 @@ class ConfigStoreTests(unittest.TestCase):
         self.assertEqual(loaded.vms["vm1"].services["api"].location, "/srv/api")
         self.assertEqual(
             config_store.list_configs()[0].model_dump(),
-            {"site": "lab", "vm_count": 1, "service_count": 1, "action_count": 1},
+            {"site": "lab", "tag": "", "vm_count": 1, "service_count": 1, "action_count": 1},
         )
+
+    def test_site_tag_is_normalized_persisted_and_summarized(self) -> None:
+        config = SiteConfig.model_validate({**make_site().model_dump(), "tag": "  Production  "})
+        config_store.save_config(config)
+
+        self.assertEqual(config_store.load_config("lab").tag, "Production")
+        self.assertEqual(config_store.list_configs()[0].tag, "Production")
 
     def test_site_names_reject_path_traversal(self) -> None:
         with self.assertRaises(config_store.ConfigStoreError):

@@ -25,7 +25,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Dict, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class LocalAdminConfig(BaseModel):
@@ -256,7 +256,13 @@ class VMConfig(BaseModel):
 
 class SiteConfig(BaseModel):
     site: str
+    tag: str = Field(default="", max_length=100)
     vms: Dict[str, VMConfig] = Field(default_factory=dict)
+
+    @field_validator("tag")
+    @classmethod
+    def normalize_tag(cls, value: str) -> str:
+        return value.strip()
 
 
 class CombinedConfigsResponse(BaseModel):
@@ -280,6 +286,7 @@ class VMConnectionInfo(BaseModel):
 
 class ConfigSummary(BaseModel):
     site: str
+    tag: str = ""
     vm_count: int
     service_count: int
     action_count: int

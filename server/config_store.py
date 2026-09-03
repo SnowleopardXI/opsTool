@@ -105,6 +105,7 @@ def list_configs() -> List[ConfigSummary]:
         configs.append(
             ConfigSummary(
                 site=cfg.site,
+                tag=cfg.tag,
                 vm_count=len(cfg.vms),
                 service_count=service_count,
                 action_count=action_count,

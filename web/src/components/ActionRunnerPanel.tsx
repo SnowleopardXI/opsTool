@@ -37,6 +37,7 @@ interface ActionRunnerPanelProps {
   runButtonText: string;
   canRun: boolean;
   selectedActionRunning: boolean;
+  confirmingRun: boolean;
   savingBeforeRun: boolean;
   canRemoteAccess: boolean;
   canOpenServiceShell: boolean;
@@ -58,6 +59,7 @@ export function ActionRunnerPanel({
   runButtonText,
   canRun,
   selectedActionRunning,
+  confirmingRun,
   savingBeforeRun,
   canRemoteAccess,
   canOpenServiceShell,
@@ -77,7 +79,11 @@ export function ActionRunnerPanel({
       <p className="muted">{targetLabel}</p>
       <p className="muted">Console: {consoleStateText[consoleState]}</p>
       <div className="button-row">
-        <button className="primary" disabled={!canRun || selectedActionRunning || savingBeforeRun} onClick={onRun}>
+        <button
+          className="primary run-action-button"
+          disabled={!canRun || selectedActionRunning || confirmingRun || savingBeforeRun}
+          onClick={onRun}
+        >
           {runButtonText}
         </button>
         {canRemoteAccess ? (
