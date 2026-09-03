@@ -65,6 +65,29 @@ class ConfigStoreTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             config_store.delete_config("missing")
 
+    def test_rename_config_updates_file_and_site_value(self) -> None:
+        config_store.save_config(make_site("lab"))
+
+        renamed = config_store.rename_config("lab", "production")
+
+        self.assertEqual(renamed.site, "production")
+        self.assertEqual(config_store.load_config("production").site, "production")
+        with self.assertRaises(FileNotFoundError):
+            config_store.load_config("lab")
+
+    def test_rename_config_does_not_overwrite_existing_site(self) -> None:
+        config_store.save_config(make_site("lab"))
+        config_store.save_config(make_site("production"))
+
+        with self.assertRaisesRegex(config_store.ConfigStoreError, "already exists"):
+            config_store.rename_config("lab", "production")
+
+    def test_rename_config_rejects_case_only_change(self) -> None:
+        config_store.save_config(make_site("lab"))
+
+        with self.assertRaisesRegex(config_store.ConfigStoreError, "capitalization"):
+            config_store.rename_config("lab", "LAB")
+
 
 if __name__ == "__main__":
     unittest.main()

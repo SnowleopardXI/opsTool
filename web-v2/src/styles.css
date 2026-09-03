@@ -25,14 +25,15 @@
 html,
 body,
 #root {
-  min-height: 100%;
+  height: 100%;
+  min-height: 0;
   margin: 0;
 }
 
 body {
   min-width: 0;
   background: #f7f8fa;
-  overflow-x: hidden;
+  overflow: hidden;
 }
 
 button,
@@ -80,7 +81,9 @@ select {
 .console-layout {
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);
-  min-height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .sidebar {
@@ -88,7 +91,7 @@ select {
   color: #fff;
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  height: 100dvh;
   left: 0;
   overflow: hidden;
   position: sticky;
@@ -146,6 +149,7 @@ select {
 .status-nav,
 .tree-tag-header,
 .tree-group-header,
+.tree-site-main,
 .tree-vm,
 .tree-node-toggle,
 .tree-node-main,
@@ -322,6 +326,46 @@ select {
 
 .tree-group {
   margin-bottom: 3px;
+}
+
+.tree-site-row {
+  align-items: center;
+  border-radius: 5px;
+  color: #c7cbd4;
+  display: flex;
+  min-height: 31px;
+  padding: 2px 3px;
+}
+
+.tree-site-row:hover,
+.tree-site-row.active {
+  background: #292d39;
+  color: #fff;
+}
+
+.tree-site-row.active {
+  box-shadow: inset 2px 0 var(--primary);
+}
+
+.tree-site-main {
+  align-items: center;
+  display: flex;
+  flex: 1;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 5px 4px;
+}
+
+.tree-site-main strong {
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-site-main b {
+  color: #777f91;
+  font-size: 9px;
 }
 
 .tree-group-header {
@@ -543,7 +587,11 @@ select {
 }
 
 .main-area {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   min-width: 0;
+  overflow: hidden;
 }
 
 .top-header {
@@ -557,6 +605,7 @@ select {
   position: sticky;
   top: 0;
   z-index: 20;
+  flex: 0 0 auto;
 }
 
 .header-context,
@@ -626,9 +675,13 @@ select {
 }
 
 .workspace-content {
+  flex: 1 1 auto;
   margin: 0 auto;
   max-width: 1600px;
+  min-height: 0;
+  overflow: auto;
   padding: 20px 22px 40px;
+  width: 100%;
 }
 
 .page-heading,
@@ -1498,7 +1551,7 @@ label {
 
 .file-browser,
 .file-editor-panel {
-  height: clamp(420px, calc(100vh - 210px), 720px);
+  height: max(320px, calc(100dvh - 210px));
   min-width: 0;
 }
 
@@ -2005,8 +2058,24 @@ label {
 .scripts-grid {
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
-  min-height: 640px;
+  min-height: max(480px, calc(100dvh - 126px));
   overflow: hidden;
+}
+
+.script-editor .cm-editor {
+  height: max(360px, calc(100dvh - 250px)) !important;
+}
+
+.site-vm-panel .table-wrap {
+  max-height: max(260px, calc(100dvh - 360px));
+}
+
+.selection-column {
+  width: 58px;
+}
+
+.site-vm-panel input[type="checkbox"] {
+  min-height: 0;
 }
 
 .script-list {
@@ -2902,12 +2971,28 @@ table,
 @media (max-width: 900px) {
   .console-layout {
     display: block;
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
   }
 
   .sidebar {
     height: auto;
     max-height: 420px;
     position: static;
+  }
+
+  body {
+    overflow: auto;
+  }
+
+  .main-area {
+    display: block;
+    overflow: visible;
+  }
+
+  .workspace-content {
+    overflow: visible;
   }
 
   .vm-tree-section {
@@ -2963,6 +3048,15 @@ table,
 
   .scripts-grid {
     grid-template-columns: 1fr;
+    min-height: 0;
+  }
+
+  .script-editor .cm-editor {
+    height: min(520px, calc(100dvh - 160px)) !important;
+  }
+
+  .site-vm-panel .table-wrap {
+    max-height: none;
   }
 
   .script-list {

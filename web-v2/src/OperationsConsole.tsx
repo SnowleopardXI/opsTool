@@ -11,6 +11,7 @@ import {
   getVersion,
   login,
   logout,
+  renameConfig,
   runHealthChecks,
   runVmHealthChecks,
   saveConfig,
@@ -57,7 +58,7 @@ const LazyActionEditor = lazy(() =>
   import("./components/ActionEditor").then((module) => ({ default: module.ActionEditor })),
 );
 
-type Workspace = "dashboard" | "vm" | "users" | "scripts" | "debug";
+type Workspace = "dashboard" | "site" | "vm" | "users" | "scripts" | "debug";
 type VmTab = "overview" | "services" | "shell" | "files" | "config";
 type StatusFilter = "all" | "problem" | HealthDisplayStatus;
 type ThemeMode = "light" | "dark";
@@ -305,6 +306,16 @@ export function OperationsConsole() {
     setShellTarget("vm");
   }
 
+  function openSite(site: string) {
+    const sameTarget = workspace === "site" && selection.site === site;
+    if (editorDirty && !sameTarget && !confirmDiscard()) return;
+    setEditorDirty(false);
+    setSelection({ site });
+    setWorkspace("site");
+    setSelectedAction(null);
+    setShellTarget("vm");
+  }
+
   function openService(site: string, vm: string, service: string) {
     const sameTarget =
       workspace === "vm" &&
@@ -368,6 +379,27 @@ export function OperationsConsole() {
     }
   }
 
+  async function checkVms(site: string, vms: string[]) {
+    if (vms.length === 0) return;
+    setChecking(`batch:${site}`);
+    setError("");
+    const failures: string[] = [];
+    try {
+      for (const vm of vms) {
+        try {
+          const response = await runVmHealthChecks(site, vm);
+          setHealthByVm((current) => ({ ...current, ...Object.fromEntries(response.vms.map((result) => [vmKey(result.site, result.vm), result])) }));
+          setHealthByService((current) => ({ ...current, ...Object.fromEntries(response.services.map((result) => [serviceKey(result.site, result.vm, result.service), result])) }));
+        } catch (reason) {
+          failures.push(`${vm}: ${errorMessage(reason)}`);
+        }
+      }
+      if (failures.length > 0) setError(`部分 VM 健康检查失败：${failures.join("；")}`);
+    } finally {
+      setChecking("");
+    }
+  }
+
   async function saveSite(nextConfig: SiteConfig) {
     setSaving(true);
     setError("");
@@ -399,6 +431,42 @@ export function OperationsConsole() {
     }
   }
 
+  async function renameSite(site: string) {
+    const newSite = window.prompt("新的站点名称", site);
+    if (!newSite?.trim() || newSite.trim() === site) return;
+    if (!window.confirm(`确认将站点 ${site} 重命名为 ${newSite.trim()}？\n\n权限组和动作变量中的站点引用也会同步更新。`)) return;
+    setSaving(true);
+    setError("");
+    try {
+      const renamed = await renameConfig(site, newSite.trim());
+      const [currentUser, storedValues] = await Promise.all([
+        getCurrentUser(),
+        getUserActionVariableValues(),
+      ]);
+      setUser(currentUser);
+      setData((current) => {
+        const { [site]: _removed, ...configs } = current.configs;
+        return { ...current, configs: { ...configs, [renamed.site]: renamed } };
+      });
+      setHealthByVm((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(`${site}/`))));
+      setHealthByService((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(`${site}/`))));
+      setActionValues(Object.fromEntries(storedValues.map((item) => [
+        actionVariableValuesKey(item.site, item.vm, item.service, item.action),
+        item.variables,
+      ])));
+      setExpandedSites((current) => {
+        const { [`site:${site}`]: wasExpanded, ...remaining } = current;
+        return { ...remaining, [`site:${renamed.site}`]: wasExpanded ?? true };
+      });
+      setSelection({ site: renamed.site });
+      setWorkspace("site");
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function removeSite(site: string) {
     if (!window.confirm(`确认删除站点 ${site} 及其配置？`)) return;
     try {
@@ -407,8 +475,12 @@ export function OperationsConsole() {
         const { [site]: _removed, ...configs } = current.configs;
         return { ...current, configs };
       });
+      setHealthByVm((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(`${site}/`))));
+      setHealthByService((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(`${site}/`))));
+      setExpandedSites((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== `site:${site}`)));
       setWorkspace("dashboard");
       setSelection({});
+      setSelectedAction(null);
     } catch (reason) {
       setError(errorMessage(reason));
     }
@@ -524,10 +596,14 @@ export function OperationsConsole() {
                   {group.sites.map(({ config, vms }) => {
                     const siteKey = `site:${config.site}`;
                     const siteExpanded = search.trim() ? true : expandedSites[siteKey] ?? false;
+                    const siteActive = workspace === "site" && selection.site === config.site;
                     return <div className="tree-group" key={config.site}>
-                      <button className="tree-group-header" type="button" onClick={() => setExpandedSites((current) => ({ ...current, [siteKey]: !siteExpanded }))}>
-                        <span><i>{siteExpanded ? "▾" : "▸"}</i><strong>{config.site}</strong></span><b>{Object.keys(config.vms).length}</b>
-                      </button>
+                      <div className={siteActive ? "tree-site-row active" : "tree-site-row"}>
+                        <button className="tree-node-toggle" type="button" aria-label={`${siteExpanded ? "收起" : "展开"} ${config.site}`} onClick={() => setExpandedSites((current) => ({ ...current, [siteKey]: !siteExpanded }))}>{siteExpanded ? "▾" : "▸"}</button>
+                        <button className="tree-site-main" type="button" onClick={() => openSite(config.site)}>
+                          <strong>{config.site}</strong><b>{Object.keys(config.vms).length}</b>
+                        </button>
+                      </div>
                       {siteExpanded && <div className="tree-vms">
                         {vms.map(({ name: vmName, vm, services }) => {
                           const row = vmRows.find((item) => item.site === config.site && item.name === vmName);
@@ -584,7 +660,7 @@ export function OperationsConsole() {
       <main className="main-area">
         <header className="top-header">
           <div className="header-context">
-            <span>{workspace === "dashboard" ? "全局资源" : workspace === "users" ? "系统管理" : workspace === "debug" ? "连接调试" : workspace === "scripts" ? "开发配置" : `${selection.site} / ${selection.vm}`}</span>
+            <span>{workspace === "dashboard" ? "全局资源" : workspace === "site" ? selection.site : workspace === "users" ? "系统管理" : workspace === "debug" ? "连接调试" : workspace === "scripts" ? "开发配置" : `${selection.site} / ${selection.vm}`}</span>
             {user.is_dev && <span className="mode-badge">DEV</span>}
           </div>
           <div className="header-actions">
@@ -623,6 +699,20 @@ export function OperationsConsole() {
             <Suspense fallback={<div className="panel empty-state">正在加载连接信息...</div>}>
               <LazyConnectionDebug />
             </Suspense>
+          )}
+          {workspace === "site" && selectedConfig && (
+            <SiteWorkspace
+              user={user}
+              config={selectedConfig}
+              rows={vmRows.filter((row) => row.site === selectedConfig.site)}
+              checking={checking}
+              saving={saving}
+              onOpenVm={openVm}
+              onCheckAll={() => checkSite(selectedConfig.site)}
+              onCheckSelected={(vms) => checkVms(selectedConfig.site, vms)}
+              onRename={() => renameSite(selectedConfig.site)}
+              onDelete={() => removeSite(selectedConfig.site)}
+            />
           )}
           {workspace === "vm" && selectedConfig && selectedVm && (
             <VmWorkspace
@@ -691,6 +781,105 @@ export function OperationsConsole() {
           </section>
         </div>
       )}
+    </div>
+  );
+}
+
+interface SiteWorkspaceProps {
+  user: AuthUser;
+  config: SiteConfig;
+  rows: VmRow[];
+  checking: string;
+  saving: boolean;
+  onOpenVm: (site: string, vm: string, tab?: VmTab) => void;
+  onCheckAll: () => Promise<void>;
+  onCheckSelected: (vms: string[]) => Promise<void>;
+  onRename: () => Promise<void>;
+  onDelete: () => Promise<void>;
+}
+
+function SiteWorkspace({
+  user,
+  config,
+  rows,
+  checking,
+  saving,
+  onOpenVm,
+  onCheckAll,
+  onCheckSelected,
+  onRename,
+  onDelete,
+}: SiteWorkspaceProps) {
+  const [selectedVms, setSelectedVms] = useState<string[]>([]);
+  const vmNames = useMemo(() => rows.map((row) => row.name), [rows]);
+  const vmNamesKey = vmNames.join("\u0000");
+  const checkingSite = checking === config.site || checking === `batch:${config.site}`;
+  const healthy = rows.filter((row) => row.status === "healthy").length;
+  const problems = rows.filter((row) => row.status === "unhealthy" || row.status === "warning").length;
+  const serviceCount = rows.reduce((total, row) => total + Object.keys(row.vm.services).length, 0);
+
+  useEffect(() => {
+    setSelectedVms((current) => current.filter((vm) => vmNames.includes(vm)));
+  }, [config.site, vmNamesKey]);
+
+  function toggleVm(vm: string) {
+    setSelectedVms((current) => current.includes(vm) ? current.filter((name) => name !== vm) : [...current, vm]);
+  }
+
+  return (
+    <div className="site-workspace">
+      <div className="page-heading">
+        <div>
+          <span className="eyebrow">站点管理</span>
+          <h1>{config.site}</h1>
+          <p>{config.tag || "未设置 TAG"} · 可查看站点资源并批量执行已配置的健康检查。</p>
+        </div>
+        <div className="button-row">
+          <button className="button" type="button" disabled={checkingSite} onClick={() => void onCheckAll()}>
+            {checking === config.site ? "全部检查中..." : "检查全部 VM"}
+          </button>
+          <button className="button primary-soft" type="button" disabled={checkingSite || selectedVms.length === 0} onClick={() => void onCheckSelected(selectedVms)}>
+            {checking === `batch:${config.site}` ? "批量检查中..." : `检查已选 (${selectedVms.length})`}
+          </button>
+          {user.is_dev && <button className="button" type="button" disabled={saving} onClick={() => void onRename()}>修改站点名</button>}
+          {user.is_dev && <button className="button danger-text" type="button" disabled={saving} onClick={() => void onDelete()}>删除站点</button>}
+        </div>
+      </div>
+
+      <div className="summary-strip">
+        <div><span>VM</span><strong>{rows.length}</strong><small>{selectedVms.length} 个已选择</small></div>
+        <div><span>健康</span><strong className="success-text">{healthy}</strong><small>最近检查结果</small></div>
+        <div><span>异常 / 警告</span><strong className="danger-copy">{problems}</strong><small>需要关注</small></div>
+        <div><span>服务</span><strong>{serviceCount}</strong><small>站点内已配置服务</small></div>
+      </div>
+
+      <section className="panel site-vm-panel">
+        <div className="table-toolbar">
+          <div><h3>站点 VM</h3><span>选择多个 VM 后可顺序执行健康检查</span></div>
+          <div className="button-row">
+            <button className="text-button" type="button" onClick={() => setSelectedVms(selectedVms.length === vmNames.length ? [] : vmNames)}>
+              {selectedVms.length === vmNames.length && vmNames.length > 0 ? "取消全选" : "选择全部"}
+            </button>
+          </div>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th className="selection-column">选择</th><th>VM</th><th>IP</th><th>状态</th><th>服务</th><th>操作</th></tr></thead>
+            <tbody>
+              {rows.length === 0 ? <tr><td colSpan={6} className="empty-cell">该站点没有 VM</td></tr> : rows.map((row) => (
+                <tr key={row.name}>
+                  <td><input type="checkbox" checked={selectedVms.includes(row.name)} onChange={() => toggleVm(row.name)} aria-label={`选择 ${row.name}`} /></td>
+                  <td><button className="table-link strong-link" type="button" onClick={() => onOpenVm(config.site, row.name)}>{row.name}</button></td>
+                  <td className="monospace">{row.vm.ip || "无远程详情权限"}</td>
+                  <td><span className={`status-pill ${row.status}`} title={row.statusTitle}><i className={`status-dot ${row.status}`} />{statusText[row.status]}</span></td>
+                  <td>{Object.keys(row.vm.services).length}</td>
+                  <td><div className="row-actions"><button className="text-button" type="button" onClick={() => onOpenVm(config.site, row.name)}>详情</button><button className="text-button" type="button" onClick={() => onOpenVm(config.site, row.name, "services")}>服务</button></div></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 }

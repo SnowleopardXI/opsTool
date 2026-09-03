@@ -971,6 +971,82 @@ def _normalize_group_sites(sites: list[str], all_sites: bool) -> list[str]:
     return sorted(normalized.values(), key=str.casefold)
 
 
+async def rename_site_references(site: str, new_site: str) -> None:
+    old_key = site.casefold()
+    new_key = new_site.casefold()
+    pool = _require_pool()
+    async with pool.acquire() as connection:
+        async with connection.transaction():
+            if old_key != new_key:
+                await connection.execute(
+                    """
+                    DELETE FROM maintain_tool_group_sites AS old_sites
+                    WHERE old_sites.site_key = $1
+                      AND EXISTS (
+                          SELECT 1
+                          FROM maintain_tool_group_sites AS new_sites
+                          WHERE new_sites.group_id = old_sites.group_id
+                            AND new_sites.site_key = $2
+                      )
+                    """,
+                    old_key,
+                    new_key,
+                )
+            await connection.execute(
+                """
+                UPDATE maintain_tool_group_sites
+                SET site = $2,
+                    site_key = $3
+                WHERE site_key = $1
+                """,
+                old_key,
+                new_site,
+                new_key,
+            )
+            if old_key != new_key:
+                await connection.execute(
+                    """
+                    DELETE FROM maintain_tool_user_action_variable_values AS old_values
+                    WHERE LOWER(old_values.site) = $1
+                      AND EXISTS (
+                          SELECT 1
+                          FROM maintain_tool_user_action_variable_values AS new_values
+                          WHERE new_values.user_id = old_values.user_id
+                            AND LOWER(new_values.site) = $2
+                            AND new_values.vm = old_values.vm
+                            AND new_values.service = old_values.service
+                            AND new_values.target_action = old_values.target_action
+                      )
+                    """,
+                    old_key,
+                    new_key,
+                )
+            await connection.execute(
+                """
+                UPDATE maintain_tool_user_action_variable_values
+                SET site = $2
+                WHERE LOWER(site) = $1
+                """,
+                old_key,
+                new_site,
+            )
+
+
+async def delete_site_references(site: str) -> None:
+    site_key = site.casefold()
+    pool = _require_pool()
+    async with pool.acquire() as connection:
+        async with connection.transaction():
+            await connection.execute(
+                "DELETE FROM maintain_tool_group_sites WHERE site_key = $1",
+                site_key,
+            )
+            await connection.execute(
+                "DELETE FROM maintain_tool_user_action_variable_values WHERE LOWER(site) = $1",
+                site_key,
+            )
+
+
 async def _replace_group_sites(
     connection: asyncpg.Connection,
     group_id: int,

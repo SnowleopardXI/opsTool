@@ -144,6 +144,28 @@ def save_config(config: SiteConfig) -> SiteConfig:
     return config
 
 
+def rename_config(site: str, new_site: str) -> SiteConfig:
+    source = _site_path(site)
+    validated_new_site = _validate_site_name(new_site)
+    if site != validated_new_site and site.casefold() == validated_new_site.casefold():
+        raise ConfigStoreError("new site name must differ by more than capitalization")
+    target = _site_path(validated_new_site)
+    if not source.exists():
+        raise FileNotFoundError(f"config for site '{site}' does not exist")
+    if target.exists():
+        raise ConfigStoreError(f"config for site '{new_site}' already exists")
+
+    config = load_config(site)
+    renamed = config.model_copy(update={"site": validated_new_site})
+    source.rename(target)
+    try:
+        save_config(renamed)
+    except Exception:
+        target.rename(source)
+        raise
+    return renamed
+
+
 def load_scripts() -> ScriptsConfig:
     ensure_config_dir()
     path = _scripts_path()

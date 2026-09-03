@@ -64,9 +64,10 @@ from .models import (
     HealthChecksResponse,
     ScriptsConfig,
     SiteConfig,
+    SiteRenameRequest,
     UserActionVariableValues,
 )
-from .sftp_pool import close_idle_sftp_pool_connections, close_sftp_pool
+from .sftp_pool import close_idle_sftp_pool_connections, close_sftp_pool, close_sftp_pool_site
 from .version import get_version_info
 
 
@@ -450,6 +451,49 @@ def put_config(
 
 
 @app.post(
+    "/api/configs/{site}/rename",
+    response_model=SiteConfig,
+    summary="Rename one site config and its permission references",
+    tags=[CONFIGS],
+)
+async def rename_config(
+    site: Annotated[str, ApiPath(min_length=1, description="Current site name")],
+    payload: SiteRenameRequest,
+    request: Request,
+) -> SiteConfig:
+    new_site = payload.new_site.strip()
+    _set_audit_target(
+        request,
+        resource_type="config",
+        site=site,
+        file_path=f"configs/sites/{site}.json",
+        secondary_file_path=f"configs/sites/{new_site}.json",
+    )
+    require_dev_user(request)
+    require_site_access(request, site)
+    if new_site == site:
+        return config_store.load_config(site)
+    try:
+        renamed = config_store.rename_config(site, new_site)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except config_store.ConfigStoreError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        await audit.rename_site_references(site, new_site)
+    except Exception:
+        try:
+            config_store.rename_config(new_site, site)
+        except Exception:
+            logger.exception("Failed to roll back site config rename from %s to %s.", new_site, site)
+        raise
+
+    close_sftp_pool_site(site)
+    return renamed
+
+
+@app.post(
     "/api/configs",
     response_model=SiteConfig,
     summary="Create a site config",
@@ -490,7 +534,7 @@ def create_config(
         }
     },
 )
-def delete_config(
+async def delete_config(
     site: Annotated[str, ApiPath(min_length=1, description="Site name")],
     request: Request,
 ) -> dict[str, str]:
@@ -498,9 +542,19 @@ def delete_config(
     require_dev_user(request)
     require_site_access(request, site)
     try:
+        deleted = config_store.load_config(site)
         config_store.delete_config(site)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    try:
+        await audit.delete_site_references(site)
+    except Exception:
+        try:
+            config_store.save_config(deleted)
+        except Exception:
+            logger.exception("Failed to restore site config %s after reference cleanup failed.", site)
+        raise
+    close_sftp_pool_site(site)
     return {"status": "deleted"}
 
 

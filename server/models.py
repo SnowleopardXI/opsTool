@@ -266,6 +266,10 @@ class SiteConfig(BaseModel):
         return value.strip()
 
 
+class SiteRenameRequest(BaseModel):
+    new_site: str
+
+
 class CombinedConfigsResponse(BaseModel):
     configs: Dict[str, SiteConfig] = Field(default_factory=dict)
     scripts: ScriptsConfig = Field(default_factory=ScriptsConfig)
