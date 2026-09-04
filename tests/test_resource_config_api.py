@@ -49,6 +49,20 @@ class ResourceConfigApiTests(unittest.IsolatedAsyncioTestCase):
         migrate.assert_awaited_once_with("lab", "vm1", "renamed")
         close_pool.assert_called_once_with("lab", "vm1")
 
+    async def test_vm_rename_migrates_jump_references_and_delete_blocks_dependents(self) -> None:
+        config_store.save_config(SiteConfig(site="lab", vms={
+            "jump": make_vm(ip="10.0.0.1"),
+            "target": make_vm(ip="10.0.0.2", jump_vm="jump"),
+        }))
+        payload = VMRenameRequest(new_vm="gateway", config=make_vm(ip="10.0.0.1"))
+        with patch.object(main.audit, "rename_vm_references", new=AsyncMock()):
+            saved = await main.rename_vm_config("lab", "jump", payload, make_request())
+        self.assertEqual(saved.vms["target"].jump_vm, "gateway")
+
+        with self.assertRaises(HTTPException) as error:
+            await main.delete_vm_config("lab", "gateway", make_request())
+        self.assertEqual(error.exception.status_code, 409)
+
     async def test_vm_and_service_create_update_and_delete(self) -> None:
         created_vm = await main.create_vm_config("lab", "vm2", make_vm(ip="10.0.0.20"), make_request())
         self.assertEqual(created_vm.vms["vm2"].ip, "10.0.0.20")

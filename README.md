@@ -299,6 +299,7 @@ AD 用户必须由 local 管理员通过用户页面添加。创建时后端调�
       "user": "root",
       "password": "password",
       "key": "base64_encoded_private_key",
+      "jump_vm": null,
       "services": {
         "service1": {
           "location": "/data/service1",
@@ -318,6 +319,10 @@ AD 用户必须由 local 管理员通过用户页面添加。创建时后端调�
   }
 }
 ```
+
+目标 VM 可将 `jump_vm` 设置为同一站点中另一台可直接连接的 VM 名称。后端会先登录跳板 VM，
+再通过 SSH `direct-tcpip` 通道连接目标 VM；Shell、动作执行、健康检查和 SFTP 均使用该链路。
+当前仅支持一层跳板，不能指向自身，也不能选择已经配置了 `jump_vm` 的 VM。
 
 ### 字段说明
 

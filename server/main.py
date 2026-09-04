@@ -136,6 +136,38 @@ def _validate_config_vm_auth(config: SiteConfig) -> None:
         _validate_resource_name(vm_name, "VM")
         _validate_vm_backend_auth(vm_name, vm)
         _validate_vm_nested_resource_names(vm)
+    _validate_vm_jump_hosts(config.vms)
+
+
+def _validate_vm_jump_hosts(vms: dict[str, VMConfig]) -> None:
+    for vm_name, vm in vms.items():
+        if not vm.jump_vm:
+            continue
+        if vm.jump_vm == vm_name:
+            raise HTTPException(status_code=400, detail=f"VM '{vm_name}' cannot use itself as an SSH jump VM.")
+        jump_vm = vms.get(vm.jump_vm)
+        if jump_vm is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"SSH jump VM '{vm.jump_vm}' for VM '{vm_name}' does not exist in this site.",
+            )
+        if jump_vm.jump_vm:
+            raise HTTPException(
+                status_code=400,
+                detail=f"SSH jump VM '{vm.jump_vm}' for VM '{vm_name}' must be directly reachable.",
+            )
+
+
+def _close_sftp_vm_dependencies(site: str, vm_names: set[str], *configs: SiteConfig) -> None:
+    affected = set(vm_names)
+    for config in configs:
+        affected.update(
+            vm_name
+            for vm_name, vm in config.vms.items()
+            if vm.jump_vm in vm_names
+        )
+    for vm_name in affected:
+        close_sftp_pool_vm(site, vm_name)
 
 
 def _validate_service_action_names(service: ServiceConfig) -> None:
@@ -587,11 +619,13 @@ async def put_config(
                 logger.exception("Failed to restore site config %s after VM reference cleanup failed.", site)
             raise
 
-        connection_fields = ("ip", "user", "port", "password", "key", "putty_key")
+        connection_fields = ("ip", "user", "port", "password", "key", "putty_key", "jump_vm")
+        changed_vms: set[str] = set()
         for vm_name, old_vm in existing.vms.items():
             new_vm = saved.vms.get(vm_name)
             if new_vm is None or any(getattr(old_vm, field) != getattr(new_vm, field) for field in connection_fields):
-                close_sftp_pool_vm(site, vm_name)
+                changed_vms.add(vm_name)
+        _close_sftp_vm_dependencies(site, changed_vms, existing, saved)
         return saved
 
 
@@ -621,7 +655,9 @@ async def create_vm_config(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         if vm in config.vms:
             raise HTTPException(status_code=409, detail=f"VM '{vm}' already exists.")
-        return config_store.save_config(config.model_copy(update={"vms": {**config.vms, vm: vm_config}}))
+        vms = {**config.vms, vm: vm_config}
+        _validate_vm_jump_hosts(vms)
+        return config_store.save_config(config.model_copy(update={"vms": vms}))
 
 
 @app.put(
@@ -650,10 +686,12 @@ async def update_vm_config(
         if old_vm is None:
             raise HTTPException(status_code=404, detail=f"VM '{vm}' does not exist.")
         updated_vm = vm_config.model_copy(update={"services": old_vm.services})
-        saved = config_store.save_config(config.model_copy(update={"vms": {**config.vms, vm: updated_vm}}))
-        connection_fields = ("ip", "user", "port", "password", "key", "putty_key")
+        vms = {**config.vms, vm: updated_vm}
+        _validate_vm_jump_hosts(vms)
+        saved = config_store.save_config(config.model_copy(update={"vms": vms}))
+        connection_fields = ("ip", "user", "port", "password", "key", "putty_key", "jump_vm")
         if any(getattr(old_vm, field) != getattr(updated_vm, field) for field in connection_fields):
-            close_sftp_pool_vm(site, vm)
+            _close_sftp_vm_dependencies(site, {vm}, config, saved)
         return saved
 
 
@@ -691,6 +729,12 @@ async def rename_vm_config(
             (new_vm if name == vm else name): (updated_vm if name == vm else value)
             for name, value in config.vms.items()
         }
+        if new_vm != vm:
+            vms = {
+                name: value.model_copy(update={"jump_vm": new_vm}) if value.jump_vm == vm else value
+                for name, value in vms.items()
+            }
+        _validate_vm_jump_hosts(vms)
         saved = config_store.save_config(config.model_copy(update={"vms": vms}))
         try:
             await audit.rename_vm_references(site, vm, new_vm)
@@ -700,7 +744,7 @@ async def rename_vm_config(
             except Exception:
                 logger.exception("Failed to restore VM %s in site %s after rename cleanup failed.", vm, site)
             raise
-        close_sftp_pool_vm(site, vm)
+        _close_sftp_vm_dependencies(site, {vm}, config, saved)
         return saved
 
 
@@ -726,6 +770,12 @@ async def delete_vm_config(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         if vm not in config.vms:
             raise HTTPException(status_code=404, detail=f"VM '{vm}' does not exist.")
+        dependent_vms = sorted(name for name, value in config.vms.items() if value.jump_vm == vm)
+        if dependent_vms:
+            raise HTTPException(
+                status_code=409,
+                detail=f"VM '{vm}' is used as an SSH jump VM by: {', '.join(dependent_vms)}.",
+            )
         vms = {name: value for name, value in config.vms.items() if name != vm}
         saved = config_store.save_config(config.model_copy(update={"vms": vms}))
         try:
@@ -736,7 +786,7 @@ async def delete_vm_config(
             except Exception:
                 logger.exception("Failed to restore VM %s in site %s after reference cleanup failed.", vm, site)
             raise
-        close_sftp_pool_vm(site, vm)
+        _close_sftp_vm_dependencies(site, {vm}, config, saved)
         return saved
 
 

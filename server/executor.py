@@ -159,6 +159,7 @@ async def stream_action(
 ) -> StreamResult:
     config = load_config(site)
     vm = config.vms[vm_name]
+    jump_vm = config.vms.get(vm.jump_vm) if vm.jump_vm else None
     service = vm.services[service_name]
     action = service.actions[action_name]
     location = service.location or "."
@@ -221,7 +222,7 @@ async def stream_action(
             else:
                 publish({"type": "meta", "message": "action command is hidden in standard mode"})
                 publish({"type": "meta", "message": "connecting to selected VM"})
-            client = open_ssh_client(vm, publish_connect_progress)
+            client = open_ssh_client(vm, publish_connect_progress, jump_vm=jump_vm)
             channel_ref["client"] = client
 
             if force_stop_event.is_set():
@@ -378,6 +379,7 @@ async def stream_service_shell(
     vm = config.vms[vm_name]
     service = vm.services[service_name]
     location = service.location or "."
+    jump_vm = config.vms.get(vm.jump_vm) if vm.jump_vm else None
 
     return await _stream_shell(
         websocket,
@@ -388,6 +390,7 @@ async def stream_service_shell(
         service_name,
         stop_event,
         owner_user_id,
+        jump_vm,
     )
 
 
@@ -400,8 +403,9 @@ async def stream_vm_shell(
 ) -> StreamResult:
     config = load_config(site)
     vm = config.vms[vm_name]
+    jump_vm = config.vms.get(vm.jump_vm) if vm.jump_vm else None
 
-    return await _stream_shell(websocket, vm, None, site, vm_name, None, stop_event, owner_user_id)
+    return await _stream_shell(websocket, vm, None, site, vm_name, None, stop_event, owner_user_id, jump_vm)
 
 
 async def _stream_shell(
@@ -413,6 +417,7 @@ async def _stream_shell(
     service_name: Optional[str],
     stop_event: Optional[threading.Event],
     owner_user_id: Optional[int],
+    jump_vm: Optional[VMConfig],
 ) -> StreamResult:
     shell_location = location or ""
     ssh_settings = load_ssh_config()
@@ -464,7 +469,7 @@ async def _stream_shell(
         shell_started = False
         try:
             publish({"type": "meta", "message": f"connecting to {vm.user}@{vm.ip}:{vm.port}"})
-            client = open_ssh_client(vm, publish_connect_progress)
+            client = open_ssh_client(vm, publish_connect_progress, jump_vm=jump_vm)
             channel_ref["client"] = client
 
             if force_stop_event.is_set():

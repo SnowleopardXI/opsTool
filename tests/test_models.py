@@ -14,6 +14,7 @@ from server.models import (
     SshRuntimeConfig,
     UserUpdateRequest,
 )
+from tests.factories import make_vm
 
 
 class ModelValidationTests(unittest.TestCase):
@@ -46,6 +47,21 @@ class ModelValidationTests(unittest.TestCase):
             SshRuntimeConfig(ssh_page_idle_timeout_seconds=0)
         with self.assertRaises(ValidationError):
             SshRuntimeConfig(ssh_page_idle_prompt_timeout_seconds=0)
+
+    def test_site_rejects_invalid_or_multi_hop_jump_vms(self) -> None:
+        with self.assertRaisesRegex(ValidationError, "does not exist"):
+            SiteConfig(site="lab", vms={"target": make_vm(jump_vm="missing")})
+        with self.assertRaisesRegex(ValidationError, "cannot use itself"):
+            SiteConfig(site="lab", vms={"target": make_vm(jump_vm="target")})
+        with self.assertRaisesRegex(ValidationError, "directly reachable"):
+            SiteConfig(
+                site="lab",
+                vms={
+                    "jump-1": make_vm(),
+                    "jump-2": make_vm(jump_vm="jump-1"),
+                    "target": make_vm(jump_vm="jump-2"),
+                },
+            )
 
     def test_mutable_defaults_are_not_shared(self) -> None:
         first = ScriptsConfig()

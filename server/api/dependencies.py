@@ -61,6 +61,7 @@ def public_config(config: SiteConfig, include_remote_details: bool = False) -> S
                 port=0,
                 password=None,
                 key=None,
+                jump_vm=vm.jump_vm,
                 health_check=HealthCheckConfig(
                     script="",
                     variables=dict(vm.health_check.variables),

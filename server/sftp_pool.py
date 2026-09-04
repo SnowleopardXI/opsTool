@@ -37,13 +37,20 @@ from .models import VMConfig
 from .ssh_client import open_ssh_client
 
 
-def _vm_signature(vm: VMConfig) -> tuple[str, str, int, Optional[str], Optional[str]]:
-    return (vm.ip, vm.user, vm.port, vm.password, vm.key)
+def _vm_signature(vm: VMConfig, jump_vm: Optional[VMConfig] = None) -> tuple[object, ...]:
+    jump_signature = None if jump_vm is None else (
+        jump_vm.ip,
+        jump_vm.user,
+        jump_vm.port,
+        jump_vm.password,
+        jump_vm.key,
+    )
+    return (vm.ip, vm.user, vm.port, vm.password, vm.key, vm.jump_vm, jump_signature)
 
 
 @dataclass
 class PooledSftpConnection:
-    signature: tuple[str, str, int, Optional[str], Optional[str]]
+    signature: tuple[object, ...]
     id: str = field(default_factory=lambda: uuid4().hex)
     client: Optional[paramiko.SSHClient] = None
     last_used: float = 0
@@ -57,26 +64,30 @@ class PooledSftpConnection:
                 pass
             self.client = None
 
-    def ensure_open(self, vm: VMConfig) -> paramiko.SSHClient:
+    def ensure_open(self, vm: VMConfig, jump_vm: Optional[VMConfig] = None) -> paramiko.SSHClient:
         if self.client is not None:
             transport = self.client.get_transport()
             if transport is None or not transport.is_active():
                 self.close()
 
         if self.client is None:
-            self.client = open_ssh_client(vm)
+            self.client = open_ssh_client(vm, jump_vm=jump_vm)
 
         self.last_used = monotonic()
         return self.client
 
-    def open_sftp(self, vm: VMConfig) -> tuple[paramiko.SSHClient, paramiko.SFTPClient]:
-        client = self.ensure_open(vm)
+    def open_sftp(
+        self,
+        vm: VMConfig,
+        jump_vm: Optional[VMConfig] = None,
+    ) -> tuple[paramiko.SSHClient, paramiko.SFTPClient]:
+        client = self.ensure_open(vm, jump_vm)
         try:
             sftp = _open_timed_sftp(client)
             return client, sftp
         except (EOFError, OSError, socket.timeout, paramiko.SSHException):
             self.close()
-            client = self.ensure_open(vm)
+            client = self.ensure_open(vm, jump_vm)
             sftp = _open_timed_sftp(client)
             return client, sftp
 
@@ -170,12 +181,13 @@ def lease_sftp_connection(
 ) -> Iterator[tuple[paramiko.SSHClient, paramiko.SFTPClient]]:
     config = load_config(site)
     vm = config.vms[vm_name]
+    jump_vm = config.vms.get(vm.jump_vm) if vm.jump_vm else None
     key = _connection_key(pool_owner, site, vm_name)
-    signature = _vm_signature(vm)
+    signature = _vm_signature(vm, jump_vm)
     connection_lock, connection = _acquire_connection(key, signature)
     sftp: Optional[paramiko.SFTPClient] = None
     try:
-        client, sftp = connection.open_sftp(vm)
+        client, sftp = connection.open_sftp(vm, jump_vm)
         yield client, sftp
     except (EOFError, OSError, socket.timeout, paramiko.SSHException) as exc:
         transport = connection.client.get_transport() if connection.client is not None else None
@@ -203,11 +215,12 @@ def lease_ssh_client(
 ) -> Iterator[paramiko.SSHClient]:
     config = load_config(site)
     vm = config.vms[vm_name]
+    jump_vm = config.vms.get(vm.jump_vm) if vm.jump_vm else None
     key = _connection_key(pool_owner, site, vm_name)
-    signature = _vm_signature(vm)
+    signature = _vm_signature(vm, jump_vm)
     connection_lock, connection = _acquire_connection(key, signature)
     try:
-        yield connection.ensure_open(vm)
+        yield connection.ensure_open(vm, jump_vm)
     except (EOFError, OSError, socket.timeout, paramiko.SSHException) as exc:
         transport = connection.client.get_transport() if connection.client is not None else None
         if (
@@ -258,7 +271,7 @@ def list_sftp_pool_connections() -> list[dict[str, object]]:
         client = connection.client
         transport = client.get_transport() if client is not None else None
         connected = bool(transport and transport.is_active())
-        host, user, port, _, _ = connection.signature
+        host, user, port = connection.signature[:3]
         result.append(
             {
                 "id": connection.id,

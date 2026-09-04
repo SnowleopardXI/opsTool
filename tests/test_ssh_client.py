@@ -58,6 +58,60 @@ class SshClientTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "key failed"):
                 ssh_client.open_ssh_client(make_vm())
 
+    def test_open_client_uses_jump_vm_and_closes_both_clients(self) -> None:
+        jump_vm = make_vm(ip="10.0.0.1")
+        target_vm = make_vm(ip="10.0.1.1", jump_vm="jump")
+        jump_client = Mock()
+        jump_transport = Mock()
+        jump_transport.is_active.return_value = True
+        jump_client.get_transport.return_value = jump_transport
+        target_client = Mock()
+        relay_channel = Mock()
+        jump_transport.open_channel.return_value = relay_channel
+
+        with patch("server.ssh_client.load_ssh_config", return_value=Mock(channel_open_timeout_seconds=30)), patch(
+            "server.ssh_client._open_direct_ssh_client",
+            side_effect=[jump_client, target_client],
+        ) as open_direct:
+            client = ssh_client.open_ssh_client(target_vm, jump_vm=jump_vm)
+
+        relay_factory = open_direct.call_args_list[1].args[3]
+        self.assertIs(relay_factory(), relay_channel)
+        jump_transport.open_channel.assert_called_once_with(
+            "direct-tcpip",
+            ("10.0.1.1", 22),
+            ("127.0.0.1", 0),
+            timeout=30,
+        )
+        self.assertIs(client.get_transport(), target_client.get_transport())
+        client.close()
+        target_client.close.assert_called_once_with()
+        jump_client.close.assert_called_once_with()
+
+    def test_direct_client_reopens_relay_channel_for_password_fallback(self) -> None:
+        key_channel = Mock()
+        password_channel = Mock()
+        target_client = Mock()
+        sock_factory = Mock(side_effect=[key_channel, password_channel])
+        settings = Mock()
+
+        with patch("server.ssh_client._connect_with_key", side_effect=ValueError("key failed")), patch(
+            "server.ssh_client._connect_with_password",
+            return_value=target_client,
+        ) as password_connect:
+            self.assertIs(
+                ssh_client._open_direct_ssh_client(make_vm(key="configured-key"), settings, Mock(), sock_factory),
+                target_client,
+            )
+
+        key_channel.close.assert_called_once_with()
+        password_connect.assert_called_once_with(
+            unittest.mock.ANY,
+            settings,
+            unittest.mock.ANY,
+            password_channel,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

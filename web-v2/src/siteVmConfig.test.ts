@@ -38,6 +38,7 @@ describe("site VM configuration", () => {
       password: "secret",
       key: undefined,
       putty_key: undefined,
+      jump_vm: undefined,
       health_check: null,
       services: {},
     });
@@ -122,6 +123,44 @@ describe("site VM configuration", () => {
       variables: {},
       timeout_seconds: 30,
     });
+  });
+
+  it("stores a same-site direct jump VM", () => {
+    const withJump: SiteConfig = {
+      ...config,
+      vms: {
+        ...config.vms,
+        jump: { ...config.vms.existing, ip: "10.0.0.254" },
+      },
+    };
+    const saved = saveVmDraft(withJump, "existing", {
+      ...createVmEditorDraft("existing", withJump.vms.existing),
+      jumpVm: "jump",
+    });
+    expect(saved.vms.existing.jump_vm).toBe("jump");
+  });
+
+  it("rejects self and multi-hop jump VMs", () => {
+    expect(() => saveVmDraft(config, "existing", {
+      ...createVmEditorDraft("existing", config.vms.existing),
+      jumpVm: "existing",
+    })).toThrow("自身");
+
+    const multiHop: SiteConfig = {
+      ...config,
+      vms: {
+        ...config.vms,
+        first: { ...config.vms.existing, ip: "10.0.0.2", jump_vm: "existing" },
+      },
+    };
+    expect(() => saveVmDraft(multiHop, null, {
+      ...createVmEditorDraft(),
+      name: "target",
+      ip: "10.0.0.3",
+      user: "ops",
+      password: "secret",
+      jumpVm: "first",
+    })).toThrow("一层");
   });
 
 });

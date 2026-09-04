@@ -253,8 +253,21 @@ class VMConfig(BaseModel):
     password: Optional[str] = None
     key: Optional[str] = None
     putty_key: Optional[str] = None
+    jump_vm: Optional[str] = None
     health_check: Optional[HealthCheckConfig] = None
     services: Dict[str, ServiceConfig] = Field(default_factory=dict)
+
+    @field_validator("jump_vm")
+    @classmethod
+    def normalize_jump_vm(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            return None
+        if "/" in normalized or normalized in {".", ".."}:
+            raise ValueError("jump_vm must be a valid VM name")
+        return normalized
 
 
 class SiteConfig(BaseModel):
@@ -274,6 +287,20 @@ class SiteConfig(BaseModel):
             if vm_name != vm_name.strip() or not vm_name or "/" in vm_name or vm_name in {".", ".."}:
                 raise ValueError("VM names must be non-empty URL path segments and cannot be '.' or '..'")
         return value
+
+    @model_validator(mode="after")
+    def validate_jump_vms(self) -> "SiteConfig":
+        for vm_name, vm in self.vms.items():
+            if not vm.jump_vm:
+                continue
+            if vm.jump_vm == vm_name:
+                raise ValueError(f"VM '{vm_name}' cannot use itself as jump_vm")
+            jump_vm = self.vms.get(vm.jump_vm)
+            if jump_vm is None:
+                raise ValueError(f"jump_vm '{vm.jump_vm}' for VM '{vm_name}' does not exist in this site")
+            if jump_vm.jump_vm:
+                raise ValueError(f"jump_vm '{vm.jump_vm}' for VM '{vm_name}' must be directly reachable")
+        return self
 
 
 class SiteRenameRequest(BaseModel):

@@ -172,6 +172,7 @@ def _parse_vm_health_output(output: str) -> dict[str, ParsedHealthCheck]:
 def _run_vm_health_checks(
     vm: VMConfig,
     checks: list[tuple[str, str, str, int]],
+    jump_vm: VMConfig | None = None,
 ) -> dict[str, ParsedHealthCheck]:
     check_names = [check_name for check_name, _location, _script, _timeout_seconds in checks]
     if not checks:
@@ -180,7 +181,7 @@ def _run_vm_health_checks(
     client = None
     try:
         command = _build_vm_health_command(checks)
-        client = open_ssh_client(vm)
+        client = open_ssh_client(vm, jump_vm=jump_vm)
         stdin, stdout, stderr = client.exec_command(f"bash -lc {shlex.quote(command)}")
         stdin.close()
         output = stdout.read().decode("utf-8", errors="replace")
@@ -216,7 +217,13 @@ def _run_vm_health_checks(
             client.close()
 
 
-def _run_named_vm_health_checks(site: str, vm_name: str, vm: VMConfig, checked_at: str) -> HealthChecksResponse:
+def _run_named_vm_health_checks(
+    site: str,
+    vm_name: str,
+    vm: VMConfig,
+    checked_at: str,
+    jump_vm: VMConfig | None = None,
+) -> HealthChecksResponse:
     checks: list[tuple[str, str, str, int]] = []
     vm_results: list[VMHealthResult] = []
     service_results: list[ServiceHealthResult] = []
@@ -236,7 +243,7 @@ def _run_named_vm_health_checks(site: str, vm_name: str, vm: VMConfig, checked_a
         script = _render_script(health_check.script, health_check.variables, {})
         checks.append((service_name, service.location or ".", script, health_check.timeout_seconds))
 
-    parsed = _run_vm_health_checks(vm, checks)
+    parsed = _run_vm_health_checks(vm, checks, jump_vm)
     if VM_CHECK_NAME in parsed:
         result = parsed[VM_CHECK_NAME]
         vm_results.append(
@@ -275,7 +282,8 @@ def _run_named_vm_health_checks(site: str, vm_name: str, vm: VMConfig, checked_a
 def run_vm_health_checks(site: str, vm_name: str) -> HealthChecksResponse:
     config = load_config(site)
     vm = config.vms[vm_name]
-    return _run_named_vm_health_checks(site, vm_name, vm, _now_iso())
+    jump_vm = config.vms.get(vm.jump_vm) if vm.jump_vm else None
+    return _run_named_vm_health_checks(site, vm_name, vm, _now_iso(), jump_vm)
 
 
 def run_site_health_checks(site: str) -> HealthChecksResponse:
@@ -285,7 +293,8 @@ def run_site_health_checks(site: str) -> HealthChecksResponse:
     service_results: list[ServiceHealthResult] = []
 
     for vm_name, vm in config.vms.items():
-        response = _run_named_vm_health_checks(site, vm_name, vm, checked_at)
+        jump_vm = config.vms.get(vm.jump_vm) if vm.jump_vm else None
+        response = _run_named_vm_health_checks(site, vm_name, vm, checked_at, jump_vm)
         vm_results.extend(response.vms)
         service_results.extend(response.services)
 

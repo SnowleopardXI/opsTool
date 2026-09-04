@@ -32,7 +32,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 import paramiko
 
@@ -42,6 +42,25 @@ from .models import SshRuntimeConfig, VMConfig
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 ProgressCallback = Callable[[str], None]
+
+
+class JumpHostSSHClient:
+    def __init__(self, target_client: paramiko.SSHClient, jump_client: paramiko.SSHClient) -> None:
+        self._target_client = target_client
+        self._jump_client = jump_client
+        self._closed = False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._target_client, name)
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._target_client.close()
+        finally:
+            self._jump_client.close()
 
 
 def _configure_client(client: paramiko.SSHClient, settings: SshRuntimeConfig) -> paramiko.SSHClient:
@@ -200,6 +219,7 @@ def _connect_with_key(
     vm: VMConfig,
     settings: SshRuntimeConfig,
     progress: Optional[ProgressCallback] = None,
+    sock: Any = None,
 ) -> Optional[paramiko.SSHClient]:
     password = _normalize_secret(vm.password)
     progress = progress or (lambda _message: None)
@@ -226,6 +246,7 @@ def _connect_with_key(
         timeout=settings.connect_timeout_seconds,
         banner_timeout=settings.banner_timeout_seconds,
         auth_timeout=settings.auth_timeout_seconds,
+        sock=sock,
     )
     progress("SSH key authentication succeeded")
     return _configure_client(client, settings)
@@ -235,6 +256,7 @@ def _connect_with_password(
     vm: VMConfig,
     settings: SshRuntimeConfig,
     progress: Optional[ProgressCallback] = None,
+    sock: Any = None,
 ) -> paramiko.SSHClient:
     password = _normalize_secret(vm.password)
     progress = progress or (lambda _message: None)
@@ -254,27 +276,76 @@ def _connect_with_password(
         timeout=settings.connect_timeout_seconds,
         banner_timeout=settings.banner_timeout_seconds,
         auth_timeout=settings.auth_timeout_seconds,
+        sock=sock,
     )
     progress("SSH password authentication succeeded")
     return _configure_client(client, settings)
 
 
-def open_ssh_client(vm: VMConfig, progress: Optional[ProgressCallback] = None) -> paramiko.SSHClient:
-    progress = progress or (lambda _message: None)
-    settings = load_ssh_config()
+def _open_direct_ssh_client(
+    vm: VMConfig,
+    settings: SshRuntimeConfig,
+    progress: ProgressCallback,
+    sock_factory: Optional[Callable[[], Any]] = None,
+) -> paramiko.SSHClient:
     key_error: Optional[Exception] = None
+    key_sock = sock_factory() if sock_factory is not None and _normalize_secret(vm.key) is not None else None
     try:
-        key_client = _connect_with_key(vm, settings, progress)
+        key_client = _connect_with_key(vm, settings, progress, key_sock)
         if key_client is not None:
             return key_client
     except Exception as exc:
         progress(f"SSH key authentication failed: {exc}")
         key_error = exc
+    if key_sock is not None:
+        with contextlib.suppress(Exception):
+            key_sock.close()
 
+    password_sock = sock_factory() if sock_factory is not None else None
     try:
-        return _connect_with_password(vm, settings, progress)
+        return _connect_with_password(vm, settings, progress, password_sock)
     except Exception as exc:
+        if password_sock is not None:
+            with contextlib.suppress(Exception):
+                password_sock.close()
         progress(f"SSH password authentication failed: {exc}")
         if key_error is not None:
             raise key_error
+        raise
+
+
+def open_ssh_client(
+    vm: VMConfig,
+    progress: Optional[ProgressCallback] = None,
+    *,
+    jump_vm: Optional[VMConfig] = None,
+) -> paramiko.SSHClient | JumpHostSSHClient:
+    progress = progress or (lambda _message: None)
+    settings = load_ssh_config()
+    if jump_vm is None:
+        return _open_direct_ssh_client(vm, settings, progress)
+
+    jump_client: Optional[paramiko.SSHClient] = None
+    try:
+        progress(f"connecting to jump VM {jump_vm.user}@{jump_vm.ip}:{jump_vm.port}")
+        jump_client = _open_direct_ssh_client(jump_vm, settings, progress)
+        jump_transport = jump_client.get_transport()
+        if jump_transport is None or not jump_transport.is_active():
+            raise RuntimeError("SSH jump VM transport is not active")
+
+        def open_relay_channel() -> Any:
+            progress(f"opening SSH relay to {vm.ip}:{vm.port}")
+            return jump_transport.open_channel(
+                "direct-tcpip",
+                (vm.ip, vm.port),
+                ("127.0.0.1", 0),
+                timeout=settings.channel_open_timeout_seconds,
+            )
+
+        target_client = _open_direct_ssh_client(vm, settings, progress, open_relay_channel)
+        progress("SSH relay connection succeeded")
+        return JumpHostSSHClient(target_client, jump_client)
+    except Exception:
+        if jump_client is not None:
+            jump_client.close()
         raise

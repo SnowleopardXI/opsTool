@@ -94,6 +94,13 @@ class ApiDependencyTests(unittest.TestCase):
         self.assertFalse(vm.services["api"].use_sudo)
         self.assertEqual(vm.services["api"].actions["restart"].variables, {"env": "prod"})  # type: ignore[union-attr]
 
+    def test_public_config_preserves_jump_vm_name(self) -> None:
+        config = SiteConfig(site="lab", vms={
+            "jump": VMConfig(ip="10.0.0.1", user="ops", password="secret"),
+            "target": VMConfig(ip="10.0.0.2", user="ops", password="secret", jump_vm="jump"),
+        })
+        self.assertEqual(dependencies.public_config(config).vms["target"].jump_vm, "jump")
+
     def test_developer_sees_original_config(self) -> None:
         config = SiteConfig(site="lab")
         self.assertIs(dependencies.visible_config(config, make_user(is_dev=True)), config)

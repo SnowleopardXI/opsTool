@@ -1299,6 +1299,7 @@ function SiteWorkspace({
               <label>IP 或主机名<input required value={vmEditor.draft.ip} disabled={saving} onChange={(event) => updateVmDraft({ ip: event.target.value })} placeholder="192.0.2.10 或 host.example.com" /></label>
               <label>SSH 用户<input required value={vmEditor.draft.user} disabled={saving} onChange={(event) => updateVmDraft({ user: event.target.value })} placeholder="root" /></label>
               <label>SSH 端口<input required type="number" min="1" max="65535" value={vmEditor.draft.port} disabled={saving} onChange={(event) => updateVmDraft({ port: event.target.value })} /></label>
+              <label className="full-width">SSH 跳板 VM<select value={vmEditor.draft.jumpVm} disabled={saving} onChange={(event) => updateVmDraft({ jumpVm: event.target.value })}><option value="">不使用跳板，直接连接</option>{Object.keys(config.vms).filter((name) => name !== vmEditor.originalName && !config.vms[name].jump_vm).sort((left, right) => left.localeCompare(right)).map((name) => <option value={name} key={name}>{name} · {config.vms[name].ip}</option>)}</select></label>
               <label className="full-width">密码<input type="password" autoComplete="new-password" value={vmEditor.draft.password} disabled={saving} onChange={(event) => updateVmDraft({ password: event.target.value })} placeholder={vmEditor.originalName === null ? "可选" : "留空将清除密码"} /></label>
               <label className="full-width">OpenSSH 私钥<textarea rows={5} value={vmEditor.draft.key} disabled={saving} onChange={(event) => updateVmDraft({ key: event.target.value })} placeholder="可选：私钥正文或现有后端支持的编码内容" /></label>
               <label className="full-width">PuTTY 私钥<textarea rows={5} value={vmEditor.draft.puttyKey} disabled={saving} onChange={(event) => updateVmDraft({ puttyKey: event.target.value })} placeholder="可选：PPK 内容" /></label>
@@ -1945,7 +1946,7 @@ function VmOverview({ config, vmName, vm, healthByVm, healthByService }: {
       <section className="panel info-panel">
         <div className="panel-heading"><div><h3>VM 基本信息</h3><p>仅展示当前 API 实际返回的字段。</p></div></div>
         <dl>
-          <div><dt>VM 名称</dt><dd>{vmName}</dd></div><div><dt>站点 / 分组</dt><dd>{config.site}</dd></div><div><dt>标签</dt><dd>{config.tag || "—"}</dd></div><div><dt>IP</dt><dd>{vm.ip || "无远程详情权限"}</dd></div><div><dt>SSH 用户</dt><dd>{vm.user || "—"}</dd></div><div><dt>SSH 端口</dt><dd>{vm.port || "—"}</dd></div><div><dt>密码凭据</dt><dd>{vm.password ? "已配置" : "未配置或不可见"}</dd></div><div><dt>密钥凭据</dt><dd>{vm.key || vm.putty_key ? "已配置" : "未配置或不可见"}</dd></div>
+          <div><dt>VM 名称</dt><dd>{vmName}</dd></div><div><dt>站点 / 分组</dt><dd>{config.site}</dd></div><div><dt>标签</dt><dd>{config.tag || "—"}</dd></div><div><dt>IP</dt><dd>{vm.ip || "无远程详情权限"}</dd></div><div><dt>SSH 用户</dt><dd>{vm.user || "—"}</dd></div><div><dt>SSH 端口</dt><dd>{vm.port || "—"}</dd></div><div><dt>SSH 跳板</dt><dd>{vm.jump_vm || "直接连接"}</dd></div><div><dt>密码凭据</dt><dd>{vm.password ? "已配置" : "未配置或不可见"}</dd></div><div><dt>密钥凭据</dt><dd>{vm.key || vm.putty_key ? "已配置" : "未配置或不可见"}</dd></div>
         </dl>
       </section>
       <section className="panel service-health-list">
