@@ -99,6 +99,23 @@ const DIALOG_CSS = `
   font-size: 12px;
   margin: 0;
 }
+.mt-dialog-timeout-block {
+  display: grid;
+  gap: 8px;
+}
+.mt-dialog-progress {
+  background: color-mix(in srgb, var(--muted, #6b7280) 28%, transparent);
+  border-radius: 999px;
+  height: 10px;
+  overflow: hidden;
+  width: 100%;
+}
+.mt-dialog-progress-bar {
+  background: var(--primary, #0d6efd);
+  border-radius: inherit;
+  height: 100%;
+  transition: width 100ms linear;
+}
 .mt-dialog.mt-dialog-response-required {
   background: #171a20;
   border: 2px solid #f59e0b;
@@ -129,6 +146,15 @@ const DIALOG_CSS = `
   line-height: 1.4;
   padding: 12px 14px;
   text-align: center;
+}
+.mt-dialog-response-required .mt-dialog-progress {
+  background: #3f2a12;
+  border: 1px solid #92400e;
+  height: 14px;
+}
+.mt-dialog-response-required .mt-dialog-progress-bar {
+  background: linear-gradient(90deg, #dc2626, #f97316 48%, #fbbf24);
+  box-shadow: 0 0 12px rgba(249, 115, 22, 0.58);
 }
 .mt-dialog-response-required .mt-dialog-actions button {
   font-size: 16px;
@@ -196,8 +222,9 @@ const DIALOG_CSS = `
 function DialogView({ request, onClose }: { request: DialogRequest; onClose: (result: DialogResult) => void }) {
   const [value, setValue] = useState(request.defaultValue ?? "");
   const [remainingSeconds, setRemainingSeconds] = useState(Math.max(0, Math.ceil(request.confirmDelaySeconds ?? 0)));
-  const [responseRemainingSeconds, setResponseRemainingSeconds] = useState(
-    Math.max(0, Math.ceil(request.responseTimeoutSeconds ?? 0)),
+  const responseTimeoutMilliseconds = Math.max(0, (request.responseTimeoutSeconds ?? 0) * 1000);
+  const [responseRemainingMilliseconds, setResponseRemainingMilliseconds] = useState(
+    responseTimeoutMilliseconds,
   );
   const inputRef = useRef<HTMLInputElement | null>(null);
   const confirmRef = useRef<HTMLButtonElement | null>(null);
@@ -230,19 +257,18 @@ function DialogView({ request, onClose }: { request: DialogRequest; onClose: (re
   }, [request.confirmDelaySeconds]);
 
   useEffect(() => {
-    const timeoutSeconds = request.responseTimeoutSeconds ?? 0;
-    if (timeoutSeconds <= 0) return;
-    const deadline = Date.now() + timeoutSeconds * 1000;
+    if (responseTimeoutMilliseconds <= 0) return;
+    const deadline = Date.now() + responseTimeoutMilliseconds;
     const timer = window.setInterval(() => {
-      const nextRemaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-      setResponseRemainingSeconds(nextRemaining);
-      if (nextRemaining === 0) {
+      const nextRemaining = Math.max(0, deadline - Date.now());
+      setResponseRemainingMilliseconds(nextRemaining);
+      if (nextRemaining <= 0) {
         window.clearInterval(timer);
         onClose({ confirmed: false, value: "" });
       }
-    }, 250);
+    }, 100);
     return () => window.clearInterval(timer);
-  }, [onClose, request.responseTimeoutSeconds]);
+  }, [onClose, responseTimeoutMilliseconds]);
 
   function confirm() {
     if (!confirmReady) return;
@@ -291,10 +317,29 @@ function DialogView({ request, onClose }: { request: DialogRequest; onClose: (re
             }}
           />
         ) : null}
-        {responseRemainingSeconds > 0 ? (
-          <p className="mt-dialog-timeout" aria-live="polite">
-            {request.responseTimeoutLabel ?? "No response: closing in"} {responseRemainingSeconds}s
-          </p>
+        {responseRemainingMilliseconds > 0 ? (
+          <div className="mt-dialog-timeout-block">
+            <p className="mt-dialog-timeout" aria-live="polite">
+              {request.responseTimeoutLabel ?? "No response: closing in"} {(responseRemainingMilliseconds / 1000).toFixed(1)}s
+            </p>
+            <div
+              className="mt-dialog-progress"
+              role="progressbar"
+              aria-label="Response time remaining"
+              aria-valuemin={0}
+              aria-valuemax={responseTimeoutMilliseconds}
+              aria-valuenow={Math.round(responseRemainingMilliseconds)}
+            >
+              <div
+                className="mt-dialog-progress-bar"
+                style={{
+                  width: `${responseTimeoutMilliseconds > 0
+                    ? (responseRemainingMilliseconds / responseTimeoutMilliseconds) * 100
+                    : 0}%`,
+                }}
+              />
+            </div>
+          </div>
         ) : null}
         <div className="mt-dialog-actions">
           {request.kind !== "alert" && !request.requireExplicitConfirmation ? (

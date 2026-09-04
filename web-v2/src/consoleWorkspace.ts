@@ -44,7 +44,7 @@ let consoleWindow: Window | null = null;
 let activeSessionId = "";
 let idleTimer: number | null = null;
 let idlePromptOpen = false;
-let lastActivityAt = Date.now();
+let unfocusedSince: number | null = null;
 let sshSessionPolicy: SshSessionPolicy = {
   idle_timeout_seconds: 600,
   prompt_timeout_seconds: 60,
@@ -77,20 +77,32 @@ function clearIdleTimer() {
 
 function scheduleIdleCheck() {
   clearIdleTimer();
+  const popup = consoleWindow;
   if (
     idlePromptOpen
-    || !consoleWindow
-    || consoleWindow.closed
+    || !popup
+    || popup.closed
     || !hasActiveConnections()
   ) return;
+  if (popup.document.hasFocus()) {
+    unfocusedSince = null;
+    return;
+  }
+  unfocusedSince ??= Date.now();
   const idleMilliseconds = sshSessionPolicy.idle_timeout_seconds * 1000;
-  const remaining = Math.max(0, idleMilliseconds - (Date.now() - lastActivityAt));
+  const remaining = Math.max(0, idleMilliseconds - (Date.now() - unfocusedSince));
   idleTimer = window.setTimeout(() => void promptForIdleConnections(), remaining);
 }
 
-function recordConsoleActivity() {
+function handleConsoleFocus() {
   if (idlePromptOpen) return;
-  lastActivityAt = Date.now();
+  unfocusedSince = null;
+  clearIdleTimer();
+}
+
+function handleConsoleBlur() {
+  if (idlePromptOpen) return;
+  unfocusedSince = Date.now();
   scheduleIdleCheck();
 }
 
@@ -150,6 +162,10 @@ async function terminateIdleConnections() {
 async function promptForIdleConnections() {
   const popup = consoleWindow;
   if (idlePromptOpen || !popup || popup.closed || !hasActiveConnections()) return;
+  if (popup.document.hasFocus()) {
+    handleConsoleFocus();
+    return;
+  }
   clearIdleTimer();
   idlePromptOpen = true;
   let shouldContinue = false;
@@ -165,7 +181,7 @@ async function promptForIdleConnections() {
     : "";
   try {
     shouldContinue = await showUiConfirm(
-      `No activity has been detected for ${sshSessionPolicy.idle_timeout_seconds} seconds.${connectionList}\n\nDo you want to keep using your SSH connections?`,
+      `The SSH terminal window has not been focused for ${sshSessionPolicy.idle_timeout_seconds} seconds.${connectionList}\n\nDo you want to keep using your SSH connections?`,
       {
         title: "SSH session idle",
         context: selectedContext,
@@ -185,7 +201,8 @@ async function promptForIdleConnections() {
   }
   if (popup.closed || consoleWindow !== popup) return;
   if (shouldContinue) {
-    recordConsoleActivity();
+    unfocusedSince = popup.document.hasFocus() ? null : Date.now();
+    scheduleIdleCheck();
     return;
   }
   await terminateIdleConnections();
@@ -200,11 +217,9 @@ async function refreshSshSessionPolicy() {
   scheduleIdleCheck();
 }
 
-function installActivityTracking(popup: Window) {
-  const activityEvents: Array<keyof WindowEventMap> = ["focus", "keydown", "pointerdown", "touchstart", "wheel"];
-  for (const eventName of activityEvents) {
-    popup.addEventListener(eventName, recordConsoleActivity, { passive: true });
-  }
+function installFocusTracking(popup: Window) {
+  popup.addEventListener("focus", handleConsoleFocus);
+  popup.addEventListener("blur", handleConsoleBlur);
 }
 
 export function isConsoleSessionActive(key: string) {
@@ -327,6 +342,7 @@ function resetClosedWindow() {
   sessions.clear();
   consoleWindow = null;
   activeSessionId = "";
+  unfocusedSince = null;
 }
 
 function ensureConsoleWindow(reservedWindow?: Window) {
@@ -366,8 +382,8 @@ function ensureConsoleWindow(reservedWindow?: Window) {
   </body>
 </html>`);
   popup.document.close();
-  lastActivityAt = Date.now();
-  installActivityTracking(popup);
+  unfocusedSince = popup.document.hasFocus() ? null : Date.now();
+  installFocusTracking(popup);
   let closing = false;
   const closeWorkspaceConnections = () => {
     if (closing) return;
@@ -556,7 +572,7 @@ function connectSession(session: ConsoleSession) {
   }
 
   session.socket = socket;
-  recordConsoleActivity();
+  scheduleIdleCheck();
   socket.onopen = () => {
     session.state = "connected";
     session.fitAddon.fit();
@@ -683,7 +699,6 @@ export function openConsoleSession(
   activeSessionId = id;
 
   terminal.onData((data) => {
-    recordConsoleActivity();
     if (session.socket?.readyState === WebSocket.OPEN) {
       session.socket.send(JSON.stringify({ type: "input", data }));
     }
@@ -737,6 +752,7 @@ export function closeConsoleWorkspace() {
   activeSessionId = "";
   clearIdleTimer();
   idlePromptOpen = false;
+  unfocusedSince = null;
   for (const session of sessions.values()) {
     if (session.socket?.readyState === WebSocket.OPEN) {
       session.socket.send(JSON.stringify({ type: "force_stop" }));
