@@ -53,9 +53,10 @@ router = APIRouter(tags=[FILES])
 
 
 def _sftp_pool_owner(request: Request, site: str) -> str:
-    require_remote_access(request, site)
+    user = require_remote_access(request, site)
     token = request.cookies.get(audit.session_cookie_name(), "")
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return f"user:{user.id}:{token_hash}"
 
 
 @router.post(

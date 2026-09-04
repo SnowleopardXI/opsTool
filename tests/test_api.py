@@ -9,8 +9,8 @@ from fastapi.testclient import TestClient
 from server import audit
 from server.api import audit_context, dependencies
 from server.api.middleware import AuthenticationAuditMiddleware
-from server.api.routers import auth, users
-from server.models import ActionConfig, HealthCheckConfig, ServiceConfig, SiteConfig, UserCreateRequest, VMConfig
+from server.api.routers import auth, connections, files, users
+from server.models import ActionConfig, HealthCheckConfig, ServiceConfig, SiteConfig, SshRuntimeConfig, UserCreateRequest, VMConfig
 from tests.factories import make_user
 
 
@@ -30,6 +30,8 @@ class ApiDependencyTests(unittest.TestCase):
             "/api/configs/lab": "config",
             "/api/scripts": "script",
             "/api/debug/connections": "connection",
+            "/api/connections/ssh/session-policy": "connection",
+            "/api/connections/sftp/close-all": "connection",
             "/api/audit/logs": "audit",
             "/api/health": "request",
         }
@@ -102,6 +104,47 @@ class ApiDependencyTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as unknown:
                 users._canonical_group_sites(False, ["missing"])
         self.assertEqual(unknown.exception.status_code, 400)
+
+    def test_ssh_session_policy_uses_runtime_config(self) -> None:
+        request = make_request("/api/connections/ssh/session-policy", make_user())
+        settings = SshRuntimeConfig(
+            ssh_page_idle_timeout_seconds=120,
+            ssh_page_idle_prompt_timeout_seconds=15,
+        )
+        with patch("server.api.routers.connections.config_store.load_ssh_config", return_value=settings):
+            self.assertEqual(
+                connections.ssh_session_policy(request),
+                {"idle_timeout_seconds": 120, "prompt_timeout_seconds": 15},
+            )
+
+    def test_current_user_can_only_close_owned_ssh_connections(self) -> None:
+        request = make_request("/api/connections/ssh/close-all", make_user(id=7))
+        with patch("server.api.routers.connections.close_connections_for_owner", return_value=2) as close_owned:
+            self.assertEqual(connections.close_current_user_ssh_connections(request), {"closed_ssh": 2})
+        close_owned.assert_called_once_with(7)
+
+    def test_current_user_can_only_close_owned_sftp_connections(self) -> None:
+        request = make_request("/api/connections/sftp/close-all", make_user(id=7))
+        with patch("server.api.routers.connections.close_sftp_pool_user", return_value=3) as close_owned:
+            self.assertEqual(connections.close_current_user_sftp_connections(request), {"closed_sftp": 3})
+        close_owned.assert_called_once_with(7)
+
+    def test_sftp_pool_owner_keeps_session_isolation_and_user_ownership(self) -> None:
+        request = Request({
+            "type": "http",
+            "method": "POST",
+            "path": "/api/sftp/list",
+            "headers": [(b"cookie", b"session=test-token")],
+            "query_string": b"",
+        })
+        user = make_user(id=7)
+        with patch("server.api.routers.files.require_remote_access", return_value=user), patch(
+            "server.api.routers.files.audit.session_cookie_name",
+            return_value="session",
+        ):
+            owner = files._sftp_pool_owner(request, "lab")
+        self.assertTrue(owner.startswith("user:7:"))
+        self.assertNotIn("test-token", owner)
 
     def test_auth_response_sorts_site_lists_and_cookie_is_hardened(self) -> None:
         user = make_user(sites=frozenset({"z", "a"}), remote_access_sites=frozenset({"b", "a"}))

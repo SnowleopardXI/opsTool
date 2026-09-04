@@ -2,6 +2,13 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import xtermStyles from "@xterm/xterm/css/xterm.css?inline";
 
+import {
+  closeCurrentUserSshConnections,
+  getSshSessionPolicy,
+  type SshSessionPolicy,
+} from "../../web/src/api";
+import { showUiConfirm } from "./dialogs";
+
 type SessionState = "preparing" | "connecting" | "connected" | "disconnected" | "failed";
 
 interface ConsoleSessionOptions {
@@ -34,6 +41,13 @@ export interface ConsoleSessionController {
 const sessions = new Map<string, ConsoleSession>();
 let consoleWindow: Window | null = null;
 let activeSessionId = "";
+let idleTimer: number | null = null;
+let idlePromptOpen = false;
+let lastActivityAt = Date.now();
+let sshSessionPolicy: SshSessionPolicy = {
+  idle_timeout_seconds: 600,
+  prompt_timeout_seconds: 60,
+};
 
 const stateText: Record<SessionState, string> = {
   preparing: "Preparing",
@@ -45,6 +59,140 @@ const stateText: Record<SessionState, string> = {
 
 function sessionId(key: string, unique: boolean) {
   return unique ? `${key}::${Date.now()}::${Math.random().toString(36).slice(2, 7)}` : key;
+}
+
+function hasActiveConnections() {
+  return [...sessions.values()].some((session) =>
+    session.socket?.readyState === WebSocket.OPEN
+    || session.socket?.readyState === WebSocket.CONNECTING,
+  );
+}
+
+function clearIdleTimer() {
+  if (idleTimer === null) return;
+  window.clearTimeout(idleTimer);
+  idleTimer = null;
+}
+
+function scheduleIdleCheck() {
+  clearIdleTimer();
+  if (
+    idlePromptOpen
+    || !consoleWindow
+    || consoleWindow.closed
+    || !hasActiveConnections()
+  ) return;
+  const idleMilliseconds = sshSessionPolicy.idle_timeout_seconds * 1000;
+  const remaining = Math.max(0, idleMilliseconds - (Date.now() - lastActivityAt));
+  idleTimer = window.setTimeout(() => void promptForIdleConnections(), remaining);
+}
+
+function recordConsoleActivity() {
+  if (idlePromptOpen) return;
+  lastActivityAt = Date.now();
+  scheduleIdleCheck();
+}
+
+function disconnectLocalSessionsForIdle() {
+  for (const session of sessions.values()) {
+    const socket = session.socket;
+    if (
+      socket?.readyState !== WebSocket.OPEN
+      && socket?.readyState !== WebSocket.CONNECTING
+    ) continue;
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: "force_stop" }));
+    }
+    if (socket?.readyState === WebSocket.OPEN || socket?.readyState === WebSocket.CONNECTING) {
+      socket.close();
+    }
+    session.terminal.writeln("\r\n\x1b[33m[system] disconnected because the terminal workspace was idle\x1b[0m");
+    session.state = "disconnected";
+    updateSessionChrome(session);
+  }
+  renderTabs();
+  clearIdleTimer();
+}
+
+function requestAllUserSshConnectionsClose() {
+  const activeSocket = [...sessions.values()]
+    .map((session) => session.socket)
+    .find((socket) => socket?.readyState === WebSocket.OPEN);
+  try {
+    activeSocket?.send(JSON.stringify({ type: "terminate_user_connections" }));
+  } catch (error) {
+    console.warn("Failed to request SSH cleanup through the active WebSocket.", error);
+  }
+  return closeCurrentUserSshConnections();
+}
+
+async function terminateIdleConnections() {
+  try {
+    await requestAllUserSshConnectionsClose();
+  } catch (error) {
+    console.warn("Failed to close every SSH connection for the current user.", error);
+    for (const session of sessions.values()) {
+      if (
+        session.socket?.readyState === WebSocket.OPEN
+        || session.socket?.readyState === WebSocket.CONNECTING
+      ) {
+        session.terminal.writeln(
+          "\r\n\x1b[31m[warning] server-wide SSH cleanup could not be confirmed; local connections will be closed\x1b[0m",
+        );
+      }
+    }
+  } finally {
+    disconnectLocalSessionsForIdle();
+  }
+}
+
+async function promptForIdleConnections() {
+  const popup = consoleWindow;
+  if (idlePromptOpen || !popup || popup.closed || !hasActiveConnections()) return;
+  clearIdleTimer();
+  idlePromptOpen = true;
+  let shouldContinue = false;
+  try {
+    shouldContinue = await showUiConfirm(
+      `No activity has been detected for ${sshSessionPolicy.idle_timeout_seconds} seconds.\n\nDo you want to keep using your SSH connections?`,
+      {
+        title: "SSH session idle",
+        confirmLabel: "Continue using SSH",
+        cancelLabel: "Disconnect all",
+        responseTimeoutSeconds: sshSessionPolicy.prompt_timeout_seconds,
+        responseTimeoutLabel: "No response: disconnecting all SSH connections in",
+        targetWindow: popup,
+      },
+    );
+  } catch (error) {
+    console.warn("Failed to show the SSH idle confirmation.", error);
+    await terminateIdleConnections();
+    return;
+  } finally {
+    idlePromptOpen = false;
+  }
+  if (popup.closed || consoleWindow !== popup) return;
+  if (shouldContinue) {
+    recordConsoleActivity();
+    return;
+  }
+  await terminateIdleConnections();
+}
+
+async function refreshSshSessionPolicy() {
+  try {
+    sshSessionPolicy = await getSshSessionPolicy();
+  } catch (error) {
+    console.warn("Failed to load the SSH inactivity policy; using defaults.", error);
+  }
+  scheduleIdleCheck();
+}
+
+function installActivityTracking(popup: Window) {
+  const activityEvents: Array<keyof WindowEventMap> = ["focus", "keydown", "pointerdown", "touchstart", "wheel"];
+  for (const eventName of activityEvents) {
+    popup.addEventListener(eventName, recordConsoleActivity, { passive: true });
+  }
 }
 
 export function isConsoleSessionActive(key: string) {
@@ -151,6 +299,8 @@ function popupStyles() {
 
 function resetClosedWindow() {
   if (!consoleWindow?.closed) return;
+  clearIdleTimer();
+  idlePromptOpen = false;
   for (const session of sessions.values()) {
     session.resizeObserver.disconnect();
     if (session.socket) {
@@ -204,7 +354,17 @@ function ensureConsoleWindow() {
   </body>
 </html>`);
   popup.document.close();
-  popup.addEventListener("beforeunload", () => {
+  lastActivityAt = Date.now();
+  installActivityTracking(popup);
+  let closing = false;
+  const closeWorkspaceConnections = () => {
+    if (closing) return;
+    closing = true;
+    clearIdleTimer();
+    idlePromptOpen = false;
+    void requestAllUserSshConnectionsClose().catch((error) => {
+      console.warn("Failed to close every SSH connection while closing the terminal workspace.", error);
+    });
     for (const session of sessions.values()) {
       if (session.socket?.readyState === WebSocket.OPEN) {
         session.socket.send(JSON.stringify({ type: "force_stop" }));
@@ -221,7 +381,9 @@ function ensureConsoleWindow() {
     }
     sessions.clear();
     activeSessionId = "";
-  });
+  };
+  popup.addEventListener("beforeunload", closeWorkspaceConnections);
+  popup.addEventListener("pagehide", closeWorkspaceConnections);
   return popup;
 }
 
@@ -312,6 +474,7 @@ function closeSession(id: string) {
   }
   renderTabs();
   if (activeSessionId) activateSession(activeSessionId);
+  scheduleIdleCheck();
 }
 
 function writeMessage(session: ConsoleSession, raw: string) {
@@ -352,6 +515,7 @@ function writeMessage(session: ConsoleSession, raw: string) {
 
 function connectSession(session: ConsoleSession) {
   if (!session.socketFactory || session.state === "connecting" || session.state === "connected") return;
+  void refreshSshSessionPolicy();
   if (
     session.socket?.readyState === WebSocket.OPEN ||
     session.socket?.readyState === WebSocket.CONNECTING
@@ -380,6 +544,7 @@ function connectSession(session: ConsoleSession) {
   }
 
   session.socket = socket;
+  recordConsoleActivity();
   socket.onopen = () => {
     session.state = "connected";
     session.fitAddon.fit();
@@ -406,6 +571,7 @@ function connectSession(session: ConsoleSession) {
     session.terminal.writeln(`\r\n\x1b[33m[system] connection closed${event.reason ? `: ${event.reason}` : ""}\x1b[0m`);
     updateSessionChrome(session);
     renderTabs();
+    scheduleIdleCheck();
   };
 }
 
@@ -502,6 +668,7 @@ export function openConsoleSession(options: ConsoleSessionOptions): ConsoleSessi
   activeSessionId = id;
 
   terminal.onData((data) => {
+    recordConsoleActivity();
     if (session.socket?.readyState === WebSocket.OPEN) {
       session.socket.send(JSON.stringify({ type: "input", data }));
     }
@@ -553,6 +720,8 @@ export function closeConsoleWorkspace() {
   const popup = consoleWindow;
   consoleWindow = null;
   activeSessionId = "";
+  clearIdleTimer();
+  idlePromptOpen = false;
   for (const session of sessions.values()) {
     if (session.socket?.readyState === WebSocket.OPEN) {
       session.socket.send(JSON.stringify({ type: "force_stop" }));

@@ -65,6 +65,40 @@ describe("API client", () => {
     );
   });
 
+  it("loads the SSH idle policy and closes the current user's SSH connections", async () => {
+    const policy = { idle_timeout_seconds: 600, prompt_timeout_seconds: 60 };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response(true, 200, policy))
+      .mockResolvedValueOnce(response(true, 200, { closed_ssh: 2 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = await import("./api");
+
+    await expect(api.getSshSessionPolicy()).resolves.toEqual(policy);
+    await expect(api.closeCurrentUserSshConnections()).resolves.toEqual({ closed_ssh: 2 });
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "http://localhost:8000/api/connections/ssh/session-policy",
+      expect.objectContaining({ credentials: "include" }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "http://localhost:8000/api/connections/ssh/close-all",
+      expect.objectContaining({ credentials: "include", keepalive: true, method: "POST" }),
+    );
+  });
+
+  it("closes the current user's SFTP connections with a keepalive request", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(true, 200, { closed_sftp: 2 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = await import("./api");
+
+    await expect(api.closeCurrentUserSftpConnections(true)).resolves.toEqual({ closed_sftp: 2 });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://localhost:8000/api/connections/sftp/close-all",
+      expect.objectContaining({ credentials: "include", keepalive: true, method: "POST" }),
+    );
+  });
+
   it("throws ApiError and signals authentication for a current protected request", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(false, 401, { detail: "expired" })));
     const api = await import("./api");

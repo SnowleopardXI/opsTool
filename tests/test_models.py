@@ -42,6 +42,10 @@ class ModelValidationTests(unittest.TestCase):
     def test_ssh_runtime_timeouts_must_be_positive(self) -> None:
         with self.assertRaises(ValidationError):
             SshRuntimeConfig(connect_timeout_seconds=0)
+        with self.assertRaises(ValidationError):
+            SshRuntimeConfig(ssh_page_idle_timeout_seconds=0)
+        with self.assertRaises(ValidationError):
+            SshRuntimeConfig(ssh_page_idle_prompt_timeout_seconds=0)
 
     def test_mutable_defaults_are_not_shared(self) -> None:
         first = ScriptsConfig()

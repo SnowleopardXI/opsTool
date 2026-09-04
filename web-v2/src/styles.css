@@ -16,6 +16,11 @@
   --unhealthy: #dc2626;
   --unknown: #98a2b3;
   --checking: #2563eb;
+  --text: #111827;
+  --panel-bg: var(--panel);
+  --panel-border: var(--border);
+  --button-bg: #ffffff;
+  --input-bg: #ffffff;
 }
 
 * {
@@ -2715,6 +2720,9 @@ table,
   --muted: #a2a9b6;
   --panel: #22262f;
   --primary-soft: #302650;
+  --text: #e7eaf0;
+  --button-bg: #191d25;
+  --input-bg: #191d25;
 }
 
 :root[data-theme="dark"] body,

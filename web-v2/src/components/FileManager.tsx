@@ -2,9 +2,9 @@ import { type CSSProperties, type MouseEvent as ReactMouseEvent, useEffect, useM
 import CodeMirror from "@uiw/react-codemirror";
 
 import {
+  closeCurrentUserSftpConnections,
   createSftpEntry,
   deleteSftp,
-  disconnectSftp,
   diffRemoteFileWithContent,
   downloadSftp,
   listSftp,
@@ -21,6 +21,7 @@ import {
   visibleEntries,
 } from "../../../web/src/components/remoteFileUtils";
 import { registerConnectionReleaser } from "../connectionCleanup";
+import { showUiConfirm, showUiPrompt } from "../dialogs";
 
 interface FileManagerProps {
   site: string;
@@ -104,7 +105,7 @@ export function FileManager({ site, vm, initialPath, serviceName, useSudo, theme
     const releaseConnection = () => {
       if (released) return Promise.resolve();
       if (releasePromise) return releasePromise;
-      releasePromise = disconnectSftp(site, vm, true)
+      releasePromise = closeCurrentUserSftpConnections(true)
         .then(() => {
           released = true;
         })
@@ -224,7 +225,7 @@ export function FileManager({ site, vm, initialPath, serviceName, useSudo, theme
 
   async function openEntry(entry: SftpEntry) {
     if (busy || entry.is_dir) return;
-    if (dirty && !window.confirm("当前文件有未保存修改，确定放弃并打开其他文件吗？")) return;
+    if (dirty && !(await showUiConfirm("当前文件有未保存修改，确定放弃并打开其他文件吗？", { danger: true }))) return;
     const requestSerial = ++requestSerialRef.current;
     setBusyLabel(`正在打开 ${entry.name}...`);
     setMessage("");
@@ -235,7 +236,7 @@ export function FileManager({ site, vm, initialPath, serviceName, useSudo, theme
       if (requestSerial !== requestSerialRef.current) return;
       if (result.requires_confirmation) {
         const preview = result.preview_text || result.preview_bytes_hex || "无法生成文本预览";
-        if (!window.confirm(`该文件可能不是普通 UTF-8 文本。\n\n${preview}\n\n仍要按文本打开吗？`)) return;
+        if (!(await showUiConfirm(`该文件可能不是普通 UTF-8 文本。\n\n${preview}\n\n仍要按文本打开吗？`))) return;
         result = await openRemoteFile(site, vm, entry.path, true);
         if (requestSerial !== requestSerialRef.current) return;
       }
@@ -323,7 +324,7 @@ export function FileManager({ site, vm, initialPath, serviceName, useSudo, theme
   async function createEntry(kind: "file" | "directory", targetPath = path) {
     if (busy) return;
     setContextMenu(null);
-    const name = window.prompt(kind === "directory" ? "新目录名称" : "新文件名称");
+    const name = await showUiPrompt(kind === "directory" ? "新目录名称" : "新文件名称");
     if (!name?.trim()) return;
     const requestSerial = requestSerialRef.current;
     setBusyLabel(kind === "directory" ? "正在创建目录..." : "正在创建文件...");
@@ -347,12 +348,12 @@ export function FileManager({ site, vm, initialPath, serviceName, useSudo, theme
   async function renameEntry(entry: SftpEntry) {
     if (busy) return;
     setContextMenu(null);
-    const name = window.prompt("新名称", entry.name);
+    const name = await showUiPrompt("新名称", entry.name);
     if (!name?.trim() || name.trim() === entry.name) return;
     if (
       dirty &&
       (openedPath === entry.path || openedPath.startsWith(`${entry.path}/`)) &&
-      !window.confirm("该路径包含当前未保存的文件，重命名会放弃这些修改。确定继续吗？")
+      !(await showUiConfirm("该路径包含当前未保存的文件，重命名会放弃这些修改。确定继续吗？", { danger: true }))
     ) {
       return;
     }
@@ -386,11 +387,11 @@ export function FileManager({ site, vm, initialPath, serviceName, useSudo, theme
     if (
       dirty &&
       (openedPath === entry.path || openedPath.startsWith(`${entry.path}/`)) &&
-      !window.confirm("该路径包含当前未保存的文件，删除会放弃这些修改。确定继续吗？")
+      !(await showUiConfirm("该路径包含当前未保存的文件，删除会放弃这些修改。确定继续吗？", { danger: true }))
     ) {
       return;
     }
-    if (!window.confirm(`确认删除 ${entry.path}？\n\n此操作无法通过界面撤销。`)) return;
+    if (!(await showUiConfirm(`确认删除 ${entry.path}？\n\n此操作无法通过界面撤销。`, { danger: true }))) return;
     const parent = parentRemotePath(entry.path) || path;
     const requestSerial = requestSerialRef.current;
     setBusyLabel(`正在删除 ${entry.name}...`);
@@ -459,7 +460,7 @@ export function FileManager({ site, vm, initialPath, serviceName, useSudo, theme
       if (requestSerial !== requestSerialRef.current) return;
       if (
         targetEntries.some((entry) => entry.name === file.name) &&
-        !window.confirm(`远程目录已存在 ${file.name}。\n\n继续上传会覆盖现有文件，确定继续吗？`)
+        !(await showUiConfirm(`远程目录已存在 ${file.name}。\n\n继续上传会覆盖现有文件，确定继续吗？`, { danger: true }))
       ) {
         return;
       }

@@ -1,0 +1,18 @@
+{
+  "connect_timeout_seconds": 30.0,
+  "banner_timeout_seconds": 30.0,
+  "auth_timeout_seconds": 30.0,
+  "channel_open_timeout_seconds": 30.0,
+  "channel_request_timeout_seconds": 30.0,
+  "channel_io_timeout_seconds": 60.0,
+  "sftp_channel_open_timeout_seconds": 30.0,
+  "sftp_channel_timeout_seconds": 60.0,
+  "sftp_pool_idle_seconds": 60,
+  "ssh_page_idle_timeout_seconds": 600,
+  "ssh_page_idle_prompt_timeout_seconds": 60,
+  "remote_command_timeout_seconds": 60.0,
+  "keygen_timeout_seconds": 15.0,
+  "keepalive_seconds": 30,
+  "poll_interval_seconds": 0.2,
+  "allow_private_key_export": false
+}

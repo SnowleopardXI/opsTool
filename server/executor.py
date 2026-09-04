@@ -34,7 +34,12 @@ from typing import Any, Dict, Optional
 
 from fastapi import WebSocket, WebSocketDisconnect
 
-from .connection_debug import register_connection, unregister_connection, update_connection
+from .connection_debug import (
+    close_connections_for_owner,
+    register_connection,
+    unregister_connection,
+    update_connection,
+)
 from .config_store import load_config, load_scripts, load_ssh_config
 from .ssh_client import open_ssh_client
 
@@ -150,6 +155,7 @@ async def stream_action(
     variables: Optional[Dict[str, str]] = None,
     reveal_command: bool = True,
     stop_event: Optional[threading.Event] = None,
+    owner_user_id: Optional[int] = None,
 ) -> StreamResult:
     config = load_config(site)
     vm = config.vms[vm_name]
@@ -192,6 +198,7 @@ async def stream_action(
         host=vm.ip,
         port=vm.port,
         state="connecting",
+        owner_user_id=owner_user_id,
         message="opening SSH connection",
         close_callback=close_debug_connection,
     )
@@ -320,6 +327,8 @@ async def stream_action(
                     interrupt_event.set()
                 elif message.get("type") == "force_stop":
                     force_stop_event.set()
+                elif message.get("type") == "terminate_user_connections" and owner_user_id is not None:
+                    close_connections_for_owner(owner_user_id)
                 elif message.get("type") == "input":
                     data = message.get("data")
                     if isinstance(data, str):
@@ -363,13 +372,23 @@ async def stream_service_shell(
     vm_name: str,
     service_name: str,
     stop_event: Optional[threading.Event] = None,
+    owner_user_id: Optional[int] = None,
 ) -> StreamResult:
     config = load_config(site)
     vm = config.vms[vm_name]
     service = vm.services[service_name]
     location = service.location or "."
 
-    return await _stream_shell(websocket, vm, location, site, vm_name, service_name, stop_event)
+    return await _stream_shell(
+        websocket,
+        vm,
+        location,
+        site,
+        vm_name,
+        service_name,
+        stop_event,
+        owner_user_id,
+    )
 
 
 async def stream_vm_shell(
@@ -377,11 +396,12 @@ async def stream_vm_shell(
     site: str,
     vm_name: str,
     stop_event: Optional[threading.Event] = None,
+    owner_user_id: Optional[int] = None,
 ) -> StreamResult:
     config = load_config(site)
     vm = config.vms[vm_name]
 
-    return await _stream_shell(websocket, vm, None, site, vm_name, None, stop_event)
+    return await _stream_shell(websocket, vm, None, site, vm_name, None, stop_event, owner_user_id)
 
 
 async def _stream_shell(
@@ -392,6 +412,7 @@ async def _stream_shell(
     vm_name: str,
     service_name: Optional[str],
     stop_event: Optional[threading.Event],
+    owner_user_id: Optional[int],
 ) -> StreamResult:
     shell_location = location or ""
     ssh_settings = load_ssh_config()
@@ -425,6 +446,7 @@ async def _stream_shell(
         host=vm.ip,
         port=vm.port,
         state="connecting",
+        owner_user_id=owner_user_id,
         message="opening SSH connection",
         close_callback=close_debug_connection,
     )
@@ -533,6 +555,8 @@ async def _stream_shell(
                     interrupt_event.set()
                 elif message.get("type") == "force_stop":
                     force_stop_event.set()
+                elif message.get("type") == "terminate_user_connections" and owner_user_id is not None:
+                    close_connections_for_owner(owner_user_id)
                 elif message.get("type") == "input":
                     data = message.get("data")
                     if isinstance(data, str):

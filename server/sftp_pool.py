@@ -291,6 +291,17 @@ def close_sftp_pool_target(pool_owner: object, site: str, vm_name: str) -> bool:
     return _close_sftp_pool_key(_connection_key(pool_owner, site, vm_name))
 
 
+def close_sftp_pool_user(user_id: int) -> int:
+    owner_prefix = f"user:{user_id}:"
+    with _pool_lock:
+        keys = [
+            key
+            for key in _connections
+            if key.split("\0", 1)[0].startswith(owner_prefix)
+        ]
+    return sum(1 for key in keys if _close_sftp_pool_key(key))
+
+
 def close_sftp_pool_site(site: str) -> int:
     with _pool_lock:
         keys = [

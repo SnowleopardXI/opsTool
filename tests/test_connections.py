@@ -73,6 +73,36 @@ class ConnectionDebugTests(unittest.TestCase):
             )
         self.assertEqual(connection_debug.close_all_connections(), 2)
 
+    def test_close_connections_for_owner_only_closes_matching_user(self) -> None:
+        owner_callback = Mock()
+        other_callback = Mock()
+        connection_debug.register_connection(
+            kind="shell",
+            site="lab",
+            vm_name="vm1",
+            user="ops",
+            host="host",
+            port=22,
+            state="running",
+            owner_user_id=7,
+            close_callback=owner_callback,
+        )
+        connection_debug.register_connection(
+            kind="action",
+            site="lab",
+            vm_name="vm2",
+            user="ops",
+            host="host",
+            port=22,
+            state="running",
+            owner_user_id=8,
+            close_callback=other_callback,
+        )
+
+        self.assertEqual(connection_debug.close_connections_for_owner(7), 1)
+        owner_callback.assert_called_once_with()
+        other_callback.assert_not_called()
+
 
 class SftpPoolTests(unittest.TestCase):
     def tearDown(self) -> None:
@@ -94,6 +124,30 @@ class SftpPoolTests(unittest.TestCase):
         self.assertNotIn("session-hash", connection.id)
         self.assertTrue(sftp_pool.close_sftp_pool_connection(connection.id))
         self.assertNotIn(key, sftp_pool._connections)
+
+    def test_close_sftp_pool_user_closes_all_sessions_for_only_that_user(self) -> None:
+        owned_clients = [Mock(), Mock()]
+        other_client = Mock()
+        with sftp_pool._pool_lock:
+            for index, client in enumerate(owned_clients):
+                key = sftp_pool._connection_key(f"user:7:session-{index}", "lab", f"vm{index}")
+                sftp_pool._connections[key] = sftp_pool.PooledSftpConnection(
+                    signature=sftp_pool._vm_signature(make_vm()),
+                    client=client,
+                )
+                sftp_pool._connection_locks[key] = sftp_pool.threading.Lock()
+            other_key = sftp_pool._connection_key("user:8:session", "lab", "other")
+            sftp_pool._connections[other_key] = sftp_pool.PooledSftpConnection(
+                signature=sftp_pool._vm_signature(make_vm()),
+                client=other_client,
+            )
+            sftp_pool._connection_locks[other_key] = sftp_pool.threading.Lock()
+
+        self.assertEqual(sftp_pool.close_sftp_pool_user(7), 2)
+        for client in owned_clients:
+            client.close.assert_called_once_with()
+        other_client.close.assert_not_called()
+        self.assertIn(other_key, sftp_pool._connections)
 
     def test_pooled_connection_reuses_active_client(self) -> None:
         transport = Mock()

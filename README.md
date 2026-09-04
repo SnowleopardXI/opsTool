@@ -186,6 +186,9 @@ SSH 与 SFTP 的连接、认证、通道和 I/O 时长由 `configs/ssh.json` 控
   "channel_io_timeout_seconds": 60.0,
   "sftp_channel_open_timeout_seconds": 30.0,
   "sftp_channel_timeout_seconds": 60.0,
+  "sftp_pool_idle_seconds": 60,
+  "ssh_page_idle_timeout_seconds": 600,
+  "ssh_page_idle_prompt_timeout_seconds": 60,
   "remote_command_timeout_seconds": 60.0,
   "keygen_timeout_seconds": 15.0,
   "keepalive_seconds": 30,
@@ -195,6 +198,9 @@ SSH 与 SFTP 的连接、认证、通道和 I/O 时长由 `configs/ssh.json` 控
 ```
 
 所有 timeout 字段单位均为秒；`keepalive_seconds` 设为 `0` 可关闭 SSH keepalive。
+终端页面连续 `ssh_page_idle_timeout_seconds` 秒没有键盘、点击或滚轮操作时，会显示继续使用确认；
+在 `ssh_page_idle_prompt_timeout_seconds` 秒内未确认继续，将终止该登录用户的全部动作和 Shell SSH 连接。
+离开或关闭文件管理页面时，会关闭该登录用户在所有浏览器会话中持有的全部 SFTP 池连接。
 
 ## 5.4 启动服务
 

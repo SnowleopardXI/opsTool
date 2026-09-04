@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Path as ApiPath, Query, Request
 from fastapi.responses import Response
 
 from ... import config_store
-from ...connection_debug import close_connection, list_connections
+from ...connection_debug import close_connection, close_connections_for_owner, list_connections
 from ...connection_exports import (
     ConnectionExportError,
     connection_info,
@@ -15,13 +15,35 @@ from ...connection_exports import (
     safe_export_stem,
 )
 from ...models import VMConfig, VMConnectionInfo
-from ...sftp_pool import close_sftp_pool_connection, list_sftp_pool_connections
+from ...sftp_pool import close_sftp_pool_connection, close_sftp_pool_user, list_sftp_pool_connections
 from ..audit_context import set_audit_target
-from ..dependencies import require_dev_user, require_local_admin, require_site_access
+from ..dependencies import require_dev_user, require_local_admin, require_site_access, request_user
 from ..tags import CONNECTIONS
 
 
 router = APIRouter(tags=[CONNECTIONS])
+
+
+@router.get("/api/connections/ssh/session-policy", summary="Get browser SSH inactivity policy")
+def ssh_session_policy(request: Request) -> dict[str, int]:
+    request_user(request)
+    settings = config_store.load_ssh_config()
+    return {
+        "idle_timeout_seconds": settings.ssh_page_idle_timeout_seconds,
+        "prompt_timeout_seconds": settings.ssh_page_idle_prompt_timeout_seconds,
+    }
+
+
+@router.post("/api/connections/ssh/close-all", summary="Close all SSH connections owned by the current user")
+def close_current_user_ssh_connections(request: Request) -> dict[str, int]:
+    user = request_user(request)
+    return {"closed_ssh": close_connections_for_owner(user.id)}
+
+
+@router.post("/api/connections/sftp/close-all", summary="Close all SFTP connections owned by the current user")
+def close_current_user_sftp_connections(request: Request) -> dict[str, int]:
+    user = request_user(request)
+    return {"closed_sftp": close_sftp_pool_user(user.id)}
 
 
 @router.get("/api/debug/connections", summary="List active SSH and pooled SFTP connections")

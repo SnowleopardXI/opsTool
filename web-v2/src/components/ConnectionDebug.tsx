@@ -7,6 +7,7 @@ import {
   type DebugConnection,
   type DebugConnectionsResponse,
 } from "../../../web/src/api";
+import { showUiConfirm } from "../dialogs";
 
 const EMPTY_CONNECTIONS: DebugConnectionsResponse = { ssh: [], sftp: [] };
 
@@ -125,7 +126,10 @@ export function ConnectionDebug() {
   }
 
   async function forceClose(source: "ssh" | "sftp", connection: DebugConnection) {
-    if (!window.confirm(`确认强制终止该连接？\n\n${targetLabel(connection)}\n${connection.user}@${connection.host}:${connection.port}`)) return;
+    if (!(await showUiConfirm(
+      `确认强制终止该连接？\n\n${targetLabel(connection)}\n${connection.user}@${connection.host}:${connection.port}`,
+      { danger: true },
+    ))) return;
     setClosingId(connection.id);
     setMessage("");
     setError("");
@@ -142,7 +146,13 @@ export function ConnectionDebug() {
 
   async function forceCloseAll() {
     const total = connections.ssh.length + connections.sftp.length;
-    if (total === 0 || !window.confirm(`确认强制终止当前可见的 ${total} 个连接？\n\n这会中断正在执行的动作、Shell 和文件连接。`)) return;
+    if (
+      total === 0
+      || !(await showUiConfirm(
+        `确认强制终止当前可见的 ${total} 个连接？\n\n这会中断正在执行的动作、Shell 和文件连接。`,
+        { danger: true },
+      ))
+    ) return;
     setClosingAll(true);
     setMessage("");
     setError("");

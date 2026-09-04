@@ -5,6 +5,7 @@ import { shell } from "@codemirror/legacy-modes/mode/shell";
 
 import { saveScripts } from "../../../web/src/api";
 import type { ScriptsConfig, SharedScript } from "../../../web/src/types";
+import { showUiConfirm, showUiPrompt } from "../dialogs";
 
 interface ScriptsWorkspaceProps {
   scriptsConfig: ScriptsConfig;
@@ -45,9 +46,9 @@ export function ScriptsWorkspace({ scriptsConfig, onChange, onDirtyChange, theme
     });
   }
 
-  function create() {
+  async function create() {
     if (saving) return;
-    const id = window.prompt("共享脚本 ID");
+    const id = await showUiPrompt("共享脚本 ID", "", { placeholder: "请输入唯一脚本 ID" });
     if (!id?.trim()) return;
     if (draft.scripts.some((script) => script.id === id.trim())) {
       setMessage("该脚本 ID 已存在。");
@@ -58,9 +59,9 @@ export function ScriptsWorkspace({ scriptsConfig, onChange, onDirtyChange, theme
     setSelectedId(script.id);
   }
 
-  function remove() {
+  async function remove() {
     if (saving) return;
-    if (!selected || !window.confirm(`确认删除共享脚本 ${selected.name}？`)) return;
+    if (!selected || !(await showUiConfirm(`确认删除共享脚本 ${selected.name}？`, { danger: true }))) return;
     const next = draft.scripts.filter((script) => script.id !== selected.id);
     changeDraft({ scripts: next });
     setSelectedId(next[0]?.id ?? "");
@@ -87,7 +88,7 @@ export function ScriptsWorkspace({ scriptsConfig, onChange, onDirtyChange, theme
     <div className="scripts-workspace">
       <div className="page-heading">
         <div><span className="eyebrow">开发配置</span><h1>共享脚本</h1><p>维护现有动作可引用的共享 Shell 脚本。</p></div>
-        <div className="button-row"><button className="button" type="button" onClick={create} disabled={saving}>新建脚本</button><button className="button primary" type="button" onClick={() => void save()} disabled={saving || !dirty}>{saving ? "保存中..." : "保存全部"}</button></div>
+        <div className="button-row"><button className="button" type="button" onClick={() => void create()} disabled={saving}>新建脚本</button><button className="button primary" type="button" onClick={() => void save()} disabled={saving || !dirty}>{saving ? "保存中..." : "保存全部"}</button></div>
       </div>
       {message && <div className="notice">{message}</div>}
       <section className="panel scripts-grid">
@@ -99,7 +100,7 @@ export function ScriptsWorkspace({ scriptsConfig, onChange, onDirtyChange, theme
           {selected ? <>
             <div className="form-grid two-columns"><label>脚本 ID<input value={selected.id} readOnly /></label><label>显示名称<input value={selected.name} disabled={saving} onChange={(event) => update({ name: event.target.value })} /></label></div>
             <CodeMirror value={selected.body} height="520px" theme={theme} editable={!saving} extensions={[StreamLanguage.define(shell)]} onChange={(body) => update({ body })} />
-            <button className="button danger-text" type="button" onClick={remove} disabled={saving}>删除脚本</button>
+            <button className="button danger-text" type="button" onClick={() => void remove()} disabled={saving}>删除脚本</button>
           </> : <div className="empty-state">选择或新建一个共享脚本。</div>}
         </div>
       </section>

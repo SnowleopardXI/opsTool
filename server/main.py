@@ -1421,6 +1421,7 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
                 normalized_variables,
                 reveal_command=user.is_dev,
                 stop_event=stop_event,
+                owner_user_id=user.id,
             ),
         )
         async with _lock_site_configs(site):
@@ -1523,7 +1524,14 @@ async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> No
             websocket,
             session_token,
             stop_event,
-            stream_service_shell(websocket, site, vm, service, stop_event=stop_event),
+            stream_service_shell(
+                websocket,
+                site,
+                vm,
+                service,
+                stop_event=stop_event,
+                owner_user_id=user.id,
+            ),
         )
         audit_target.client_disconnected = result.client_disconnected
         if result.client_disconnected:
@@ -1603,7 +1611,7 @@ async def vm_shell_ws(websocket: WebSocket, site: str, vm: str) -> None:
             websocket,
             session_token,
             stop_event,
-            stream_vm_shell(websocket, site, vm, stop_event=stop_event),
+            stream_vm_shell(websocket, site, vm, stop_event=stop_event, owner_user_id=user.id),
         )
         audit_target.client_disconnected = result.client_disconnected
         if result.client_disconnected:

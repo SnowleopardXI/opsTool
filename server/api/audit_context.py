@@ -34,7 +34,7 @@ def resource_type_for_path(path: str) -> str:
         return "config"
     if path.startswith("/api/scripts"):
         return "script"
-    if path.startswith("/api/debug/connections"):
+    if path.startswith("/api/debug/connections") or path.startswith("/api/connections/"):
         return "connection"
     if path.startswith("/api/audit/"):
         return "audit"

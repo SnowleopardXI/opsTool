@@ -31,11 +31,14 @@ interface DialogRequest {
   title?: string;
   defaultValue?: string;
   placeholder?: string;
+  inputType?: "text" | "password";
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
   confirmDelaySeconds?: number;
   confirmTone?: "default" | "action";
+  responseTimeoutSeconds?: number;
+  responseTimeoutLabel?: string;
 }
 
 interface DialogResult {
@@ -66,8 +69,8 @@ const DIALOG_CSS = `
   z-index: 2000;
 }
 .mt-dialog {
-  background: var(--panel-bg, var(--button-bg, #ffffff));
-  border: 1px solid var(--panel-border, #dee2e6);
+  background: var(--panel-bg, var(--panel, var(--button-bg, #ffffff)));
+  border: 1px solid var(--panel-border, var(--border, #dee2e6));
   border-radius: 8px;
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.28);
   color: var(--text, #212529);
@@ -90,10 +93,32 @@ const DIALOG_CSS = `
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+.mt-dialog-timeout {
+  color: var(--muted, #6b7280);
+  font-size: 12px;
+  margin: 0;
+}
 .mt-dialog-actions {
   display: flex;
   gap: 8px;
   justify-content: flex-end;
+}
+.mt-dialog input {
+  background: var(--input-bg, var(--button-bg, #ffffff));
+  border: 1px solid var(--panel-border, var(--border, #ced4da));
+  border-radius: 6px;
+  color: var(--text, #212529);
+  min-height: 36px;
+  padding: 7px 10px;
+  width: 100%;
+}
+.mt-dialog-actions button {
+  background: var(--button-bg, #ffffff);
+  border: 1px solid var(--panel-border, var(--border, #ced4da));
+  border-radius: 6px;
+  color: var(--text, #212529);
+  min-height: 34px;
+  padding: 6px 12px;
 }
 .mt-dialog-actions button.mt-dialog-primary {
   background: var(--primary, #0d6efd);
@@ -133,6 +158,9 @@ const DIALOG_CSS = `
 function DialogView({ request, onClose }: { request: DialogRequest; onClose: (result: DialogResult) => void }) {
   const [value, setValue] = useState(request.defaultValue ?? "");
   const [remainingSeconds, setRemainingSeconds] = useState(Math.max(0, Math.ceil(request.confirmDelaySeconds ?? 0)));
+  const [responseRemainingSeconds, setResponseRemainingSeconds] = useState(
+    Math.max(0, Math.ceil(request.responseTimeoutSeconds ?? 0)),
+  );
   const inputRef = useRef<HTMLInputElement | null>(null);
   const confirmRef = useRef<HTMLButtonElement | null>(null);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
@@ -162,6 +190,21 @@ function DialogView({ request, onClose }: { request: DialogRequest; onClose: (re
     }, 1000);
     return () => window.clearInterval(timer);
   }, [request.confirmDelaySeconds]);
+
+  useEffect(() => {
+    const timeoutSeconds = request.responseTimeoutSeconds ?? 0;
+    if (timeoutSeconds <= 0) return;
+    const deadline = Date.now() + timeoutSeconds * 1000;
+    const timer = window.setInterval(() => {
+      const nextRemaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      setResponseRemainingSeconds(nextRemaining);
+      if (nextRemaining === 0) {
+        window.clearInterval(timer);
+        onClose({ confirmed: false, value: "" });
+      }
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [onClose, request.responseTimeoutSeconds]);
 
   function confirm() {
     if (!confirmReady) return;
@@ -193,6 +236,7 @@ function DialogView({ request, onClose }: { request: DialogRequest; onClose: (re
         {request.kind === "prompt" ? (
           <input
             ref={inputRef}
+            type={request.inputType ?? "text"}
             value={value}
             placeholder={request.placeholder}
             onChange={(event) => setValue(event.target.value)}
@@ -203,6 +247,11 @@ function DialogView({ request, onClose }: { request: DialogRequest; onClose: (re
               }
             }}
           />
+        ) : null}
+        {responseRemainingSeconds > 0 ? (
+          <p className="mt-dialog-timeout" aria-live="polite">
+            {request.responseTimeoutLabel ?? "No response: closing in"} {responseRemainingSeconds}s
+          </p>
         ) : null}
         <div className="mt-dialog-actions">
           {request.kind !== "alert" ? (
@@ -264,10 +313,13 @@ export interface ConfirmOptions extends AlertOptions {
   danger?: boolean;
   confirmDelaySeconds?: number;
   confirmTone?: "default" | "action";
+  responseTimeoutSeconds?: number;
+  responseTimeoutLabel?: string;
 }
 
 export interface PromptOptions extends ConfirmOptions {
   placeholder?: string;
+  inputType?: "text" | "password";
 }
 
 export async function showAlert(message: string, options: AlertOptions = {}): Promise<void> {
@@ -288,6 +340,8 @@ export async function showConfirm(message: string, options: ConfirmOptions = {})
       danger: options.danger,
       confirmDelaySeconds: options.confirmDelaySeconds,
       confirmTone: options.confirmTone,
+      responseTimeoutSeconds: options.responseTimeoutSeconds,
+      responseTimeoutLabel: options.responseTimeoutLabel,
     },
     options.targetWindow,
   );
@@ -302,6 +356,7 @@ export async function showPrompt(message: string, defaultValue = "", options: Pr
       defaultValue,
       title: options.title,
       placeholder: options.placeholder,
+      inputType: options.inputType,
       confirmLabel: options.confirmLabel,
       cancelLabel: options.cancelLabel,
       danger: options.danger,

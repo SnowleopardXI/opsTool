@@ -51,6 +51,7 @@ import {
   openConsoleSession,
 } from "./consoleWorkspace";
 import { releaseActiveConnections } from "./connectionCleanup";
+import { showUiAlert, showUiConfirm, showUiPrompt } from "./dialogs";
 import { buildSidebarTree, UNTAGGED_SIDEBAR_GROUP } from "./sidebarTree";
 import {
   createServiceEditorDraft,
@@ -231,9 +232,38 @@ function canRemoteAccess(user: AuthUser, site: string) {
   );
 }
 
+const LOGIN_IDENTITY_STORAGE_KEY = "operations-console-login-identity";
+
+function savedLoginIdentity() {
+  try {
+    const value = JSON.parse(window.localStorage.getItem(LOGIN_IDENTITY_STORAGE_KEY) ?? "{}") as {
+      dc?: unknown;
+      name?: unknown;
+    };
+    return {
+      dc: typeof value.dc === "string" && value.dc.trim() ? value.dc : "local",
+      name: typeof value.name === "string" ? value.name : "",
+    };
+  } catch {
+    return { dc: "local", name: "" };
+  }
+}
+
+function rememberLoginIdentity(user: AuthUser) {
+  try {
+    window.localStorage.setItem(LOGIN_IDENTITY_STORAGE_KEY, JSON.stringify({
+      dc: user.dc,
+      name: user.name,
+    }));
+  } catch {
+    // Login remains available when browser storage is disabled.
+  }
+}
+
 function LoginScreen({ theme, onToggleTheme }: { theme: ThemeMode; onToggleTheme: () => void }) {
-  const [dc, setDc] = useState("local");
-  const [name, setName] = useState("");
+  const [initialIdentity] = useState(savedLoginIdentity);
+  const [dc, setDc] = useState(initialIdentity.dc);
+  const [name, setName] = useState(initialIdentity.name);
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -243,7 +273,8 @@ function LoginScreen({ theme, onToggleTheme }: { theme: ThemeMode; onToggleTheme
     setLoading(true);
     setError("");
     try {
-      await login(dc.trim(), name.trim(), password);
+      const authenticatedUser = await login(dc.trim(), name.trim(), password);
+      rememberLoginIdentity(authenticatedUser);
       window.dispatchEvent(new Event("operations-console:login"));
     } catch (reason) {
       setError(errorMessage(reason));
@@ -260,8 +291,8 @@ function LoginScreen({ theme, onToggleTheme }: { theme: ThemeMode; onToggleTheme
         <div className="login-copy"><span className="eyebrow">安全访问</span><h1>登录运维控制台</h1><p>使用现有本地管理员或 Active Directory 凭据登录。</p></div>
         <form onSubmit={submit}>
           <label>域<input value={dc} onChange={(event) => setDc(event.target.value)} autoComplete="organization" /></label>
-          <label>用户名<input value={name} onChange={(event) => setName(event.target.value)} autoComplete="username" autoFocus /></label>
-          <label>密码<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" /></label>
+          <label>用户名<input value={name} onChange={(event) => setName(event.target.value)} autoComplete="username" autoFocus={!initialIdentity.name} /></label>
+          <label>密码<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" autoFocus={Boolean(initialIdentity.name)} /></label>
           {error && <div className="error-banner">{error}</div>}
           <button className="button primary login-button" type="submit" disabled={loading || !dc.trim() || !name.trim() || !password}>{loading ? "正在登录..." : "登录"}</button>
         </form>
@@ -405,7 +436,7 @@ export function OperationsConsole() {
   }
 
   async function reloadData() {
-    if (!confirmDiscard()) return;
+    if (!(await confirmDiscard())) return;
     setLoading(true);
     setError("");
     try {
@@ -449,13 +480,13 @@ export function OperationsConsole() {
   const selectedVm = selection.vm ? selectedConfig?.vms[selection.vm] : undefined;
   const selectedRemoteAccess = Boolean(user && selectedConfig && canRemoteAccess(user, selectedConfig.site));
 
-  function openVm(site: string, vm: string, tab: VmTab = "overview") {
+  async function openVm(site: string, vm: string, tab: VmTab = "overview") {
     const sameTarget =
       workspace === "vm" &&
       selection.site === site &&
       selection.vm === vm &&
       vmTab === tab;
-    if (editorDirty && !sameTarget && !confirmDiscard()) return;
+    if (editorDirty && !sameTarget && !(await confirmDiscard())) return;
     setEditorDirty(false);
     setSelection({ site, vm });
     setWorkspace("vm");
@@ -464,9 +495,9 @@ export function OperationsConsole() {
     setShellTarget("vm");
   }
 
-  function openSite(site: string) {
+  async function openSite(site: string) {
     const sameTarget = workspace === "site" && selection.site === site;
-    if (editorDirty && !sameTarget && !confirmDiscard()) return;
+    if (editorDirty && !sameTarget && !(await confirmDiscard())) return;
     setEditorDirty(false);
     setSelection({ site });
     setWorkspace("site");
@@ -474,7 +505,7 @@ export function OperationsConsole() {
     setShellTarget("vm");
   }
 
-  function openService(site: string, vm: string, service: string) {
+  async function openService(site: string, vm: string, service: string) {
     const sameTarget =
       workspace === "vm" &&
       vmTab === "services" &&
@@ -482,7 +513,7 @@ export function OperationsConsole() {
       selection.vm === vm &&
       selectedAction === null &&
       shellTarget === service;
-    if (editorDirty && !sameTarget && !confirmDiscard()) return;
+    if (editorDirty && !sameTarget && !(await confirmDiscard())) return;
     setEditorDirty(false);
     setSelection({ site, vm, service });
     setWorkspace("vm");
@@ -491,7 +522,7 @@ export function OperationsConsole() {
     setShellTarget(service);
   }
 
-  function openAction(site: string, vm: string, service: string, action: string) {
+  async function openAction(site: string, vm: string, service: string, action: string) {
     const sameTarget =
       workspace === "vm" &&
       vmTab === "services" &&
@@ -499,7 +530,7 @@ export function OperationsConsole() {
       selection.vm === vm &&
       selectedAction?.service === service &&
       selectedAction.action === action;
-    if (editorDirty && !sameTarget && !confirmDiscard()) return;
+    if (editorDirty && !sameTarget && !(await confirmDiscard())) return;
     setEditorDirty(false);
     setSelection({ site, vm, service, action });
     setWorkspace("vm");
@@ -688,7 +719,7 @@ export function OperationsConsole() {
   }
 
   async function createSite() {
-    const site = window.prompt("新站点名称");
+    const site = await showUiPrompt("新站点名称");
     if (!site?.trim()) return;
     setError("");
     try {
@@ -705,9 +736,9 @@ export function OperationsConsole() {
   }
 
   async function renameSite(site: string) {
-    const newSite = window.prompt("新的站点名称", site);
+    const newSite = await showUiPrompt("新的站点名称", site);
     if (!newSite?.trim() || newSite.trim() === site) return;
-    if (!window.confirm(`确认将站点 ${site} 重命名为 ${newSite.trim()}？\n\n权限组和动作变量中的站点引用也会同步更新。`)) return;
+    if (!(await showUiConfirm(`确认将站点 ${site} 重命名为 ${newSite.trim()}？\n\n权限组和动作变量中的站点引用也会同步更新。`))) return;
     setSaving(true);
     setError("");
     try {
@@ -751,7 +782,7 @@ export function OperationsConsole() {
   }
 
   async function removeSite(site: string) {
-    if (!window.confirm(`确认删除站点 ${site} 及其配置？`)) return;
+    if (!(await showUiConfirm(`确认删除站点 ${site} 及其配置？`, { danger: true, confirmLabel: "删除站点" }))) return;
     setSaving(true);
     setError("");
     try {
@@ -774,7 +805,7 @@ export function OperationsConsole() {
   }
 
   async function endSession() {
-    if (!confirmDiscard()) return;
+    if (!(await confirmDiscard())) return;
     try {
       closeConsoleWorkspace();
       await releaseActiveConnections();
@@ -806,33 +837,33 @@ export function OperationsConsole() {
     setAboutOpen(false);
   }
 
-  function confirmDiscard() {
-    return !editorDirty || window.confirm("当前页面有未保存修改，确定放弃这些修改吗？");
+  async function confirmDiscard() {
+    return !editorDirty || showUiConfirm("当前页面有未保存修改，确定放弃这些修改吗？", {
+      danger: true,
+      confirmLabel: "放弃修改",
+    });
   }
 
-  function changeWorkspace(nextWorkspace: Workspace) {
+  async function changeWorkspace(nextWorkspace: Workspace) {
     if (workspace === nextWorkspace) return;
-    if (!confirmDiscard()) return;
+    if (!(await confirmDiscard())) return;
     setEditorDirty(false);
     setWorkspace(nextWorkspace);
   }
 
-  function changeVmTab(nextTab: VmTab) {
+  async function changeVmTab(nextTab: VmTab) {
     if (vmTab === nextTab) return;
-    if (!confirmDiscard()) return;
+    if (!(await confirmDiscard())) return;
     setEditorDirty(false);
     setVmTab(nextTab);
   }
 
-  useEffect(() => {
-    if (!editorDirty) return;
-    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warnBeforeUnload);
-    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
-  }, [editorDirty]);
+  async function changeStatusFilter(nextFilter: StatusFilter) {
+    if (!(await confirmDiscard())) return;
+    setEditorDirty(false);
+    setStatusFilter(nextFilter);
+    setWorkspace("dashboard");
+  }
 
   useEffect(() => {
     if (!aboutOpen) return;
@@ -857,16 +888,16 @@ export function OperationsConsole() {
     <div className="console-layout">
       <aside className="sidebar">
         <div className="sidebar-brand"><span className="brand-mark">OC</span><div><strong>Operations Console</strong><small>运维控制台</small></div></div>
-        <button className={workspace === "dashboard" ? "sidebar-home active" : "sidebar-home"} type="button" onClick={() => changeWorkspace("dashboard")}>
+        <button className={workspace === "dashboard" ? "sidebar-home active" : "sidebar-home"} type="button" onClick={() => void changeWorkspace("dashboard")}>
           <span>工作台</span><span>⌘</span>
         </button>
         <div className="sidebar-section">
           <div className="sidebar-label">资源视图</div>
-          <button type="button" className={statusFilter === "all" ? "status-nav active" : "status-nav"} onClick={() => { if (!confirmDiscard()) return; setEditorDirty(false); setStatusFilter("all"); setWorkspace("dashboard"); }}><span><i className="status-dot neutral" />全部主机</span><strong>{vmRows.length}</strong></button>
-          <button type="button" className={statusFilter === "healthy" ? "status-nav active" : "status-nav"} onClick={() => { if (!confirmDiscard()) return; setEditorDirty(false); setStatusFilter("healthy"); setWorkspace("dashboard"); }}><span><i className="status-dot healthy" />健康</span><strong>{healthyCount}</strong></button>
-          <button type="button" className={statusFilter === "problem" ? "status-nav active" : "status-nav"} onClick={() => { if (!confirmDiscard()) return; setEditorDirty(false); setStatusFilter("problem"); setWorkspace("dashboard"); }}><span><i className="status-dot unhealthy" />异常/警告</span><strong>{unhealthyCount}</strong></button>
-          <button type="button" className={statusFilter === "unknown" ? "status-nav active" : "status-nav"} onClick={() => { if (!confirmDiscard()) return; setEditorDirty(false); setStatusFilter("unknown"); setWorkspace("dashboard"); }}><span><i className="status-dot unknown" />未知</span><strong>{unknownCount}</strong></button>
-          {checkingCount > 0 && <button type="button" className={statusFilter === "checking" ? "status-nav active" : "status-nav"} onClick={() => { if (!confirmDiscard()) return; setEditorDirty(false); setStatusFilter("checking"); setWorkspace("dashboard"); }}><span><i className="status-dot checking" />检查中</span><strong>{checkingCount}</strong></button>}
+          <button type="button" className={statusFilter === "all" ? "status-nav active" : "status-nav"} onClick={() => void changeStatusFilter("all")}><span><i className="status-dot neutral" />全部主机</span><strong>{vmRows.length}</strong></button>
+          <button type="button" className={statusFilter === "healthy" ? "status-nav active" : "status-nav"} onClick={() => void changeStatusFilter("healthy")}><span><i className="status-dot healthy" />健康</span><strong>{healthyCount}</strong></button>
+          <button type="button" className={statusFilter === "problem" ? "status-nav active" : "status-nav"} onClick={() => void changeStatusFilter("problem")}><span><i className="status-dot unhealthy" />异常/警告</span><strong>{unhealthyCount}</strong></button>
+          <button type="button" className={statusFilter === "unknown" ? "status-nav active" : "status-nav"} onClick={() => void changeStatusFilter("unknown")}><span><i className="status-dot unknown" />未知</span><strong>{unknownCount}</strong></button>
+          {checkingCount > 0 && <button type="button" className={statusFilter === "checking" ? "status-nav active" : "status-nav"} onClick={() => void changeStatusFilter("checking")}><span><i className="status-dot checking" />检查中</span><strong>{checkingCount}</strong></button>}
         </div>
         <div className="sidebar-section vm-tree-section">
           <div className="sidebar-label"><span>TAG 资源树</span><span>{Object.keys(data.configs).length}</span></div>
@@ -887,7 +918,7 @@ export function OperationsConsole() {
                     return <div className="tree-group" key={config.site}>
                       <div className={siteActive ? "tree-site-row active" : "tree-site-row"}>
                         <button className="tree-node-toggle" type="button" aria-label={`${siteExpanded ? "收起" : "展开"} ${config.site}`} onClick={() => setExpandedSites((current) => ({ ...current, [siteKey]: !siteExpanded }))}>{siteExpanded ? "▾" : "▸"}</button>
-                        <button className="tree-site-main" type="button" onClick={() => openSite(config.site)}>
+                        <button className="tree-site-main" type="button" onClick={() => void openSite(config.site)}>
                           <strong>{config.site}</strong><b>{Object.keys(config.vms).length}</b>
                         </button>
                       </div>
@@ -900,7 +931,7 @@ export function OperationsConsole() {
                           return <div className="tree-resource-node" key={vmName}>
                             <div className={vmActive ? "tree-resource-row vm active" : "tree-resource-row vm"}>
                               <button className="tree-node-toggle" type="button" aria-label={`${vmExpanded ? "收起" : "展开"} ${vmName}`} onClick={() => setExpandedSites((current) => ({ ...current, [vmTreeKey]: !vmExpanded }))}>{vmExpanded ? "▾" : "▸"}</button>
-                              <button className="tree-node-main" type="button" onClick={() => openVm(config.site, vmName)} title={row?.statusTitle}>
+                              <button className="tree-node-main" type="button" onClick={() => void openVm(config.site, vmName)} title={row?.statusTitle}>
                                 <span><i className={`status-dot ${row?.status ?? "unknown"}`} />{vmName}</span><small>{statusText[row?.status ?? "unknown"]}</small>
                               </button>
                             </div>
@@ -912,12 +943,12 @@ export function OperationsConsole() {
                                 return <div className="tree-resource-node" key={serviceName}>
                                   <div className={serviceActive ? "tree-resource-row service active" : "tree-resource-row service"}>
                                     <button className="tree-node-toggle" type="button" aria-label={`${serviceExpanded ? "收起" : "展开"} ${serviceName}`} onClick={() => setExpandedSites((current) => ({ ...current, [serviceTreeKey]: !serviceExpanded }))}>{serviceExpanded ? "▾" : "▸"}</button>
-                                    <button className="tree-node-main" type="button" onClick={() => openService(config.site, vmName, serviceName)}><span>{serviceName}</span><small>{service.use_sudo ? `sudo · ${actions.length}` : actions.length}</small></button>
+                                    <button className="tree-node-main" type="button" onClick={() => void openService(config.site, vmName, serviceName)}><span>{serviceName}</span><small>{service.use_sudo ? `sudo · ${actions.length}` : actions.length}</small></button>
                                   </div>
                                   {serviceExpanded && <div className="tree-actions">
                                     {actions.map((actionName) => {
                                       const actionActive = selectedAction?.site === config.site && selectedAction.vm === vmName && selectedAction.service === serviceName && selectedAction.action === actionName;
-                                      return <button className={actionActive ? "tree-action active" : "tree-action"} type="button" key={actionName} onClick={() => openAction(config.site, vmName, serviceName, actionName)}><span aria-hidden>▶</span>{actionName}</button>;
+                                      return <button className={actionActive ? "tree-action active" : "tree-action"} type="button" key={actionName} onClick={() => void openAction(config.site, vmName, serviceName, actionName)}><span aria-hidden>▶</span>{actionName}</button>;
                                     })}
                                     {actions.length === 0 && <span className="tree-empty">没有动作</span>}
                                   </div>}
@@ -938,9 +969,9 @@ export function OperationsConsole() {
           </div>
         </div>
         <div className="sidebar-system">
-          {user.is_local_admin && <button className={workspace === "users" ? "active" : ""} type="button" onClick={() => changeWorkspace("users")}>用户与权限</button>}
-          {user.is_dev && <button className={workspace === "debug" ? "active" : ""} type="button" onClick={() => changeWorkspace("debug")}>连接调试</button>}
-          {user.is_dev && <button className={workspace === "scripts" ? "active" : ""} type="button" onClick={() => changeWorkspace("scripts")}>共享脚本</button>}
+          {user.is_local_admin && <button className={workspace === "users" ? "active" : ""} type="button" onClick={() => void changeWorkspace("users")}>用户与权限</button>}
+          {user.is_dev && <button className={workspace === "debug" ? "active" : ""} type="button" onClick={() => void changeWorkspace("debug")}>连接调试</button>}
+          {user.is_dev && <button className={workspace === "scripts" ? "active" : ""} type="button" onClick={() => void changeWorkspace("scripts")}>共享脚本</button>}
         </div>
       </aside>
 
@@ -1181,7 +1212,7 @@ function SiteWorkspace({
   }
 
   async function removeVm(vmName: string) {
-    if (!window.confirm(`确认删除 VM ${vmName}？\n\n该 VM 下的服务和动作配置也会一并删除。`)) return;
+    if (!(await showUiConfirm(`确认删除 VM ${vmName}？\n\n该 VM 下的服务和动作配置也会一并删除。`, { danger: true }))) return;
     try {
       await onDeleteVm(vmName);
     } catch {
@@ -1514,14 +1545,14 @@ function VmWorkspace(props: VmWorkspaceProps) {
     onEditorDirty(false);
   }
 
-  function selectActionForDrawer(nextSelection: Required<Pick<Selection, "site" | "vm" | "service" | "action">> | null) {
+  async function selectActionForDrawer(nextSelection: Required<Pick<Selection, "site" | "vm" | "service" | "action">> | null) {
     const isSameAction =
       nextSelection?.service === selectedAction?.service &&
       nextSelection?.action === selectedAction?.action;
     if (isSameAction) return;
     if (
       actionDraftDirty &&
-      !window.confirm("当前动作内容有未保存修改，确定放弃吗？")
+      !(await showUiConfirm("当前动作内容有未保存修改，确定放弃吗？", { danger: true }))
     ) {
       return;
     }
@@ -1549,7 +1580,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
         && prepared.name !== serviceEditor.originalName
         && selectedAction?.service === serviceEditor.originalName
         && actionDraftDirty
-        && !window.confirm("当前服务动作有未保存修改，重命名服务会放弃这些修改，确定继续吗？")
+        && !(await showUiConfirm("当前服务动作有未保存修改，重命名服务会放弃这些修改，确定继续吗？", { danger: true }))
       ) {
         return;
       }
@@ -1572,11 +1603,11 @@ function VmWorkspace(props: VmWorkspaceProps) {
     if (
       selectedAction?.service === serviceName
       && actionDraftDirty
-      && !window.confirm("当前服务动作有未保存修改，删除服务会放弃这些修改，确定继续吗？")
+      && !(await showUiConfirm("当前服务动作有未保存修改，删除服务会放弃这些修改，确定继续吗？", { danger: true }))
     ) {
       return;
     }
-    if (!window.confirm(`确认删除服务 ${serviceName}？\n\n该服务下的全部动作配置也会一并删除。`)) return;
+    if (!(await showUiConfirm(`确认删除服务 ${serviceName}？\n\n该服务下的全部动作配置也会一并删除。`, { danger: true }))) return;
     try {
       await onDeleteService(serviceName);
       if (selectedAction?.service === serviceName) {
@@ -1591,7 +1622,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
   }
 
   async function createActionForService(serviceName: string) {
-    const actionName = window.prompt("新动作名称")?.trim();
+    const actionName = (await showUiPrompt("新动作名称", "", { placeholder: "请输入动作名称" }))?.trim();
     if (!actionName) return;
     if (actionName.includes("/") || actionName === "." || actionName === "..") {
       setActionNotice("动作名称不能包含 /，也不能是 . 或 ..。");
@@ -1612,7 +1643,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
 
   async function renameSelectedAction() {
     if (!selectedAction || effectiveAction === undefined) return;
-    const newActionName = window.prompt("新的动作名称", selectedAction.action)?.trim();
+    const newActionName = (await showUiPrompt("新的动作名称", selectedAction.action))?.trim();
     if (!newActionName || newActionName === selectedAction.action) return;
     if (newActionName.includes("/") || newActionName === "." || newActionName === "..") {
       setActionNotice("动作名称不能包含 /，也不能是 . 或 ..。");
@@ -1634,7 +1665,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
 
   async function removeSelectedAction() {
     if (!selectedAction) return;
-    if (!window.confirm(`确认删除动作 ${selectedAction.action}？`)) return;
+    if (!(await showUiConfirm(`确认删除动作 ${selectedAction.action}？`, { danger: true }))) return;
     try {
       await onDeleteAction(selectedAction.service, selectedAction.action);
       setActionDraftDirty(false);
@@ -1696,7 +1727,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
     }
   }
 
-  function openShellConsole() {
+  async function openShellConsole() {
     const serviceName = shellTarget === "vm" ? undefined : shellTarget;
     const session = openConsoleSession({
       key: `shell:${config.site}/${vmName}/${shellTarget}`,
@@ -1705,7 +1736,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
       context: `${config.site} · ${vm.ip} · ${serviceName ? "Service directory shell" : "VM shell"}`,
     });
     if (!session) {
-      window.alert("浏览器阻止了终端标签页，请允许本站打开新标签页后重试。");
+      await showUiAlert("浏览器阻止了终端标签页，请允许本站打开新标签页后重试。");
       return;
     }
     session.connect(() =>
@@ -1753,7 +1784,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
                       <td><span className={`status-pill ${status}`}><i className={`status-dot ${status}`} />{statusText[status]}</span></td>
                       <td><span className={service.use_sudo ? "permission-badge sudo" : "permission-badge"}>{service.use_sudo ? "sudo" : "普通"}</span></td>
                       <td className="monospace">{service.location || "无远程详情权限"}</td>
-                      <td><div className="action-buttons">{Object.keys(service.actions).map((actionName) => <button className={selectedAction?.service === serviceName && selectedAction.action === actionName ? "action-chip active" : "action-chip"} type="button" key={actionName} onClick={() => selectActionForDrawer({ site: config.site, vm: vmName, service: serviceName, action: actionName })}>{actionName}</button>)}{Object.keys(service.actions).length === 0 && <span className="muted-text">无动作</span>}{user.is_dev && <button className="action-chip" type="button" disabled={saving} onClick={() => void createActionForService(serviceName)}>＋ 新建</button>}</div></td>
+                      <td><div className="action-buttons">{Object.keys(service.actions).map((actionName) => <button className={selectedAction?.service === serviceName && selectedAction.action === actionName ? "action-chip active" : "action-chip"} type="button" key={actionName} onClick={() => void selectActionForDrawer({ site: config.site, vm: vmName, service: serviceName, action: actionName })}>{actionName}</button>)}{Object.keys(service.actions).length === 0 && <span className="muted-text">无动作</span>}{user.is_dev && <button className="action-chip" type="button" disabled={saving} onClick={() => void createActionForService(serviceName)}>＋ 新建</button>}</div></td>
                       <td>{canRemote && <button className="text-button" type="button" onClick={() => { onShellTarget(serviceName); onTab("shell"); }}>进入服务目录</button>}</td>
                       {user.is_dev && <td><div className="row-actions">
                         <button className="text-button" type="button" disabled={saving} onClick={() => setServiceEditor({ originalName: serviceName, draft: createServiceEditorDraft(serviceName, service), error: "" })}>编辑</button>
@@ -1772,7 +1803,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
                 <div className="button-row">
                   {user.is_dev && <button className="text-button" type="button" disabled={saving} onClick={() => void renameSelectedAction()}>重命名</button>}
                   {user.is_dev && <button className="text-button danger-text" type="button" disabled={saving} onClick={() => void removeSelectedAction()}>删除</button>}
-                  <button className="icon-close" type="button" onClick={() => selectActionForDrawer(null)}>×</button>
+                  <button className="icon-close" type="button" onClick={() => void selectActionForDrawer(null)}>×</button>
                 </div>
               </div>
               {user.is_dev && actionDraft !== undefined && (
@@ -1817,7 +1848,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
                 <small>连接会在独立浏览器标签页中建立。之后打开的动作和 Shell 会话会成为该页面内的虚拟标签。</small>
               </div>
             </div>
-            <button className="button primary" type="button" onClick={openShellConsole}>在终端标签页打开 Shell</button>
+            <button className="button primary" type="button" onClick={() => void openShellConsole()}>在终端标签页打开 Shell</button>
           </div>
         </section>
       )}

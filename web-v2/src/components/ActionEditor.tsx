@@ -12,6 +12,7 @@ import {
   withActionVariables,
 } from "../../../web/src/actionConfig";
 import type { ActionValue, SharedScript } from "../../../web/src/types";
+import { showUiAlert, showUiPrompt } from "../dialogs";
 
 interface ActionEditorProps {
   action: ActionValue;
@@ -46,23 +47,23 @@ export function ActionEditor({
     onChange(withActionVariables(action, next));
   }
 
-  function addVariable() {
-    const name = window.prompt("变量名称");
+  async function addVariable() {
+    const name = await showUiPrompt("变量名称", "", { placeholder: "请输入变量名称" });
     if (!name?.trim()) return;
     const normalized = name.trim();
     if (Object.prototype.hasOwnProperty.call(variables, normalized)) {
-      window.alert(`变量 ${normalized} 已存在。`);
+      await showUiAlert(`变量 ${normalized} 已存在。`);
       return;
     }
     changeVariables({ ...variables, [normalized]: "" });
   }
 
-  function renameVariable(name: string) {
-    const nextName = window.prompt("新的变量名称", name);
+  async function renameVariable(name: string) {
+    const nextName = await showUiPrompt("新的变量名称", name);
     if (!nextName?.trim() || nextName.trim() === name) return;
     const normalized = nextName.trim();
     if (Object.prototype.hasOwnProperty.call(variables, normalized)) {
-      window.alert(`变量 ${normalized} 已存在。`);
+      await showUiAlert(`变量 ${normalized} 已存在。`);
       return;
     }
     const { [name]: value, ...remaining } = variables;
@@ -139,11 +140,11 @@ export function ActionEditor({
             <strong>默认变量</strong>
             <small>执行时仍可为当前用户覆盖这些值。</small>
           </div>
-          <button className="button" type="button" onClick={addVariable} disabled={saving}>添加变量</button>
+          <button className="button" type="button" onClick={() => void addVariable()} disabled={saving}>添加变量</button>
         </div>
         {Object.entries(variables).map(([name, value]) => (
           <div className="action-variable-edit-row" key={name}>
-            <button className="text-button variable-key" type="button" onClick={() => renameVariable(name)} disabled={saving}>{name}</button>
+            <button className="text-button variable-key" type="button" onClick={() => void renameVariable(name)} disabled={saving}>{name}</button>
             <input value={value} disabled={saving} onChange={(event) => changeVariables({ ...variables, [name]: event.target.value })} />
             <button className="text-button danger-text" type="button" onClick={() => deleteVariable(name)} disabled={saving}>删除</button>
           </div>

@@ -292,6 +292,29 @@ export function closeAllDebugConnections(): Promise<{ closed_ssh: number; closed
   });
 }
 
+export interface SshSessionPolicy {
+  idle_timeout_seconds: number;
+  prompt_timeout_seconds: number;
+}
+
+export function getSshSessionPolicy(): Promise<SshSessionPolicy> {
+  return request<SshSessionPolicy>("/api/connections/ssh/session-policy");
+}
+
+export function closeCurrentUserSshConnections(): Promise<{ closed_ssh: number }> {
+  return request<{ closed_ssh: number }>("/api/connections/ssh/close-all", {
+    method: "POST",
+    keepalive: true,
+  });
+}
+
+export function closeCurrentUserSftpConnections(keepalive = false): Promise<{ closed_sftp: number }> {
+  return request<{ closed_sftp: number }>("/api/connections/sftp/close-all", {
+    method: "POST",
+    keepalive,
+  });
+}
+
 export function getConfig(site: string): Promise<SiteConfig> {
   return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}`);
 }

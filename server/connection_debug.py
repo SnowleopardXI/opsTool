@@ -50,6 +50,7 @@ class DebugConnection:
     host: str
     port: int
     state: str
+    owner_user_id: Optional[int] = None
     service: Optional[str] = None
     action: Optional[str] = None
     message: str = ""
@@ -88,6 +89,7 @@ def register_connection(
     host: str,
     port: int,
     state: str,
+    owner_user_id: Optional[int] = None,
     service: Optional[str] = None,
     action: Optional[str] = None,
     message: str = "",
@@ -106,6 +108,7 @@ def register_connection(
             host=host,
             port=port,
             state=state,
+            owner_user_id=owner_user_id,
             message=message,
             close_callback=close_callback,
         )
@@ -156,3 +159,13 @@ def close_all_connections() -> int:
         if close_connection(connection_id):
             closed += 1
     return closed
+
+
+def close_connections_for_owner(owner_user_id: int) -> int:
+    with _lock:
+        ids = [
+            connection_id
+            for connection_id, connection in _connections.items()
+            if connection.owner_user_id == owner_user_id
+        ]
+    return sum(1 for connection_id in ids if close_connection(connection_id))

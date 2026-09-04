@@ -18,6 +18,7 @@ import type {
   AdUserProfile,
   ManagedUser,
 } from "../../../web/src/types";
+import { showUiConfirm, showUiPrompt } from "../dialogs";
 
 interface AccessManagementProps {
   sites: string[];
@@ -94,7 +95,7 @@ export function AccessManagement({ sites }: AccessManagementProps) {
   }
 
   async function removeUser(user: ManagedUser) {
-    if (!window.confirm(`确认删除用户 ${user.dc}\\${user.name}？`)) return;
+    if (!(await showUiConfirm(`确认删除用户 ${user.dc}\\${user.name}？`, { danger: true }))) return;
     setBusy(user.id);
     try {
       await deleteUser(user.id);
@@ -107,7 +108,10 @@ export function AccessManagement({ sites }: AccessManagementProps) {
   }
 
   async function resetPassword(user: ManagedUser) {
-    const password = window.prompt("输入至少 8 位的新密码");
+    const password = await showUiPrompt("输入至少 8 位的新密码", "", {
+      inputType: "password",
+      placeholder: "新密码",
+    });
     if (!password) return;
     setBusy(user.id);
     try {
@@ -179,7 +183,7 @@ export function AccessManagement({ sites }: AccessManagementProps) {
   }
 
   async function removeGroup(group: AccessGroup) {
-    if (!window.confirm(`确认删除权限组 ${group.name}？`)) return;
+    if (!(await showUiConfirm(`确认删除权限组 ${group.name}？`, { danger: true }))) return;
     setBusy(group.id);
     try {
       await deleteGroup(group.id);
