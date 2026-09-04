@@ -1038,6 +1038,153 @@ async def delete_vm_references(site: str, vm_names: list[str]) -> None:
     )
 
 
+async def delete_config_resource_references(
+    site: str,
+    vm_names: list[str],
+    services: list[tuple[str, str]],
+    actions: list[tuple[str, str, str]],
+) -> None:
+    """Delete references removed by a whole-site configuration replacement atomically."""
+    if not vm_names and not services and not actions:
+        return
+    site_key = site.casefold()
+    pool = _require_pool()
+    async with pool.acquire() as connection:
+        async with connection.transaction():
+            if vm_names:
+                await connection.execute(
+                    """
+                    DELETE FROM maintain_tool_user_action_variable_values
+                    WHERE LOWER(site) = $1
+                      AND vm = ANY($2::TEXT[])
+                    """,
+                    site_key,
+                    vm_names,
+                )
+            if services:
+                await connection.executemany(
+                    """
+                    DELETE FROM maintain_tool_user_action_variable_values
+                    WHERE LOWER(site) = $1 AND vm = $2 AND service = $3
+                    """,
+                    [(site_key, vm, service) for vm, service in services],
+                )
+            if actions:
+                await connection.executemany(
+                    """
+                    DELETE FROM maintain_tool_user_action_variable_values
+                    WHERE LOWER(site) = $1 AND vm = $2 AND service = $3 AND target_action = $4
+                    """,
+                    [(site_key, vm, service, action) for vm, service, action in actions],
+                )
+
+
+async def rename_vm_references(site: str, vm: str, new_vm: str) -> None:
+    pool = _require_pool()
+    async with pool.acquire() as connection:
+        async with connection.transaction():
+            if vm != new_vm:
+                await connection.execute(
+                    """
+                    DELETE FROM maintain_tool_user_action_variable_values
+                    WHERE LOWER(site) = $1 AND vm = $2
+                    """,
+                    site.casefold(),
+                    new_vm,
+                )
+            await connection.execute(
+                """
+                UPDATE maintain_tool_user_action_variable_values
+                SET vm = $3
+                WHERE LOWER(site) = $1 AND vm = $2
+                """,
+                site.casefold(),
+                vm,
+                new_vm,
+            )
+
+
+async def rename_service_references(site: str, vm: str, service: str, new_service: str) -> None:
+    pool = _require_pool()
+    async with pool.acquire() as connection:
+        async with connection.transaction():
+            if service != new_service:
+                await connection.execute(
+                    """
+                    DELETE FROM maintain_tool_user_action_variable_values
+                    WHERE LOWER(site) = $1 AND vm = $2 AND service = $3
+                    """,
+                    site.casefold(),
+                    vm,
+                    new_service,
+                )
+            await connection.execute(
+                """
+                UPDATE maintain_tool_user_action_variable_values
+                SET service = $4
+                WHERE LOWER(site) = $1 AND vm = $2 AND service = $3
+                """,
+                site.casefold(),
+                vm,
+                service,
+                new_service,
+            )
+
+
+async def delete_service_references(site: str, vm: str, service: str) -> None:
+    await _require_pool().execute(
+        """
+        DELETE FROM maintain_tool_user_action_variable_values
+        WHERE LOWER(site) = $1 AND vm = $2 AND service = $3
+        """,
+        site.casefold(),
+        vm,
+        service,
+    )
+
+
+async def rename_action_references(site: str, vm: str, service: str, action: str, new_action: str) -> None:
+    pool = _require_pool()
+    async with pool.acquire() as connection:
+        async with connection.transaction():
+            if action != new_action:
+                await connection.execute(
+                    """
+                    DELETE FROM maintain_tool_user_action_variable_values
+                    WHERE LOWER(site) = $1 AND vm = $2 AND service = $3 AND target_action = $4
+                    """,
+                    site.casefold(),
+                    vm,
+                    service,
+                    new_action,
+                )
+            await connection.execute(
+                """
+                UPDATE maintain_tool_user_action_variable_values
+                SET target_action = $5
+                WHERE LOWER(site) = $1 AND vm = $2 AND service = $3 AND target_action = $4
+                """,
+                site.casefold(),
+                vm,
+                service,
+                action,
+                new_action,
+            )
+
+
+async def delete_action_references(site: str, vm: str, service: str, action: str) -> None:
+    await _require_pool().execute(
+        """
+        DELETE FROM maintain_tool_user_action_variable_values
+        WHERE LOWER(site) = $1 AND vm = $2 AND service = $3 AND target_action = $4
+        """,
+        site.casefold(),
+        vm,
+        service,
+        action,
+    )
+
+
 async def _replace_group_sites(
     connection: asyncpg.Connection,
     group_id: int,

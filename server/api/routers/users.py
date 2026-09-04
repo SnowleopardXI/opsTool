@@ -225,6 +225,8 @@ async def create_managed_user(payload: UserCreateRequest, request: Request) -> U
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except audit.AuthenticationServiceError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.put(

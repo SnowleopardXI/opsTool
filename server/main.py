@@ -58,15 +58,21 @@ from .api.tags import AUDIT, CONFIGS, HEALTH, OPENAPI_TAGS, SYSTEM
 from .executor import StreamResult, stream_action, stream_service_shell, stream_vm_shell
 from .health_checks import run_site_health_checks, run_vm_health_checks
 from .models import (
+    ActionConfig,
+    ActionRenameRequest,
     AuditLogEntry,
     CombinedConfigsResponse,
     ConfigSummary,
+    ConsoleStateResponse,
     HealthChecksResponse,
     ScriptsConfig,
+    ServiceConfig,
+    ServiceRenameRequest,
     SiteConfig,
     SiteRenameRequest,
     UserActionVariableValues,
     VMConfig,
+    VMRenameRequest,
 )
 from .sftp_pool import close_idle_sftp_pool_connections, close_sftp_pool, close_sftp_pool_site, close_sftp_pool_vm
 from .version import get_version_info
@@ -87,19 +93,24 @@ ALLOWED_FRONTEND_ORIGINS = DEFAULT_FRONTEND_ORIGINS | {
     if origin.strip()
 }
 _config_update_locks: dict[str, asyncio.Lock] = {}
+_config_catalog_lock = asyncio.Lock()
 
 
 @contextlib.asynccontextmanager
 async def _lock_site_configs(*sites: str):
     keys = sorted({site.casefold() for site in sites})
     locks = [_config_update_locks.setdefault(key, asyncio.Lock()) for key in keys]
-    for lock in locks:
-        await lock.acquire()
+    acquired: list[asyncio.Lock] = []
+    await _config_catalog_lock.acquire()
     try:
+        for lock in locks:
+            await lock.acquire()
+            acquired.append(lock)
         yield
     finally:
-        for lock in reversed(locks):
+        for lock in reversed(acquired):
             lock.release()
+        _config_catalog_lock.release()
 
 
 def _validate_vm_backend_auth(vm_name: str, vm: VMConfig) -> None:
@@ -110,9 +121,93 @@ def _validate_vm_backend_auth(vm_name: str, vm: VMConfig) -> None:
         )
 
 
+def _validate_resource_name(name: str, resource: str) -> str:
+    normalized = name.strip()
+    if name != normalized or not normalized or "/" in normalized or normalized in {".", ".."}:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{resource} name cannot have surrounding whitespace and must be a non-empty URL path segment other than '.' or '..'.",
+        )
+    return name
+
+
 def _validate_config_vm_auth(config: SiteConfig) -> None:
     for vm_name, vm in config.vms.items():
+        _validate_resource_name(vm_name, "VM")
         _validate_vm_backend_auth(vm_name, vm)
+        _validate_vm_nested_resource_names(vm)
+
+
+def _validate_service_action_names(service: ServiceConfig) -> None:
+    for action_name in service.actions:
+        _validate_resource_name(action_name, "Action")
+
+
+def _validate_vm_nested_resource_names(vm: VMConfig) -> None:
+    for service_name, service in vm.services.items():
+        _validate_resource_name(service_name, "Service")
+        _validate_service_action_names(service)
+
+
+def _visible_combined_configs(
+    user: audit.AuditUser,
+    configs: dict[str, SiteConfig],
+    scripts: ScriptsConfig,
+) -> CombinedConfigsResponse:
+    visible = {site: config for site, config in configs.items() if user.can_access_site(site)}
+    if not user.is_dev:
+        visible = {
+            site: public_config(config, include_remote_details=user.can_remote_access(site))
+            for site, config in visible.items()
+        }
+        scripts = ScriptsConfig()
+    return CombinedConfigsResponse(configs=visible, scripts=scripts)
+
+
+async def _collect_user_action_variable_values(
+    user: audit.AuditUser,
+    configs: dict[str, SiteConfig],
+) -> list[UserActionVariableValues]:
+    stored_values = await audit.list_user_action_variable_values(user.id)
+    stored_by_target = {
+        (str(item["site"]).casefold(), item["vm"], item["service"], item["action"]): item["variables"]
+        for item in stored_values
+    }
+    response: list[UserActionVariableValues] = []
+    for site, config in configs.items():
+        if not user.can_access_site(site):
+            continue
+        for vm_name, vm_config in config.vms.items():
+            for service_name, service_config in vm_config.services.items():
+                for action_name, action_config in service_config.actions.items():
+                    defaults = {} if isinstance(action_config, str) else dict(action_config.variables)
+                    if not defaults:
+                        continue
+                    target = (site.casefold(), vm_name, service_name, action_name)
+                    stored = stored_by_target.get(target, {})
+                    personal_values = {
+                        name: stored.get(name, default_value)
+                        for name, default_value in defaults.items()
+                    }
+                    if stored_by_target.get(target) != personal_values:
+                        await audit.save_user_action_variable_values(
+                            user.id,
+                            site,
+                            vm_name,
+                            service_name,
+                            action_name,
+                            personal_values,
+                        )
+                    response.append(
+                        UserActionVariableValues(
+                            site=site,
+                            vm=vm_name,
+                            service=service_name,
+                            action=action_name,
+                            variables=personal_values,
+                        )
+                    )
+    return response
 
 
 @contextlib.asynccontextmanager
@@ -313,18 +408,31 @@ def list_configs(request: Request) -> list[ConfigSummary]:
     tags=[CONFIGS],
     responses={200: {"description": "Combined configuration map"}},
 )
-def get_combined_configs(request: Request) -> CombinedConfigsResponse:
+async def get_combined_configs(request: Request) -> CombinedConfigsResponse:
     user = _request_user(request)
-    configs = config_store.load_all_configs()
-    scripts = config_store.load_scripts()
-    configs = {site: config for site, config in configs.items() if user.can_access_site(site)}
-    if not user.is_dev:
-        configs = {
-            site: public_config(config, include_remote_details=user.can_remote_access(site))
-            for site, config in configs.items()
-        }
-        scripts = ScriptsConfig()
-    return CombinedConfigsResponse(configs=configs, scripts=scripts)
+    async with _lock_site_configs():
+        return _visible_combined_configs(
+            user,
+            config_store.load_all_configs(),
+            config_store.load_scripts(),
+        )
+
+
+@app.get(
+    "/api/configs/console-state",
+    response_model=ConsoleStateResponse,
+    summary="Get one consistent console configuration and action-value snapshot",
+    tags=[CONFIGS],
+)
+async def get_console_state(request: Request) -> ConsoleStateResponse:
+    user = _request_user(request)
+    _set_audit_target(request, resource_type="config")
+    async with _lock_site_configs():
+        configs = config_store.load_all_configs()
+        return ConsoleStateResponse(
+            combined=_visible_combined_configs(user, configs, config_store.load_scripts()),
+            action_variable_values=await _collect_user_action_variable_values(user, configs),
+        )
 
 
 @app.get(
@@ -355,49 +463,8 @@ def get_config(
 async def get_user_action_variable_values(request: Request) -> list[UserActionVariableValues]:
     user = _request_user(request)
     _set_audit_target(request, resource_type="action_variable_values")
-    stored_values = await audit.list_user_action_variable_values(user.id)
-    stored_by_target = {
-        (item["site"], item["vm"], item["service"], item["action"]): item["variables"]
-        for item in stored_values
-    }
-    response: list[UserActionVariableValues] = []
-
-    for site in config_store.load_all_configs():
-        if not user.can_access_site(site):
-            continue
-        async with _lock_site_configs(site):
-            try:
-                config = config_store.load_config(site)
-            except FileNotFoundError:
-                continue
-            for vm_name, vm_config in config.vms.items():
-                for service_name, service_config in vm_config.services.items():
-                    for action_name, action_config in service_config.actions.items():
-                        defaults = {} if isinstance(action_config, str) else dict(action_config.variables)
-                        if not defaults:
-                            continue
-                        target = (site, vm_name, service_name, action_name)
-                        personal_values = {**defaults, **stored_by_target.get(target, {})}
-                        if stored_by_target.get(target) != personal_values:
-                            await audit.save_user_action_variable_values(
-                                user.id,
-                                site,
-                                vm_name,
-                                service_name,
-                                action_name,
-                                personal_values,
-                            )
-                        response.append(
-                            UserActionVariableValues(
-                                site=site,
-                                vm=vm_name,
-                                service=service_name,
-                                action=action_name,
-                                variables=personal_values,
-                            )
-                        )
-
-    return response
+    async with _lock_site_configs():
+        return await _collect_user_action_variable_values(user, config_store.load_all_configs())
 
 
 @app.get("/api/scripts", response_model=ScriptsConfig, summary="Get shared action scripts", tags=[CONFIGS])
@@ -481,36 +548,57 @@ async def put_config(
     async with _lock_site_configs(site):
         try:
             existing = config_store.load_config(site)
-        except FileNotFoundError:
-            existing = None
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         try:
             saved = config_store.save_config(config)
         except config_store.ConfigStoreError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        removed_vms = [] if existing is None else [vm_name for vm_name in existing.vms if vm_name not in saved.vms]
+        removed_vms: list[str] = []
+        removed_services: list[tuple[str, str]] = []
+        removed_actions: list[tuple[str, str, str]] = []
+        removed_vms = [vm_name for vm_name in existing.vms if vm_name not in saved.vms]
+        for vm_name in existing.vms.keys() & saved.vms.keys():
+            old_services = existing.vms[vm_name].services
+            new_services = saved.vms[vm_name].services
+            removed_services.extend(
+                (vm_name, service_name)
+                for service_name in old_services
+                if service_name not in new_services
+            )
+            for service_name in old_services.keys() & new_services.keys():
+                removed_actions.extend(
+                    (vm_name, service_name, action_name)
+                    for action_name in old_services[service_name].actions
+                    if action_name not in new_services[service_name].actions
+                )
         try:
-            await audit.delete_vm_references(site, removed_vms)
-        except Exception:
-            if existing is not None:
-                try:
-                    config_store.save_config(existing)
-                except Exception:
-                    logger.exception("Failed to restore site config %s after VM reference cleanup failed.", site)
+            await audit.delete_config_resource_references(
+                site,
+                removed_vms,
+                removed_services,
+                removed_actions,
+            )
+        except BaseException:
+            try:
+                config_store.save_config(existing)
+            except Exception:
+                logger.exception("Failed to restore site config %s after VM reference cleanup failed.", site)
             raise
 
         connection_fields = ("ip", "user", "port", "password", "key", "putty_key")
-        if existing is not None:
-            for vm_name, old_vm in existing.vms.items():
-                new_vm = saved.vms.get(vm_name)
-                if new_vm is None or any(getattr(old_vm, field) != getattr(new_vm, field) for field in connection_fields):
-                    close_sftp_pool_vm(site, vm_name)
+        for vm_name, old_vm in existing.vms.items():
+            new_vm = saved.vms.get(vm_name)
+            if new_vm is None or any(getattr(old_vm, field) != getattr(new_vm, field) for field in connection_fields):
+                close_sftp_pool_vm(site, vm_name)
         return saved
 
 
 @app.post(
     "/api/configs/{site}/vms/{vm}",
     response_model=SiteConfig,
+    status_code=201,
     summary="Create one VM in the latest site config",
     tags=[CONFIGS],
 )
@@ -520,10 +608,12 @@ async def create_vm_config(
     vm_config: VMConfig,
     request: Request,
 ) -> SiteConfig:
+    vm = _validate_resource_name(vm, "VM")
     _set_audit_target(request, resource_type="config", site=site, vm=vm, file_path=f"configs/sites/{site}.json")
     require_dev_user(request)
     require_site_access(request, site)
     _validate_vm_backend_auth(vm, vm_config)
+    _validate_vm_nested_resource_names(vm_config)
     async with _lock_site_configs(site):
         try:
             config = config_store.load_config(site)
@@ -546,6 +636,7 @@ async def update_vm_config(
     vm_config: VMConfig,
     request: Request,
 ) -> SiteConfig:
+    vm = _validate_resource_name(vm, "VM")
     _set_audit_target(request, resource_type="config", site=site, vm=vm, file_path=f"configs/sites/{site}.json")
     require_dev_user(request)
     require_site_access(request, site)
@@ -566,6 +657,53 @@ async def update_vm_config(
         return saved
 
 
+@app.post(
+    "/api/configs/{site}/vms/{vm}/rename",
+    response_model=SiteConfig,
+    summary="Rename and update one VM in the latest site config",
+    tags=[CONFIGS],
+)
+async def rename_vm_config(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name")],
+    vm: Annotated[str, ApiPath(min_length=1, description="Current VM name")],
+    payload: VMRenameRequest,
+    request: Request,
+) -> SiteConfig:
+    vm = _validate_resource_name(vm, "VM")
+    new_vm = _validate_resource_name(payload.new_vm, "VM")
+    _set_audit_target(request, resource_type="config", site=site, vm=vm, file_path=f"configs/sites/{site}.json")
+    require_dev_user(request)
+    require_site_access(request, site)
+    _validate_vm_backend_auth(new_vm, payload.config)
+    async with _lock_site_configs(site):
+        try:
+            config = config_store.load_config(site)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        old_vm = config.vms.get(vm)
+        if old_vm is None:
+            raise HTTPException(status_code=404, detail=f"VM '{vm}' does not exist.")
+        if new_vm != vm and new_vm in config.vms:
+            raise HTTPException(status_code=409, detail=f"VM '{new_vm}' already exists.")
+
+        updated_vm = payload.config.model_copy(update={"services": old_vm.services})
+        vms = {
+            (new_vm if name == vm else name): (updated_vm if name == vm else value)
+            for name, value in config.vms.items()
+        }
+        saved = config_store.save_config(config.model_copy(update={"vms": vms}))
+        try:
+            await audit.rename_vm_references(site, vm, new_vm)
+        except BaseException:
+            try:
+                config_store.save_config(config)
+            except Exception:
+                logger.exception("Failed to restore VM %s in site %s after rename cleanup failed.", vm, site)
+            raise
+        close_sftp_pool_vm(site, vm)
+        return saved
+
+
 @app.delete(
     "/api/configs/{site}/vms/{vm}",
     response_model=SiteConfig,
@@ -577,6 +715,7 @@ async def delete_vm_config(
     vm: Annotated[str, ApiPath(min_length=1, description="VM name")],
     request: Request,
 ) -> SiteConfig:
+    vm = _validate_resource_name(vm, "VM")
     _set_audit_target(request, resource_type="config", site=site, vm=vm, file_path=f"configs/sites/{site}.json")
     require_dev_user(request)
     require_site_access(request, site)
@@ -591,13 +730,373 @@ async def delete_vm_config(
         saved = config_store.save_config(config.model_copy(update={"vms": vms}))
         try:
             await audit.delete_vm_references(site, [vm])
-        except Exception:
+        except BaseException:
             try:
                 config_store.save_config(config)
             except Exception:
                 logger.exception("Failed to restore VM %s in site %s after reference cleanup failed.", vm, site)
             raise
         close_sftp_pool_vm(site, vm)
+        return saved
+
+
+@app.post(
+    "/api/configs/{site}/vms/{vm}/services/{service}",
+    response_model=SiteConfig,
+    status_code=201,
+    summary="Create one service in the latest VM config",
+    tags=[CONFIGS],
+)
+async def create_service_config(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name")],
+    vm: Annotated[str, ApiPath(min_length=1, description="VM name")],
+    service: Annotated[str, ApiPath(min_length=1, description="Service name")],
+    service_config: ServiceConfig,
+    request: Request,
+) -> SiteConfig:
+    vm = _validate_resource_name(vm, "VM")
+    service = _validate_resource_name(service, "Service")
+    _set_audit_target(request, resource_type="config", site=site, vm=vm, service=service, file_path=f"configs/sites/{site}.json")
+    require_dev_user(request)
+    require_site_access(request, site)
+    _validate_service_action_names(service_config)
+    async with _lock_site_configs(site):
+        try:
+            config = config_store.load_config(site)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        vm_config = config.vms.get(vm)
+        if vm_config is None:
+            raise HTTPException(status_code=404, detail=f"VM '{vm}' does not exist.")
+        if service in vm_config.services:
+            raise HTTPException(status_code=409, detail=f"Service '{service}' already exists.")
+        services = {**vm_config.services, service: service_config}
+        vms = {**config.vms, vm: vm_config.model_copy(update={"services": services})}
+        return config_store.save_config(config.model_copy(update={"vms": vms}))
+
+
+@app.put(
+    "/api/configs/{site}/vms/{vm}/services/{service}",
+    response_model=SiteConfig,
+    summary="Update one service in the latest VM config",
+    tags=[CONFIGS],
+)
+async def update_service_config(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name")],
+    vm: Annotated[str, ApiPath(min_length=1, description="VM name")],
+    service: Annotated[str, ApiPath(min_length=1, description="Service name")],
+    service_config: ServiceConfig,
+    request: Request,
+) -> SiteConfig:
+    vm = _validate_resource_name(vm, "VM")
+    service = _validate_resource_name(service, "Service")
+    _set_audit_target(request, resource_type="config", site=site, vm=vm, service=service, file_path=f"configs/sites/{site}.json")
+    require_dev_user(request)
+    require_site_access(request, site)
+    async with _lock_site_configs(site):
+        try:
+            config = config_store.load_config(site)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        vm_config = config.vms.get(vm)
+        if vm_config is None:
+            raise HTTPException(status_code=404, detail=f"VM '{vm}' does not exist.")
+        old_service = vm_config.services.get(service)
+        if old_service is None:
+            raise HTTPException(status_code=404, detail=f"Service '{service}' does not exist.")
+        updated_service = service_config.model_copy(update={"actions": old_service.actions})
+        services = {**vm_config.services, service: updated_service}
+        vms = {**config.vms, vm: vm_config.model_copy(update={"services": services})}
+        return config_store.save_config(config.model_copy(update={"vms": vms}))
+
+
+@app.post(
+    "/api/configs/{site}/vms/{vm}/services/{service}/rename",
+    response_model=SiteConfig,
+    summary="Rename and update one service in the latest VM config",
+    tags=[CONFIGS],
+)
+async def rename_service_config(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name")],
+    vm: Annotated[str, ApiPath(min_length=1, description="VM name")],
+    service: Annotated[str, ApiPath(min_length=1, description="Current service name")],
+    payload: ServiceRenameRequest,
+    request: Request,
+) -> SiteConfig:
+    vm = _validate_resource_name(vm, "VM")
+    service = _validate_resource_name(service, "Service")
+    new_service = _validate_resource_name(payload.new_service, "Service")
+    _set_audit_target(request, resource_type="config", site=site, vm=vm, service=service, file_path=f"configs/sites/{site}.json")
+    require_dev_user(request)
+    require_site_access(request, site)
+    async with _lock_site_configs(site):
+        try:
+            config = config_store.load_config(site)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        vm_config = config.vms.get(vm)
+        if vm_config is None:
+            raise HTTPException(status_code=404, detail=f"VM '{vm}' does not exist.")
+        old_service = vm_config.services.get(service)
+        if old_service is None:
+            raise HTTPException(status_code=404, detail=f"Service '{service}' does not exist.")
+        if new_service != service and new_service in vm_config.services:
+            raise HTTPException(status_code=409, detail=f"Service '{new_service}' already exists.")
+
+        updated_service = payload.config.model_copy(update={"actions": old_service.actions})
+        services = {
+            (new_service if name == service else name): (updated_service if name == service else value)
+            for name, value in vm_config.services.items()
+        }
+        vms = {**config.vms, vm: vm_config.model_copy(update={"services": services})}
+        saved = config_store.save_config(config.model_copy(update={"vms": vms}))
+        try:
+            await audit.rename_service_references(site, vm, service, new_service)
+        except BaseException:
+            try:
+                config_store.save_config(config)
+            except Exception:
+                logger.exception("Failed to restore service %s on %s/%s after rename cleanup failed.", service, site, vm)
+            raise
+        return saved
+
+
+@app.delete(
+    "/api/configs/{site}/vms/{vm}/services/{service}",
+    response_model=SiteConfig,
+    summary="Delete one service from the latest VM config",
+    tags=[CONFIGS],
+)
+async def delete_service_config(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name")],
+    vm: Annotated[str, ApiPath(min_length=1, description="VM name")],
+    service: Annotated[str, ApiPath(min_length=1, description="Service name")],
+    request: Request,
+) -> SiteConfig:
+    vm = _validate_resource_name(vm, "VM")
+    service = _validate_resource_name(service, "Service")
+    _set_audit_target(request, resource_type="config", site=site, vm=vm, service=service, file_path=f"configs/sites/{site}.json")
+    require_dev_user(request)
+    require_site_access(request, site)
+    async with _lock_site_configs(site):
+        try:
+            config = config_store.load_config(site)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        vm_config = config.vms.get(vm)
+        if vm_config is None:
+            raise HTTPException(status_code=404, detail=f"VM '{vm}' does not exist.")
+        if service not in vm_config.services:
+            raise HTTPException(status_code=404, detail=f"Service '{service}' does not exist.")
+        services = {name: value for name, value in vm_config.services.items() if name != service}
+        vms = {**config.vms, vm: vm_config.model_copy(update={"services": services})}
+        saved = config_store.save_config(config.model_copy(update={"vms": vms}))
+        try:
+            await audit.delete_service_references(site, vm, service)
+        except BaseException:
+            try:
+                config_store.save_config(config)
+            except Exception:
+                logger.exception("Failed to restore service %s on %s/%s after reference cleanup failed.", service, site, vm)
+            raise
+        return saved
+
+
+@app.put(
+    "/api/configs/{site}/vms/{vm}/services/{service}/actions/{action}",
+    response_model=SiteConfig,
+    summary="Update one action in the latest service config",
+    tags=[CONFIGS],
+)
+async def update_action_config(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name")],
+    vm: Annotated[str, ApiPath(min_length=1, description="VM name")],
+    service: Annotated[str, ApiPath(min_length=1, description="Service name")],
+    action: Annotated[str, ApiPath(min_length=1, description="Action name")],
+    action_config: Union[str, ActionConfig],
+    request: Request,
+) -> SiteConfig:
+    vm = _validate_resource_name(vm, "VM")
+    service = _validate_resource_name(service, "Service")
+    action = _validate_resource_name(action, "Action")
+    _set_audit_target(
+        request,
+        resource_type="config",
+        site=site,
+        vm=vm,
+        service=service,
+        target_action=action,
+        file_path=f"configs/sites/{site}.json",
+    )
+    require_dev_user(request)
+    require_site_access(request, site)
+    async with _lock_site_configs(site):
+        try:
+            config = config_store.load_config(site)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        vm_config = config.vms.get(vm)
+        service_config = vm_config.services.get(service) if vm_config is not None else None
+        if service_config is None or action not in service_config.actions:
+            raise HTTPException(status_code=404, detail=f"Action '{action}' does not exist.")
+        actions = {**service_config.actions, action: action_config}
+        services = {**vm_config.services, service: service_config.model_copy(update={"actions": actions})}
+        vms = {**config.vms, vm: vm_config.model_copy(update={"services": services})}
+        return config_store.save_config(config.model_copy(update={"vms": vms}))
+
+
+@app.post(
+    "/api/configs/{site}/vms/{vm}/services/{service}/actions/{action}",
+    response_model=SiteConfig,
+    status_code=201,
+    summary="Create one action in the latest service config",
+    tags=[CONFIGS],
+)
+async def create_action_config(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name")],
+    vm: Annotated[str, ApiPath(min_length=1, description="VM name")],
+    service: Annotated[str, ApiPath(min_length=1, description="Service name")],
+    action: Annotated[str, ApiPath(min_length=1, description="Action name")],
+    action_config: Union[str, ActionConfig],
+    request: Request,
+) -> SiteConfig:
+    vm = _validate_resource_name(vm, "VM")
+    service = _validate_resource_name(service, "Service")
+    action = _validate_resource_name(action, "Action")
+    _set_audit_target(
+        request,
+        resource_type="config",
+        site=site,
+        vm=vm,
+        service=service,
+        target_action=action,
+        file_path=f"configs/sites/{site}.json",
+    )
+    require_dev_user(request)
+    require_site_access(request, site)
+    async with _lock_site_configs(site):
+        try:
+            config = config_store.load_config(site)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        vm_config = config.vms.get(vm)
+        service_config = vm_config.services.get(service) if vm_config is not None else None
+        if service_config is None:
+            raise HTTPException(status_code=404, detail=f"Service '{service}' does not exist.")
+        if action in service_config.actions:
+            raise HTTPException(status_code=409, detail=f"Action '{action}' already exists.")
+        actions = {**service_config.actions, action: action_config}
+        services = {**vm_config.services, service: service_config.model_copy(update={"actions": actions})}
+        vms = {**config.vms, vm: vm_config.model_copy(update={"services": services})}
+        return config_store.save_config(config.model_copy(update={"vms": vms}))
+
+
+@app.post(
+    "/api/configs/{site}/vms/{vm}/services/{service}/actions/{action}/rename",
+    response_model=SiteConfig,
+    summary="Rename and update one action in the latest service config",
+    tags=[CONFIGS],
+)
+async def rename_action_config(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name")],
+    vm: Annotated[str, ApiPath(min_length=1, description="VM name")],
+    service: Annotated[str, ApiPath(min_length=1, description="Service name")],
+    action: Annotated[str, ApiPath(min_length=1, description="Current action name")],
+    payload: ActionRenameRequest,
+    request: Request,
+) -> SiteConfig:
+    vm = _validate_resource_name(vm, "VM")
+    service = _validate_resource_name(service, "Service")
+    action = _validate_resource_name(action, "Action")
+    new_action = _validate_resource_name(payload.new_action, "Action")
+    _set_audit_target(
+        request,
+        resource_type="config",
+        site=site,
+        vm=vm,
+        service=service,
+        target_action=action,
+        file_path=f"configs/sites/{site}.json",
+    )
+    require_dev_user(request)
+    require_site_access(request, site)
+    async with _lock_site_configs(site):
+        try:
+            config = config_store.load_config(site)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        vm_config = config.vms.get(vm)
+        service_config = vm_config.services.get(service) if vm_config is not None else None
+        if service_config is None or action not in service_config.actions:
+            raise HTTPException(status_code=404, detail=f"Action '{action}' does not exist.")
+        if new_action != action and new_action in service_config.actions:
+            raise HTTPException(status_code=409, detail=f"Action '{new_action}' already exists.")
+        actions = {
+            (new_action if name == action else name): (payload.config if name == action else value)
+            for name, value in service_config.actions.items()
+        }
+        services = {**vm_config.services, service: service_config.model_copy(update={"actions": actions})}
+        vms = {**config.vms, vm: vm_config.model_copy(update={"services": services})}
+        saved = config_store.save_config(config.model_copy(update={"vms": vms}))
+        try:
+            await audit.rename_action_references(site, vm, service, action, new_action)
+        except BaseException:
+            try:
+                config_store.save_config(config)
+            except Exception:
+                logger.exception("Failed to restore action %s on %s/%s/%s after rename cleanup failed.", action, site, vm, service)
+            raise
+        return saved
+
+
+@app.delete(
+    "/api/configs/{site}/vms/{vm}/services/{service}/actions/{action}",
+    response_model=SiteConfig,
+    summary="Delete one action from the latest service config",
+    tags=[CONFIGS],
+)
+async def delete_action_config(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name")],
+    vm: Annotated[str, ApiPath(min_length=1, description="VM name")],
+    service: Annotated[str, ApiPath(min_length=1, description="Service name")],
+    action: Annotated[str, ApiPath(min_length=1, description="Action name")],
+    request: Request,
+) -> SiteConfig:
+    vm = _validate_resource_name(vm, "VM")
+    service = _validate_resource_name(service, "Service")
+    action = _validate_resource_name(action, "Action")
+    _set_audit_target(
+        request,
+        resource_type="config",
+        site=site,
+        vm=vm,
+        service=service,
+        target_action=action,
+        file_path=f"configs/sites/{site}.json",
+    )
+    require_dev_user(request)
+    require_site_access(request, site)
+    async with _lock_site_configs(site):
+        try:
+            config = config_store.load_config(site)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        vm_config = config.vms.get(vm)
+        service_config = vm_config.services.get(service) if vm_config is not None else None
+        if service_config is None or action not in service_config.actions:
+            raise HTTPException(status_code=404, detail=f"Action '{action}' does not exist.")
+        actions = {name: value for name, value in service_config.actions.items() if name != action}
+        services = {**vm_config.services, service: service_config.model_copy(update={"actions": actions})}
+        vms = {**config.vms, vm: vm_config.model_copy(update={"services": services})}
+        saved = config_store.save_config(config.model_copy(update={"vms": vms}))
+        try:
+            await audit.delete_action_references(site, vm, service, action)
+        except BaseException:
+            try:
+                config_store.save_config(config)
+            except Exception:
+                logger.exception("Failed to restore action %s on %s/%s/%s after reference cleanup failed.", action, site, vm, service)
+            raise
         return saved
 
 
@@ -629,12 +1128,14 @@ async def rename_config(
             renamed = config_store.rename_config(site, new_site)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except config_store.ConfigAlreadyExistsError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except config_store.ConfigStoreError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         try:
             await audit.rename_site_references(site, new_site)
-        except Exception:
+        except BaseException:
             try:
                 config_store.rename_config(new_site, site)
             except Exception:
@@ -648,9 +1149,10 @@ async def rename_config(
 @app.post(
     "/api/configs",
     response_model=SiteConfig,
+    status_code=201,
     summary="Create a site config",
     tags=[CONFIGS],
-    responses={200: {"description": "Created site config"}},
+    responses={201: {"description": "Created site config"}},
 )
 async def create_config(
     config: SiteConfig,
@@ -668,7 +1170,9 @@ async def create_config(
     _validate_config_vm_auth(config)
     async with _lock_site_configs(config.site):
         try:
-            return config_store.save_config(config)
+            return config_store.create_config(config)
+        except config_store.ConfigAlreadyExistsError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except config_store.ConfigStoreError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -703,7 +1207,7 @@ async def delete_config(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         try:
             await audit.delete_site_references(site)
-        except Exception:
+        except BaseException:
             try:
                 config_store.save_config(deleted)
             except Exception:

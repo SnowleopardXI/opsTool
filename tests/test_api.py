@@ -10,7 +10,7 @@ from server import audit
 from server.api import audit_context, dependencies
 from server.api.middleware import AuthenticationAuditMiddleware
 from server.api.routers import auth, users
-from server.models import ActionConfig, HealthCheckConfig, ServiceConfig, SiteConfig, VMConfig
+from server.models import ActionConfig, HealthCheckConfig, ServiceConfig, SiteConfig, UserCreateRequest, VMConfig
 from tests.factories import make_user
 
 
@@ -134,6 +134,24 @@ class AuthenticationMiddlewareTests(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json(), {"detail": "Authentication required."})
         self.assertEqual(record.await_args.kwargs["status_code"], 401)
+
+
+class UserCrudErrorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_create_user_reports_invalid_groups_as_bad_request(self) -> None:
+        request = make_request("/api/users", make_user())
+        payload = UserCreateRequest(dc="corp", name="alice", group_ids=[999])
+        with patch.object(users.audit, "get_ad_user_profile", new=AsyncMock(return_value={
+            "dc": "corp",
+            "sAMAccountName": "alice",
+        })), patch.object(
+            users.audit,
+            "create_ad_user",
+            new=AsyncMock(side_effect=ValueError("One or more selected groups do not exist.")),
+        ):
+            with self.assertRaises(HTTPException) as error:
+                await users.create_managed_user(payload, request)
+
+        self.assertEqual(error.exception.status_code, 400)
 
 
 if __name__ == "__main__":

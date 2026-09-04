@@ -66,6 +66,20 @@ describe("site VM configuration", () => {
     })).toThrow("已存在");
   });
 
+  it("rejects renaming a VM over another existing VM", () => {
+    const withSecondVm: SiteConfig = {
+      ...config,
+      vms: {
+        ...config.vms,
+        target: { ...config.vms.existing, ip: "10.0.0.2" },
+      },
+    };
+    expect(() => saveVmDraft(withSecondVm, "existing", {
+      ...createVmEditorDraft("existing", withSecondVm.vms.existing),
+      name: "target",
+    })).toThrow("已存在");
+  });
+
   it("requires authentication usable by backend SSH connections", () => {
     expect(() => saveVmDraft(config, null, {
       ...createVmEditorDraft(),
@@ -86,11 +100,14 @@ describe("site VM configuration", () => {
     })).toThrow("/");
   });
 
-  it("does not rename an existing VM through connection editing", () => {
-    expect(() => saveVmDraft(config, "existing", {
+  it("renames an existing VM while preserving its nested config", () => {
+    const saved = saveVmDraft(config, "existing", {
       ...createVmEditorDraft("existing", config.vms.existing),
       name: "renamed",
-    })).toThrow("不能");
+    });
+
+    expect(saved.vms.existing).toBeUndefined();
+    expect(saved.vms.renamed.services).toEqual(config.vms.existing.services);
   });
 
   it("updates health checks while preserving their variables", () => {

@@ -23,13 +23,16 @@
 import type {
   AccessGroup,
   AccessGroupInput,
+  ActionValue,
   AdUserProfile,
   AuthUser,
   CombinedConfigsResponse,
   ConfigSummary,
+  ConsoleStateResponse,
   HealthChecksResponse,
   ManagedUser,
   ScriptsConfig,
+  ServiceConfig,
   SftpEntry,
   SiteConfig,
   UserActionVariableValues,
@@ -297,6 +300,10 @@ export function getCombinedConfigs(): Promise<CombinedConfigsResponse> {
   return request<CombinedConfigsResponse>("/api/configs/combined");
 }
 
+export function getConsoleState(): Promise<ConsoleStateResponse> {
+  return request<ConsoleStateResponse>("/api/configs/console-state");
+}
+
 export function getUserActionVariableValues(): Promise<UserActionVariableValues[]> {
   return request<UserActionVariableValues[]>("/api/action-variable-values");
 }
@@ -357,8 +364,69 @@ export function updateVmConfig(site: string, vm: string, config: VMConfig): Prom
   });
 }
 
+export function renameVmConfig(site: string, vm: string, newVm: string, config: VMConfig): Promise<SiteConfig> {
+  return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}/vms/${encodeURIComponent(vm)}/rename`, {
+    method: "POST",
+    body: JSON.stringify({ new_vm: newVm, config }),
+  });
+}
+
 export function deleteVmConfig(site: string, vm: string): Promise<SiteConfig> {
   return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}/vms/${encodeURIComponent(vm)}`, {
+    method: "DELETE",
+  });
+}
+
+export function createServiceConfig(site: string, vm: string, service: string, config: ServiceConfig): Promise<SiteConfig> {
+  return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}/vms/${encodeURIComponent(vm)}/services/${encodeURIComponent(service)}`, {
+    method: "POST",
+    body: JSON.stringify(config),
+  });
+}
+
+export function updateServiceConfig(site: string, vm: string, service: string, config: ServiceConfig): Promise<SiteConfig> {
+  return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}/vms/${encodeURIComponent(vm)}/services/${encodeURIComponent(service)}`, {
+    method: "PUT",
+    body: JSON.stringify(config),
+  });
+}
+
+export function renameServiceConfig(site: string, vm: string, service: string, newService: string, config: ServiceConfig): Promise<SiteConfig> {
+  return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}/vms/${encodeURIComponent(vm)}/services/${encodeURIComponent(service)}/rename`, {
+    method: "POST",
+    body: JSON.stringify({ new_service: newService, config }),
+  });
+}
+
+export function deleteServiceConfig(site: string, vm: string, service: string): Promise<SiteConfig> {
+  return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}/vms/${encodeURIComponent(vm)}/services/${encodeURIComponent(service)}`, {
+    method: "DELETE",
+  });
+}
+
+export function createActionConfig(site: string, vm: string, service: string, action: string, config: ActionValue): Promise<SiteConfig> {
+  return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}/vms/${encodeURIComponent(vm)}/services/${encodeURIComponent(service)}/actions/${encodeURIComponent(action)}`, {
+    method: "POST",
+    body: JSON.stringify(config),
+  });
+}
+
+export function updateActionConfig(site: string, vm: string, service: string, action: string, config: ActionValue): Promise<SiteConfig> {
+  return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}/vms/${encodeURIComponent(vm)}/services/${encodeURIComponent(service)}/actions/${encodeURIComponent(action)}`, {
+    method: "PUT",
+    body: JSON.stringify(config),
+  });
+}
+
+export function renameActionConfig(site: string, vm: string, service: string, action: string, newAction: string, config: ActionValue): Promise<SiteConfig> {
+  return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}/vms/${encodeURIComponent(vm)}/services/${encodeURIComponent(service)}/actions/${encodeURIComponent(action)}/rename`, {
+    method: "POST",
+    body: JSON.stringify({ new_action: newAction, config }),
+  });
+}
+
+export function deleteActionConfig(site: string, vm: string, service: string, action: string): Promise<SiteConfig> {
+  return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}/vms/${encodeURIComponent(vm)}/services/${encodeURIComponent(service)}/actions/${encodeURIComponent(action)}`, {
     method: "DELETE",
   });
 }

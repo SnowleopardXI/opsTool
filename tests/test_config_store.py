@@ -27,6 +27,24 @@ class ConfigStoreTests(unittest.TestCase):
             {"site": "lab", "tag": "", "vm_count": 1, "service_count": 1, "action_count": 1},
         )
 
+    def test_create_config_does_not_overwrite_existing_site(self) -> None:
+        original = config_store.create_config(make_site("lab"))
+
+        with self.assertRaisesRegex(config_store.ConfigStoreError, "already exists"):
+            config_store.create_config(SiteConfig(site="lab", tag="replacement"))
+
+        self.assertEqual(config_store.load_config("lab"), original)
+
+    def test_atomic_save_failure_preserves_existing_config(self) -> None:
+        original = config_store.save_config(make_site("lab"))
+
+        with patch.object(config_store.json, "dump", side_effect=OSError("disk failure")):
+            with self.assertRaisesRegex(OSError, "disk failure"):
+                config_store.save_config(SiteConfig(site="lab", tag="replacement"))
+
+        self.assertEqual(config_store.load_config("lab"), original)
+        self.assertEqual(list((Path(self.temporary_directory.name) / "sites").glob("*.tmp")), [])
+
     def test_site_tag_is_normalized_persisted_and_summarized(self) -> None:
         config = SiteConfig.model_validate({**make_site().model_dump(), "tag": "  Production  "})
         config_store.save_config(config)

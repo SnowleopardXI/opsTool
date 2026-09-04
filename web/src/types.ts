@@ -111,6 +111,11 @@ export interface CombinedConfigsResponse {
   scripts: ScriptsConfig;
 }
 
+export interface ConsoleStateResponse {
+  combined: CombinedConfigsResponse;
+  action_variable_values: UserActionVariableValues[];
+}
+
 export interface HealthCheckConfig {
   script: string;
   variables: Record<string, string>;

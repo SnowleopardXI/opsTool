@@ -49,6 +49,22 @@ describe("API client", () => {
     );
   });
 
+  it("loads console config and action values from one state endpoint", async () => {
+    const payload = {
+      combined: { configs: {}, scripts: { scripts: [] } },
+      action_variable_values: [],
+    };
+    const fetchMock = vi.fn().mockResolvedValue(response(true, 200, payload));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = await import("./api");
+
+    await expect(api.getConsoleState()).resolves.toEqual(payload);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://localhost:8000/api/configs/console-state",
+      expect.objectContaining({ credentials: "include" }),
+    );
+  });
+
   it("throws ApiError and signals authentication for a current protected request", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(false, 401, { detail: "expired" })));
     const api = await import("./api");
@@ -91,6 +107,7 @@ describe("API client", () => {
     const api = await import("./api");
     await api.createVmConfig("lab", "vm one", vmConfig);
     await api.updateVmConfig("lab", "vm one", vmConfig);
+    await api.renameVmConfig("lab", "vm one", "vm two", vmConfig);
     await api.deleteVmConfig("lab", "vm one");
 
     expect(fetchMock).toHaveBeenNthCalledWith(
@@ -105,7 +122,63 @@ describe("API client", () => {
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       3,
+      "http://localhost:8000/api/configs/lab/vms/vm%20one/rename",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ new_vm: "vm two", config: vmConfig }) }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
       "http://localhost:8000/api/configs/lab/vms/vm%20one",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  });
+
+  it("uses service- and action-specific config endpoints for CRUD and rename", async () => {
+    const siteConfig = { site: "lab", tag: "", vms: {} };
+    const serviceConfig = { location: "/srv/api", use_sudo: false, health_check: null, actions: {} };
+    const fetchMock = vi.fn().mockResolvedValue(response(true, 200, siteConfig));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const api = await import("./api");
+    await api.createServiceConfig("lab", "vm one", "api v1", serviceConfig);
+    await api.updateServiceConfig("lab", "vm one", "api v1", serviceConfig);
+    await api.renameServiceConfig("lab", "vm one", "api v1", "api v2", serviceConfig);
+    await api.deleteServiceConfig("lab", "vm one", "api v2");
+    await api.createActionConfig("lab", "vm one", "api v2", "restart now", "systemctl restart api");
+    await api.updateActionConfig("lab", "vm one", "api v2", "restart now", "systemctl restart api --no-block");
+    await api.renameActionConfig("lab", "vm one", "api v2", "restart now", "restart", "systemctl restart api --no-block");
+    await api.deleteActionConfig("lab", "vm one", "api v2", "restart");
+
+    const base = "http://localhost:8000/api/configs/lab/vms/vm%20one/services/api%20v1";
+    expect(fetchMock).toHaveBeenNthCalledWith(1, base, expect.objectContaining({ method: "POST" }));
+    expect(fetchMock).toHaveBeenNthCalledWith(2, base, expect.objectContaining({ method: "PUT" }));
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      `${base}/rename`,
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ new_service: "api v2", config: serviceConfig }) }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      4,
+      "http://localhost:8000/api/configs/lab/vms/vm%20one/services/api%20v2",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      5,
+      "http://localhost:8000/api/configs/lab/vms/vm%20one/services/api%20v2/actions/restart%20now",
+      expect.objectContaining({ method: "POST", body: JSON.stringify("systemctl restart api") }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      6,
+      "http://localhost:8000/api/configs/lab/vms/vm%20one/services/api%20v2/actions/restart%20now",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify("systemctl restart api --no-block") }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      7,
+      "http://localhost:8000/api/configs/lab/vms/vm%20one/services/api%20v2/actions/restart%20now/rename",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ new_action: "restart", config: "systemctl restart api --no-block" }) }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      8,
+      "http://localhost:8000/api/configs/lab/vms/vm%20one/services/api%20v2/actions/restart",
       expect.objectContaining({ method: "DELETE" }),
     );
   });

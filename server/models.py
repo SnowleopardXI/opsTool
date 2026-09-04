@@ -269,7 +269,7 @@ class SiteConfig(BaseModel):
     @classmethod
     def validate_vm_names(cls, value: Dict[str, VMConfig]) -> Dict[str, VMConfig]:
         for vm_name in value:
-            if not vm_name.strip() or "/" in vm_name or vm_name in {".", ".."}:
+            if vm_name != vm_name.strip() or not vm_name or "/" in vm_name or vm_name in {".", ".."}:
                 raise ValueError("VM names must be non-empty URL path segments and cannot be '.' or '..'")
         return value
 
@@ -278,9 +278,29 @@ class SiteRenameRequest(BaseModel):
     new_site: str
 
 
+class VMRenameRequest(BaseModel):
+    new_vm: str
+    config: VMConfig
+
+
+class ServiceRenameRequest(BaseModel):
+    new_service: str
+    config: ServiceConfig
+
+
+class ActionRenameRequest(BaseModel):
+    new_action: str
+    config: Union[str, ActionConfig]
+
+
 class CombinedConfigsResponse(BaseModel):
     configs: Dict[str, SiteConfig] = Field(default_factory=dict)
     scripts: ScriptsConfig = Field(default_factory=ScriptsConfig)
+
+
+class ConsoleStateResponse(BaseModel):
+    combined: CombinedConfigsResponse
+    action_variable_values: list[UserActionVariableValues] = Field(default_factory=list)
 
 
 class VMConnectionInfo(BaseModel):

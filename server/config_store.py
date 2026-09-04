@@ -28,7 +28,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
-from typing import List
+from typing import Any, List
 
 from .models import AdApiConfig, ConfigSummary, PostgresConfig, ScriptsConfig, SiteConfig, SshRuntimeConfig
 
@@ -45,6 +45,10 @@ _SSH_FILENAME = "ssh.json"
 
 
 class ConfigStoreError(ValueError):
+    pass
+
+
+class ConfigAlreadyExistsError(ConfigStoreError):
     pass
 
 
@@ -91,6 +95,39 @@ def _validate_script_id(script_id: str) -> str:
     if not script_id or not _SAFE_SITE_RE.match(script_id):
         raise ConfigStoreError("script id must contain only letters, numbers, dot, dash, or underscore")
     return script_id
+
+
+def _write_json_atomically(path: Path, payload: dict[str, Any], *, overwrite: bool = True) -> None:
+    """Durably prepare JSON beside its target, then publish it in one filesystem operation."""
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as fp:
+            temporary_path = Path(fp.name)
+            json.dump(payload, fp, ensure_ascii=False, indent=2)
+            fp.write("\n")
+            fp.flush()
+            os.fsync(fp.fileno())
+
+        if overwrite:
+            if path.exists():
+                temporary_path.chmod(path.stat().st_mode)
+            os.replace(temporary_path, path)
+            temporary_path = None
+        else:
+            try:
+                os.link(temporary_path, path)
+            except FileExistsError as exc:
+                raise ConfigAlreadyExistsError(f"config for site '{path.stem}' already exists") from exc
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
 
 
 def list_configs() -> List[ConfigSummary]:
@@ -140,9 +177,16 @@ def save_config(config: SiteConfig) -> SiteConfig:
     _validate_site_name(config.site)
     path = _site_path(config.site)
     payload = config.model_dump(mode="json", exclude_none=True)
-    with path.open("w", encoding="utf-8") as fp:
-        json.dump(payload, fp, ensure_ascii=False, indent=2)
-        fp.write("\n")
+    _write_json_atomically(path, payload)
+    return config
+
+
+def create_config(config: SiteConfig) -> SiteConfig:
+    ensure_config_dir()
+    _validate_site_name(config.site)
+    path = _site_path(config.site)
+    payload = config.model_dump(mode="json", exclude_none=True)
+    _write_json_atomically(path, payload, overwrite=False)
     return config
 
 
@@ -155,7 +199,7 @@ def rename_config(site: str, new_site: str) -> SiteConfig:
     if not source.exists():
         raise FileNotFoundError(f"config for site '{site}' does not exist")
     if target.exists():
-        raise ConfigStoreError(f"config for site '{new_site}' already exists")
+        raise ConfigAlreadyExistsError(f"config for site '{new_site}' already exists")
 
     config = load_config(site)
     renamed = config.model_copy(update={"site": validated_new_site})
@@ -177,7 +221,7 @@ def rename_config(site: str, new_site: str) -> SiteConfig:
             os.fsync(fp.fileno())
         os.link(temporary_path, target)
     except FileExistsError as exc:
-        raise ConfigStoreError(f"config for site '{new_site}' already exists") from exc
+        raise ConfigAlreadyExistsError(f"config for site '{new_site}' already exists") from exc
     except Exception:
         raise
     finally:
@@ -214,9 +258,7 @@ def save_scripts(config: ScriptsConfig) -> ScriptsConfig:
 
     path = _scripts_path()
     payload = config.model_dump(mode="json", exclude_none=True)
-    with path.open("w", encoding="utf-8") as fp:
-        json.dump(payload, fp, ensure_ascii=False, indent=2)
-        fp.write("\n")
+    _write_json_atomically(path, payload)
     return config
 
 
@@ -259,9 +301,7 @@ def save_ad_config(config: AdApiConfig) -> AdApiConfig:
     ensure_config_dir()
     path = _ad_path()
     payload = config.model_dump(mode="json", exclude_none=True)
-    with path.open("w", encoding="utf-8") as fp:
-        json.dump(payload, fp, ensure_ascii=False, indent=2)
-        fp.write("\n")
+    _write_json_atomically(path, payload)
     return config
 
 

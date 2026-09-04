@@ -60,16 +60,12 @@ export function saveVmDraft(
   ) {
     throw new Error("健康检查超时必须是 1 到 300 之间的整数。");
   }
-  if (originalName === null && config.vms[name]) {
+  if (config.vms[name] && name !== originalName) {
     throw new Error(`VM ${name} 已存在。`);
   }
   if (originalName !== null && !config.vms[originalName]) {
     throw new Error(`VM ${originalName} 不存在。`);
   }
-  if (originalName !== null && name !== originalName) {
-    throw new Error("VM 名称不能在连接编辑器中修改。");
-  }
-
   const existing = originalName === null ? undefined : config.vms[originalName];
   const vm: VMConfig = {
     ...existing,
@@ -87,11 +83,8 @@ export function saveVmDraft(
     services: existing?.services ?? {},
   };
 
-  return {
-    ...config,
-    vms: {
-      ...config.vms,
-      [name]: vm,
-    },
-  };
+  const vms = { ...config.vms };
+  if (originalName !== null && originalName !== name) delete vms[originalName];
+  vms[name] = vm;
+  return { ...config, vms };
 }

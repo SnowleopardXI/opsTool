@@ -9,6 +9,7 @@ The suite keeps external PostgreSQL, Active Directory, SSH, and SFTP systems at 
 | Authentication, sessions, groups, access rules, and audit helpers | `server/audit.py` | `test_audit.py` |
 | API authentication, authorization, redaction, cookies, site canonicalization, and middleware | `server/api/**` | `test_api.py` |
 | Application health, OpenAPI security, and WebSocket origin checks | `server/main.py` | `test_main.py` |
+| Site, VM, service, and action CRUD plus reference cleanup | `server/main.py`, `server/audit.py` | `test_resource_config_api.py` |
 | SSH connection metadata, scripts, private-key export, and debug registry | `server/connection_exports.py`, `server/connection_debug.py` | `test_connections.py` |
 | SFTP connection pooling | `server/sftp_pool.py` | `test_connections.py` |
 | SSH key normalization and authentication fallback | `server/ssh_client.py` | `test_ssh_client.py` |
@@ -25,6 +26,7 @@ The suite keeps external PostgreSQL, Active Directory, SSH, and SFTP systems at 
 | VM/service health presentation | `web/src/health.ts` | `web/src/health.test.ts` |
 | Remote-file paths, sorting, backups, sizes, and search | `web/src/components/remoteFileUtils.ts` | `web/src/components/remoteFileUtils.test.ts` |
 | Connection-debug HTML rendering and escaping | `web/src/components/connectionDebugDocument.ts` | `web/src/components/connectionDebugDocument.test.ts` |
+| VM and service editor validation and preservation rules | `web-v2/src/siteVmConfig.ts`, `web-v2/src/serviceConfig.ts` | `web-v2/src/siteVmConfig.test.ts`, `web-v2/src/serviceConfig.test.ts` |
 
 Run locally:
 
