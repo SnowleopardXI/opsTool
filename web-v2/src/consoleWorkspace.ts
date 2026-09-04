@@ -162,10 +162,6 @@ async function terminateIdleConnections() {
 async function promptForIdleConnections() {
   const popup = consoleWindow;
   if (idlePromptOpen || !popup || popup.closed || !hasActiveConnections()) return;
-  if (popup.document.hasFocus()) {
-    handleConsoleFocus();
-    return;
-  }
   clearIdleTimer();
   idlePromptOpen = true;
   let shouldContinue = false;

@@ -320,7 +320,7 @@ function DialogView({ request, onClose }: { request: DialogRequest; onClose: (re
         {responseRemainingMilliseconds > 0 ? (
           <div className="mt-dialog-timeout-block">
             <p className="mt-dialog-timeout" aria-live="polite">
-              {request.responseTimeoutLabel ?? "No response: closing in"} {(responseRemainingMilliseconds / 1000).toFixed(1)}s
+              {request.responseTimeoutLabel ?? "No response: closing in"} {Math.ceil(responseRemainingMilliseconds / 1000)}s
             </p>
             <div
               className="mt-dialog-progress"
