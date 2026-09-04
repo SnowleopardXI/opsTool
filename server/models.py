@@ -265,6 +265,14 @@ class SiteConfig(BaseModel):
     def normalize_tag(cls, value: str) -> str:
         return value.strip()
 
+    @field_validator("vms")
+    @classmethod
+    def validate_vm_names(cls, value: Dict[str, VMConfig]) -> Dict[str, VMConfig]:
+        for vm_name in value:
+            if not vm_name.strip() or "/" in vm_name or vm_name in {".", ".."}:
+                raise ValueError("VM names must be non-empty URL path segments and cannot be '.' or '..'")
+        return value
+
 
 class SiteRenameRequest(BaseModel):
     new_site: str

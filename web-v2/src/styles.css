@@ -2078,6 +2078,96 @@ label {
   min-height: 0;
 }
 
+.vm-editor-backdrop {
+  align-items: center;
+  background: rgb(15 18 26 / 66%);
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  overflow: auto;
+  padding: 20px;
+  position: fixed;
+  z-index: 1200;
+}
+
+.vm-editor-dialog {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 24px 70px rgb(15 23 42 / 32%);
+  max-height: calc(100dvh - 40px);
+  max-width: 760px;
+  overflow: auto;
+  padding: 18px;
+  position: relative;
+  width: 100%;
+}
+
+.vm-editor-heading,
+.vm-editor-actions {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+}
+
+.vm-editor-heading {
+  border-bottom: 1px solid var(--border);
+  gap: 16px;
+  margin-bottom: 14px;
+  padding-bottom: 13px;
+}
+
+.vm-editor-heading h2 {
+  font-size: 18px;
+  margin: 3px 0 5px;
+}
+
+.vm-editor-heading p,
+.vm-editor-actions > span {
+  color: var(--muted);
+  font-size: 10px;
+  margin: 0;
+}
+
+.vm-editor-fields {
+  padding: 0;
+}
+
+.vm-editor-fields .full-width {
+  grid-column: 1 / -1;
+}
+
+.vm-editor-fields textarea {
+  line-height: 1.45;
+  min-height: 92px;
+  padding: 8px 10px;
+  resize: vertical;
+}
+
+.vm-health-toggle {
+  align-items: center;
+  display: flex;
+  flex-direction: row;
+  gap: 8px;
+}
+
+.vm-health-toggle input {
+  min-height: 0;
+}
+
+.vm-editor-actions {
+  border-top: 1px solid var(--border);
+  gap: 16px;
+  margin-top: 15px;
+  padding-top: 14px;
+}
+
+.error-notice {
+  background: #fff1f2;
+  border-color: #fecdd3;
+  color: #9f1239;
+}
+
 .script-list {
   background: #fafbfc;
   border-right: 1px solid var(--border);
@@ -2678,8 +2768,15 @@ table,
 }
 
 :root[data-theme="dark"] .about-dialog,
-:root[data-theme="dark"] .action-confirm-dialog {
+:root[data-theme="dark"] .action-confirm-dialog,
+:root[data-theme="dark"] .vm-editor-dialog {
   box-shadow: 0 24px 70px rgb(0 0 0 / 48%);
+}
+
+:root[data-theme="dark"] .error-notice {
+  background: #3a2028;
+  border-color: #713444;
+  color: #ffb4c0;
 }
 
 :root[data-theme="dark"] .action-confirm-dialog {
@@ -3086,6 +3183,28 @@ table,
   .danger-zone {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .vm-editor-backdrop {
+    align-items: flex-start;
+    padding: 10px;
+  }
+
+  .vm-editor-dialog {
+    max-height: calc(100dvh - 20px);
+    padding: 14px;
+  }
+
+  .vm-editor-heading,
+  .vm-editor-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .vm-editor-heading .icon-close {
+    position: absolute;
+    right: 18px;
+    top: 18px;
   }
 
   .header-actions,

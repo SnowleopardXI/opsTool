@@ -24,7 +24,9 @@ Miku Guardian in VsCode
 from __future__ import annotations
 
 import json
+import os
 import re
+import tempfile
 from pathlib import Path
 from typing import List
 
@@ -157,11 +159,35 @@ def rename_config(site: str, new_site: str) -> SiteConfig:
 
     config = load_config(site)
     renamed = config.model_copy(update={"site": validated_new_site})
-    source.rename(target)
+    payload = renamed.model_dump(mode="json", exclude_none=True)
+    temporary_path: Path | None = None
     try:
-        save_config(renamed)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as fp:
+            temporary_path = Path(fp.name)
+            json.dump(payload, fp, ensure_ascii=False, indent=2)
+            fp.write("\n")
+            fp.flush()
+            os.fsync(fp.fileno())
+        os.link(temporary_path, target)
+    except FileExistsError as exc:
+        raise ConfigStoreError(f"config for site '{new_site}' already exists") from exc
     except Exception:
-        target.rename(source)
+        raise
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+    try:
+        source.unlink()
+    except Exception:
+        target.unlink(missing_ok=True)
         raise
     return renamed
 

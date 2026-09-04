@@ -301,6 +301,18 @@ def close_sftp_pool_site(site: str) -> int:
     return sum(1 for key in keys if _close_sftp_pool_key(key))
 
 
+def close_sftp_pool_vm(site: str, vm_name: str) -> int:
+    with _pool_lock:
+        keys = [
+            key
+            for key in _connections
+            if len(parts := key.split("\0", 2)) == 3
+            and parts[1] == site
+            and parts[2] == vm_name
+        ]
+    return sum(1 for key in keys if _close_sftp_pool_key(key))
+
+
 def _close_sftp_pool_key(key: str) -> bool:
     with _pool_lock:
         connection = _connections.get(key)

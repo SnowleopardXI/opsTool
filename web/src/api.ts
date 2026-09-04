@@ -34,6 +34,7 @@ import type {
   SiteConfig,
   UserActionVariableValues,
   VersionInfo,
+  VMConfig,
 } from "./types";
 
 export interface SftpTransferProgress {
@@ -339,6 +340,26 @@ export function renameConfig(site: string, newSite: string): Promise<SiteConfig>
   return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}/rename`, {
     method: "POST",
     body: JSON.stringify({ new_site: newSite }),
+  });
+}
+
+export function createVmConfig(site: string, vm: string, config: VMConfig): Promise<SiteConfig> {
+  return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}/vms/${encodeURIComponent(vm)}`, {
+    method: "POST",
+    body: JSON.stringify(config),
+  });
+}
+
+export function updateVmConfig(site: string, vm: string, config: VMConfig): Promise<SiteConfig> {
+  return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}/vms/${encodeURIComponent(vm)}`, {
+    method: "PUT",
+    body: JSON.stringify(config),
+  });
+}
+
+export function deleteVmConfig(site: string, vm: string): Promise<SiteConfig> {
+  return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}/vms/${encodeURIComponent(vm)}`, {
+    method: "DELETE",
   });
 }
 

@@ -979,17 +979,7 @@ async def rename_site_references(site: str, new_site: str) -> None:
         async with connection.transaction():
             if old_key != new_key:
                 await connection.execute(
-                    """
-                    DELETE FROM maintain_tool_group_sites AS old_sites
-                    WHERE old_sites.site_key = $1
-                      AND EXISTS (
-                          SELECT 1
-                          FROM maintain_tool_group_sites AS new_sites
-                          WHERE new_sites.group_id = old_sites.group_id
-                            AND new_sites.site_key = $2
-                      )
-                    """,
-                    old_key,
+                    "DELETE FROM maintain_tool_group_sites WHERE site_key = $1",
                     new_key,
                 )
             await connection.execute(
@@ -1005,20 +995,7 @@ async def rename_site_references(site: str, new_site: str) -> None:
             )
             if old_key != new_key:
                 await connection.execute(
-                    """
-                    DELETE FROM maintain_tool_user_action_variable_values AS old_values
-                    WHERE LOWER(old_values.site) = $1
-                      AND EXISTS (
-                          SELECT 1
-                          FROM maintain_tool_user_action_variable_values AS new_values
-                          WHERE new_values.user_id = old_values.user_id
-                            AND LOWER(new_values.site) = $2
-                            AND new_values.vm = old_values.vm
-                            AND new_values.service = old_values.service
-                            AND new_values.target_action = old_values.target_action
-                      )
-                    """,
-                    old_key,
+                    "DELETE FROM maintain_tool_user_action_variable_values WHERE LOWER(site) = $1",
                     new_key,
                 )
             await connection.execute(
@@ -1045,6 +1022,20 @@ async def delete_site_references(site: str) -> None:
                 "DELETE FROM maintain_tool_user_action_variable_values WHERE LOWER(site) = $1",
                 site_key,
             )
+
+
+async def delete_vm_references(site: str, vm_names: list[str]) -> None:
+    if not vm_names:
+        return
+    await _require_pool().execute(
+        """
+        DELETE FROM maintain_tool_user_action_variable_values
+        WHERE LOWER(site) = $1
+          AND vm = ANY($2::TEXT[])
+        """,
+        site.casefold(),
+        vm_names,
+    )
 
 
 async def _replace_group_sites(

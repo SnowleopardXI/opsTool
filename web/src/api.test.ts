@@ -81,4 +81,32 @@ describe("API client", () => {
     await expect(pending).rejects.toMatchObject({ status: 401 });
     expect(window.dispatchEvent).not.toHaveBeenCalled();
   });
+
+  it("uses VM-specific config endpoints for create, update, and delete", async () => {
+    const siteConfig = { site: "lab", tag: "", vms: {} };
+    const vmConfig = { ip: "10.0.0.1", user: "ops", port: 22, password: "secret", services: {} };
+    const fetchMock = vi.fn().mockResolvedValue(response(true, 200, siteConfig));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const api = await import("./api");
+    await api.createVmConfig("lab", "vm one", vmConfig);
+    await api.updateVmConfig("lab", "vm one", vmConfig);
+    await api.deleteVmConfig("lab", "vm one");
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "http://localhost:8000/api/configs/lab/vms/vm%20one",
+      expect.objectContaining({ method: "POST", body: JSON.stringify(vmConfig) }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "http://localhost:8000/api/configs/lab/vms/vm%20one",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify(vmConfig) }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "http://localhost:8000/api/configs/lab/vms/vm%20one",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  });
 });

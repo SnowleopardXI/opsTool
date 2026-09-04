@@ -147,6 +147,27 @@ class SftpPoolTests(unittest.TestCase):
         self.assertNotIn(first_key, sftp_pool._connections)
         self.assertIn(second_key, sftp_pool._connections)
 
+    def test_close_vm_removes_target_for_all_pool_owners(self) -> None:
+        first_key = sftp_pool._connection_key("7", "lab", "vm1")
+        second_key = sftp_pool._connection_key("8", "lab", "vm1")
+        other_key = sftp_pool._connection_key("7", "lab", "vm2")
+        connections = {
+            first_key: sftp_pool.PooledSftpConnection(signature=sftp_pool._vm_signature(make_vm()), client=Mock()),
+            second_key: sftp_pool.PooledSftpConnection(signature=sftp_pool._vm_signature(make_vm()), client=Mock()),
+            other_key: sftp_pool.PooledSftpConnection(signature=sftp_pool._vm_signature(make_vm()), client=Mock()),
+        }
+        with sftp_pool._pool_lock:
+            sftp_pool._connections.update(connections)
+            sftp_pool._connection_locks.update({
+                key: sftp_pool.threading.Lock()
+                for key in connections
+            })
+
+        self.assertEqual(sftp_pool.close_sftp_pool_vm("lab", "vm1"), 2)
+        self.assertNotIn(first_key, sftp_pool._connections)
+        self.assertNotIn(second_key, sftp_pool._connections)
+        self.assertIn(other_key, sftp_pool._connections)
+
     def test_waiting_lease_does_not_reopen_closed_orphan(self) -> None:
         signature = sftp_pool._vm_signature(make_vm())
         key = sftp_pool._connection_key("7", "lab", "vm1")

@@ -3,7 +3,9 @@ import { type FormEvent, lazy, Suspense, useEffect, useMemo, useRef, useState } 
 import {
   AUTH_REQUIRED_EVENT,
   createConfig,
+  createVmConfig,
   deleteConfig,
+  deleteVmConfig,
   executionSocket,
   getCombinedConfigs,
   getCurrentUser,
@@ -16,6 +18,7 @@ import {
   runVmHealthChecks,
   saveConfig,
   serviceShellSocket,
+  updateVmConfig,
   vmShellSocket,
 } from "../../web/src/api";
 import { actionVariableValuesKey, getActionVariables, resolveActionVariableValues } from "../../web/src/actionConfig";
@@ -39,6 +42,11 @@ import {
 } from "./consoleWorkspace";
 import { releaseActiveConnections } from "./connectionCleanup";
 import { buildSidebarTree, UNTAGGED_SIDEBAR_GROUP } from "./sidebarTree";
+import {
+  createVmEditorDraft,
+  saveVmDraft,
+  type VmEditorDraft,
+} from "./siteVmConfig";
 const LazyAccessManagement = lazy(() =>
   import("./components/AccessManagement").then((module) => ({ default: module.AccessManagement })),
 );
@@ -86,6 +94,45 @@ function vmKey(site: string, vm: string) {
 
 function serviceKey(site: string, vm: string, service: string) {
   return `${site}/${vm}/${service}`;
+}
+
+function renameSiteInList(sites: string[], oldSite: string, newSite: string) {
+  const oldKey = oldSite.toLowerCase();
+  return sites.map((site) => site.toLowerCase() === oldKey ? newSite.toLowerCase() : site);
+}
+
+function renameActionValueKeys(
+  values: Record<string, Record<string, string>>,
+  oldSite: string,
+  newSite: string,
+) {
+  return Object.fromEntries(Object.entries(values).map(([key, variables]) => {
+    const parts: unknown = JSON.parse(key);
+    if (
+      Array.isArray(parts)
+      && parts.length === 4
+      && parts.every((part) => typeof part === "string")
+      && parts[0] === oldSite
+    ) {
+      return [actionVariableValuesKey(newSite, parts[1], parts[2], parts[3]), variables];
+    }
+    return [key, variables];
+  }));
+}
+
+function filterActionValuesForConfig(
+  values: Record<string, Record<string, string>>,
+  config: SiteConfig,
+) {
+  return Object.fromEntries(Object.entries(values).filter(([key]) => {
+    const parts: unknown = JSON.parse(key);
+    if (!Array.isArray(parts) || parts.length !== 4 || !parts.every((part) => typeof part === "string")) {
+      return true;
+    }
+    const [site, vm, service, action] = parts;
+    if (site !== config.site) return true;
+    return Object.prototype.hasOwnProperty.call(config.vms[vm]?.services[service]?.actions ?? {}, action);
+  }));
 }
 
 function errorMessage(error: unknown) {
@@ -400,18 +447,54 @@ export function OperationsConsole() {
     }
   }
 
-  async function saveSite(nextConfig: SiteConfig) {
+  function applySavedSite(saved: SiteConfig) {
+    setData((current) => ({ ...current, configs: { ...current.configs, [saved.site]: saved } }));
+    setActionValues((current) => filterActionValuesForConfig(current, saved));
+    setHealthByVm((current) => Object.fromEntries(Object.entries(current).filter(([key]) => {
+      if (!key.startsWith(`${saved.site}/`)) return true;
+      return Boolean(saved.vms[key.slice(saved.site.length + 1)]);
+    })));
+    setHealthByService((current) => Object.fromEntries(Object.entries(current).filter(([key]) => {
+      if (!key.startsWith(`${saved.site}/`)) return true;
+      const [vmName, serviceName] = key.slice(saved.site.length + 1).split("/", 2);
+      return Boolean(saved.vms[vmName]?.services[serviceName]);
+    })));
+    if (selection.site === saved.site && selection.vm && !saved.vms[selection.vm]) {
+      setSelection({ site: saved.site });
+      setSelectedAction(null);
+      setWorkspace("site");
+    }
+  }
+
+  async function saveSiteRequest(request: () => Promise<SiteConfig>) {
     setSaving(true);
     setError("");
     try {
-      const saved = await saveConfig(nextConfig);
-      setData((current) => ({ ...current, configs: { ...current.configs, [saved.site]: saved } }));
+      const saved = await request();
+      applySavedSite(saved);
+      return saved;
     } catch (reason) {
       setError(errorMessage(reason));
       throw reason;
     } finally {
       setSaving(false);
     }
+  }
+
+  async function saveSite(nextConfig: SiteConfig) {
+    await saveSiteRequest(() => saveConfig(nextConfig));
+  }
+
+  async function createVm(site: string, vmName: string, vm: VMConfig) {
+    await saveSiteRequest(() => createVmConfig(site, vmName, vm));
+  }
+
+  async function updateVm(site: string, vmName: string, vm: VMConfig) {
+    await saveSiteRequest(() => updateVmConfig(site, vmName, vm));
+  }
+
+  async function removeVm(site: string, vmName: string) {
+    await saveSiteRequest(() => deleteVmConfig(site, vmName));
   }
 
   async function createSite() {
@@ -439,27 +522,37 @@ export function OperationsConsole() {
     setError("");
     try {
       const renamed = await renameConfig(site, newSite.trim());
-      const [currentUser, storedValues] = await Promise.all([
-        getCurrentUser(),
-        getUserActionVariableValues(),
-      ]);
-      setUser(currentUser);
       setData((current) => {
         const { [site]: _removed, ...configs } = current.configs;
         return { ...current, configs: { ...configs, [renamed.site]: renamed } };
       });
+      setUser((current) => current ? {
+        ...current,
+        sites: renameSiteInList(current.sites, site, renamed.site),
+        remote_access_sites: renameSiteInList(current.remote_access_sites, site, renamed.site),
+      } : current);
       setHealthByVm((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(`${site}/`))));
       setHealthByService((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(`${site}/`))));
-      setActionValues(Object.fromEntries(storedValues.map((item) => [
-        actionVariableValuesKey(item.site, item.vm, item.service, item.action),
-        item.variables,
-      ])));
+      setActionValues((current) => renameActionValueKeys(current, site, renamed.site));
       setExpandedSites((current) => {
         const { [`site:${site}`]: wasExpanded, ...remaining } = current;
         return { ...remaining, [`site:${renamed.site}`]: wasExpanded ?? true };
       });
       setSelection({ site: renamed.site });
       setWorkspace("site");
+      try {
+        const [currentUser, storedValues] = await Promise.all([
+          getCurrentUser(),
+          getUserActionVariableValues(),
+        ]);
+        setUser(currentUser);
+        setActionValues(Object.fromEntries(storedValues.map((item) => [
+          actionVariableValuesKey(item.site, item.vm, item.service, item.action),
+          item.variables,
+        ])));
+      } catch (reason) {
+        setError(`站点已重命名，但刷新用户状态失败：${errorMessage(reason)}`);
+      }
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -469,6 +562,8 @@ export function OperationsConsole() {
 
   async function removeSite(site: string) {
     if (!window.confirm(`确认删除站点 ${site} 及其配置？`)) return;
+    setSaving(true);
+    setError("");
     try {
       await deleteConfig(site);
       setData((current) => {
@@ -483,6 +578,8 @@ export function OperationsConsole() {
       setSelectedAction(null);
     } catch (reason) {
       setError(errorMessage(reason));
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -710,6 +807,9 @@ export function OperationsConsole() {
               onOpenVm={openVm}
               onCheckAll={() => checkSite(selectedConfig.site)}
               onCheckSelected={(vms) => checkVms(selectedConfig.site, vms)}
+              onCreateVm={(vmName, vm) => createVm(selectedConfig.site, vmName, vm)}
+              onUpdateVm={(vmName, vm) => updateVm(selectedConfig.site, vmName, vm)}
+              onDeleteVm={(vmName) => removeVm(selectedConfig.site, vmName)}
               onRename={() => renameSite(selectedConfig.site)}
               onDelete={() => removeSite(selectedConfig.site)}
             />
@@ -794,8 +894,17 @@ interface SiteWorkspaceProps {
   onOpenVm: (site: string, vm: string, tab?: VmTab) => void;
   onCheckAll: () => Promise<void>;
   onCheckSelected: (vms: string[]) => Promise<void>;
+  onCreateVm: (vmName: string, vm: VMConfig) => Promise<void>;
+  onUpdateVm: (vmName: string, vm: VMConfig) => Promise<void>;
+  onDeleteVm: (vmName: string) => Promise<void>;
   onRename: () => Promise<void>;
   onDelete: () => Promise<void>;
+}
+
+interface VmEditorSession {
+  originalName: string | null;
+  draft: VmEditorDraft;
+  error: string;
 }
 
 function SiteWorkspace({
@@ -807,10 +916,14 @@ function SiteWorkspace({
   onOpenVm,
   onCheckAll,
   onCheckSelected,
+  onCreateVm,
+  onUpdateVm,
+  onDeleteVm,
   onRename,
   onDelete,
 }: SiteWorkspaceProps) {
   const [selectedVms, setSelectedVms] = useState<string[]>([]);
+  const [vmEditor, setVmEditor] = useState<VmEditorSession | null>(null);
   const vmNames = useMemo(() => rows.map((row) => row.name), [rows]);
   const vmNamesKey = vmNames.join("\u0000");
   const checkingSite = checking === config.site || checking === `batch:${config.site}`;
@@ -822,8 +935,55 @@ function SiteWorkspace({
     setSelectedVms((current) => current.filter((vm) => vmNames.includes(vm)));
   }, [config.site, vmNamesKey]);
 
+  useEffect(() => {
+    setVmEditor(null);
+  }, [config.site]);
+
+  useEffect(() => {
+    if (!vmEditor) return undefined;
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape" && !saving) setVmEditor(null);
+    }
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [Boolean(vmEditor), saving]);
+
   function toggleVm(vm: string) {
     setSelectedVms((current) => current.includes(vm) ? current.filter((name) => name !== vm) : [...current, vm]);
+  }
+
+  function updateVmDraft(values: Partial<VmEditorDraft>) {
+    setVmEditor((current) => current ? {
+      ...current,
+      draft: { ...current.draft, ...values },
+      error: "",
+    } : current);
+  }
+
+  async function submitVm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!vmEditor) return;
+    try {
+      const vmName = vmEditor.originalName ?? vmEditor.draft.name.trim();
+      const nextConfig = saveVmDraft(config, vmEditor.originalName, vmEditor.draft);
+      if (vmEditor.originalName === null) {
+        await onCreateVm(vmName, nextConfig.vms[vmName]);
+      } else {
+        await onUpdateVm(vmName, nextConfig.vms[vmName]);
+      }
+      setVmEditor(null);
+    } catch (reason) {
+      setVmEditor((current) => current ? { ...current, error: errorMessage(reason) } : current);
+    }
+  }
+
+  async function removeVm(vmName: string) {
+    if (!window.confirm(`确认删除 VM ${vmName}？\n\n该 VM 下的服务和动作配置也会一并删除。`)) return;
+    try {
+      await onDeleteVm(vmName);
+    } catch {
+      // The shared save handler displays the server error.
+    }
   }
 
   return (
@@ -841,8 +1001,9 @@ function SiteWorkspace({
           <button className="button primary-soft" type="button" disabled={checkingSite || selectedVms.length === 0} onClick={() => void onCheckSelected(selectedVms)}>
             {checking === `batch:${config.site}` ? "批量检查中..." : `检查已选 (${selectedVms.length})`}
           </button>
-          {user.is_dev && <button className="button" type="button" disabled={saving} onClick={() => void onRename()}>修改站点名</button>}
-          {user.is_dev && <button className="button danger-text" type="button" disabled={saving} onClick={() => void onDelete()}>删除站点</button>}
+          {user.is_dev && <button className="button primary" type="button" disabled={saving || checkingSite} onClick={() => setVmEditor({ originalName: null, draft: createVmEditorDraft(), error: "" })}>新建 VM</button>}
+          {user.is_dev && <button className="button" type="button" disabled={saving || checkingSite} onClick={() => void onRename()}>修改站点名</button>}
+          {user.is_dev && <button className="button danger-text" type="button" disabled={saving || checkingSite} onClick={() => void onDelete()}>删除站点</button>}
         </div>
       </div>
 
@@ -873,13 +1034,56 @@ function SiteWorkspace({
                   <td className="monospace">{row.vm.ip || "无远程详情权限"}</td>
                   <td><span className={`status-pill ${row.status}`} title={row.statusTitle}><i className={`status-dot ${row.status}`} />{statusText[row.status]}</span></td>
                   <td>{Object.keys(row.vm.services).length}</td>
-                  <td><div className="row-actions"><button className="text-button" type="button" onClick={() => onOpenVm(config.site, row.name)}>详情</button><button className="text-button" type="button" onClick={() => onOpenVm(config.site, row.name, "services")}>服务</button></div></td>
+                  <td><div className="row-actions">
+                    <button className="text-button" type="button" onClick={() => onOpenVm(config.site, row.name)}>详情</button>
+                    <button className="text-button" type="button" onClick={() => onOpenVm(config.site, row.name, "services")}>服务</button>
+                    {user.is_dev && <button className="text-button" type="button" disabled={saving || checkingSite} onClick={() => setVmEditor({ originalName: row.name, draft: createVmEditorDraft(row.name, row.vm), error: "" })}>编辑</button>}
+                    {user.is_dev && <button className="text-button danger-text" type="button" disabled={saving || checkingSite} onClick={() => void removeVm(row.name)}>删除</button>}
+                  </div></td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </section>
+      {vmEditor && (
+        <div className="vm-editor-backdrop" onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !saving) setVmEditor(null);
+        }}>
+          <form className="vm-editor-dialog" role="dialog" aria-modal="true" aria-labelledby="vm-editor-title" onSubmit={(event) => void submitVm(event)}>
+            <div className="vm-editor-heading">
+              <div>
+                <span className="eyebrow">{vmEditor.originalName === null ? "创建资源" : "管理资源"}</span>
+                <h2 id="vm-editor-title">{vmEditor.originalName === null ? "新建 VM" : `编辑 ${vmEditor.originalName}`}</h2>
+                <p>配置 SSH 连接信息。已有服务、动作和健康检查不会因编辑连接信息而改变。</p>
+              </div>
+              <button className="icon-close" type="button" aria-label="关闭" disabled={saving} onClick={() => setVmEditor(null)}>×</button>
+            </div>
+            {vmEditor.error && <div className="notice error-notice">{vmEditor.error}</div>}
+            <div className="form-grid two-columns vm-editor-fields">
+              <label>VM 名称<input required value={vmEditor.draft.name} readOnly={vmEditor.originalName !== null} disabled={saving} onChange={(event) => updateVmDraft({ name: event.target.value })} /></label>
+              <label>IP 或主机名<input required value={vmEditor.draft.ip} disabled={saving} onChange={(event) => updateVmDraft({ ip: event.target.value })} placeholder="192.0.2.10 或 host.example.com" /></label>
+              <label>SSH 用户<input required value={vmEditor.draft.user} disabled={saving} onChange={(event) => updateVmDraft({ user: event.target.value })} placeholder="root" /></label>
+              <label>SSH 端口<input required type="number" min="1" max="65535" value={vmEditor.draft.port} disabled={saving} onChange={(event) => updateVmDraft({ port: event.target.value })} /></label>
+              <label className="full-width">密码<input type="password" autoComplete="new-password" value={vmEditor.draft.password} disabled={saving} onChange={(event) => updateVmDraft({ password: event.target.value })} placeholder={vmEditor.originalName === null ? "可选" : "留空将清除密码"} /></label>
+              <label className="full-width">OpenSSH 私钥<textarea rows={5} value={vmEditor.draft.key} disabled={saving} onChange={(event) => updateVmDraft({ key: event.target.value })} placeholder="可选：私钥正文或现有后端支持的编码内容" /></label>
+              <label className="full-width">PuTTY 私钥<textarea rows={5} value={vmEditor.draft.puttyKey} disabled={saving} onChange={(event) => updateVmDraft({ puttyKey: event.target.value })} placeholder="可选：PPK 内容" /></label>
+              <label className="full-width vm-health-toggle"><input type="checkbox" checked={vmEditor.draft.healthCheckEnabled} disabled={saving} onChange={(event) => updateVmDraft({ healthCheckEnabled: event.target.checked })} />启用 VM 健康检查</label>
+              {vmEditor.draft.healthCheckEnabled && <>
+                <label className="full-width">健康检查脚本<textarea required rows={4} value={vmEditor.draft.healthCheckScript} disabled={saving} onChange={(event) => updateVmDraft({ healthCheckScript: event.target.value })} placeholder="退出码为 0 表示健康" /></label>
+                <label>检查超时（秒）<input required type="number" min="1" max="300" value={vmEditor.draft.healthCheckTimeout} disabled={saving} onChange={(event) => updateVmDraft({ healthCheckTimeout: event.target.value })} /></label>
+              </>}
+            </div>
+            <div className="vm-editor-actions">
+              <span>必须配置密码或 OpenSSH 私钥；PuTTY 密钥仅用于客户端导出。</span>
+              <div className="button-row">
+                <button className="button" type="button" disabled={saving} onClick={() => setVmEditor(null)}>取消</button>
+                <button className="button primary" type="submit" disabled={saving}>{saving ? "保存中..." : "保存 VM"}</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

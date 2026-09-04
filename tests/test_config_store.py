@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from server import config_store
 from server.models import AdApiConfig, ScriptsConfig, SharedScript, SiteConfig
-from tests.factories import make_site
+from tests.factories import make_site, make_vm
 
 
 class ConfigStoreTests(unittest.TestCase):
@@ -37,6 +37,10 @@ class ConfigStoreTests(unittest.TestCase):
     def test_site_names_reject_path_traversal(self) -> None:
         with self.assertRaises(config_store.ConfigStoreError):
             config_store.load_config("../secret")
+
+    def test_vm_names_reject_unaddressable_path_segments(self) -> None:
+        with self.assertRaisesRegex(ValueError, "URL path"):
+            SiteConfig(site="lab", vms={"group/vm": make_vm()})
 
     def test_scripts_round_trip_and_duplicate_ids_are_rejected(self) -> None:
         scripts = ScriptsConfig(scripts=[SharedScript(id="restart", name="Restart", body="true")])
@@ -87,6 +91,17 @@ class ConfigStoreTests(unittest.TestCase):
 
         with self.assertRaisesRegex(config_store.ConfigStoreError, "capitalization"):
             config_store.rename_config("lab", "LAB")
+
+    def test_rename_config_write_failure_preserves_source(self) -> None:
+        original = config_store.save_config(make_site("lab"))
+
+        with patch.object(config_store.os, "link", side_effect=OSError("disk failure")):
+            with self.assertRaisesRegex(OSError, "disk failure"):
+                config_store.rename_config("lab", "production")
+
+        self.assertEqual(config_store.load_config("lab"), original)
+        with self.assertRaises(FileNotFoundError):
+            config_store.load_config("production")
 
 
 if __name__ == "__main__":

@@ -66,8 +66,9 @@ from .models import (
     SiteConfig,
     SiteRenameRequest,
     UserActionVariableValues,
+    VMConfig,
 )
-from .sftp_pool import close_idle_sftp_pool_connections, close_sftp_pool, close_sftp_pool_site
+from .sftp_pool import close_idle_sftp_pool_connections, close_sftp_pool, close_sftp_pool_site, close_sftp_pool_vm
 from .version import get_version_info
 
 
@@ -85,6 +86,33 @@ ALLOWED_FRONTEND_ORIGINS = DEFAULT_FRONTEND_ORIGINS | {
     for origin in os.getenv("MAINTAIN_TOOL_ALLOWED_ORIGINS", "").split(",")
     if origin.strip()
 }
+_config_update_locks: dict[str, asyncio.Lock] = {}
+
+
+@contextlib.asynccontextmanager
+async def _lock_site_configs(*sites: str):
+    keys = sorted({site.casefold() for site in sites})
+    locks = [_config_update_locks.setdefault(key, asyncio.Lock()) for key in keys]
+    for lock in locks:
+        await lock.acquire()
+    try:
+        yield
+    finally:
+        for lock in reversed(locks):
+            lock.release()
+
+
+def _validate_vm_backend_auth(vm_name: str, vm: VMConfig) -> None:
+    if not (vm.password and vm.password.strip()) and not (vm.key and vm.key.strip()):
+        raise HTTPException(
+            status_code=400,
+            detail=f"VM '{vm_name}' must configure an SSH password or OpenSSH private key.",
+        )
+
+
+def _validate_config_vm_auth(config: SiteConfig) -> None:
+    for vm_name, vm in config.vms.items():
+        _validate_vm_backend_auth(vm_name, vm)
 
 
 @contextlib.asynccontextmanager
@@ -334,35 +362,40 @@ async def get_user_action_variable_values(request: Request) -> list[UserActionVa
     }
     response: list[UserActionVariableValues] = []
 
-    for site, config in config_store.load_all_configs().items():
+    for site in config_store.load_all_configs():
         if not user.can_access_site(site):
             continue
-        for vm_name, vm_config in config.vms.items():
-            for service_name, service_config in vm_config.services.items():
-                for action_name, action_config in service_config.actions.items():
-                    defaults = {} if isinstance(action_config, str) else dict(action_config.variables)
-                    if not defaults:
-                        continue
-                    target = (site, vm_name, service_name, action_name)
-                    personal_values = {**defaults, **stored_by_target.get(target, {})}
-                    if stored_by_target.get(target) != personal_values:
-                        await audit.save_user_action_variable_values(
-                            user.id,
-                            site,
-                            vm_name,
-                            service_name,
-                            action_name,
-                            personal_values,
+        async with _lock_site_configs(site):
+            try:
+                config = config_store.load_config(site)
+            except FileNotFoundError:
+                continue
+            for vm_name, vm_config in config.vms.items():
+                for service_name, service_config in vm_config.services.items():
+                    for action_name, action_config in service_config.actions.items():
+                        defaults = {} if isinstance(action_config, str) else dict(action_config.variables)
+                        if not defaults:
+                            continue
+                        target = (site, vm_name, service_name, action_name)
+                        personal_values = {**defaults, **stored_by_target.get(target, {})}
+                        if stored_by_target.get(target) != personal_values:
+                            await audit.save_user_action_variable_values(
+                                user.id,
+                                site,
+                                vm_name,
+                                service_name,
+                                action_name,
+                                personal_values,
+                            )
+                        response.append(
+                            UserActionVariableValues(
+                                site=site,
+                                vm=vm_name,
+                                service=service_name,
+                                action=action_name,
+                                variables=personal_values,
+                            )
                         )
-                    response.append(
-                        UserActionVariableValues(
-                            site=site,
-                            vm=vm_name,
-                            service=service_name,
-                            action=action_name,
-                            variables=personal_values,
-                        )
-                    )
 
     return response
 
@@ -434,7 +467,7 @@ async def run_vm_health_check(
     tags=[CONFIGS],
     responses={200: {"description": "Saved site config"}},
 )
-def put_config(
+async def put_config(
     site: Annotated[str, ApiPath(min_length=1, description="Site name")],
     config: SiteConfig,
     request: Request,
@@ -444,10 +477,128 @@ def put_config(
     require_site_access(request, site)
     if site != config.site:
         raise HTTPException(status_code=400, detail="path site must match config.site")
-    try:
-        return config_store.save_config(config)
-    except config_store.ConfigStoreError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _validate_config_vm_auth(config)
+    async with _lock_site_configs(site):
+        try:
+            existing = config_store.load_config(site)
+        except FileNotFoundError:
+            existing = None
+        try:
+            saved = config_store.save_config(config)
+        except config_store.ConfigStoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        removed_vms = [] if existing is None else [vm_name for vm_name in existing.vms if vm_name not in saved.vms]
+        try:
+            await audit.delete_vm_references(site, removed_vms)
+        except Exception:
+            if existing is not None:
+                try:
+                    config_store.save_config(existing)
+                except Exception:
+                    logger.exception("Failed to restore site config %s after VM reference cleanup failed.", site)
+            raise
+
+        connection_fields = ("ip", "user", "port", "password", "key", "putty_key")
+        if existing is not None:
+            for vm_name, old_vm in existing.vms.items():
+                new_vm = saved.vms.get(vm_name)
+                if new_vm is None or any(getattr(old_vm, field) != getattr(new_vm, field) for field in connection_fields):
+                    close_sftp_pool_vm(site, vm_name)
+        return saved
+
+
+@app.post(
+    "/api/configs/{site}/vms/{vm}",
+    response_model=SiteConfig,
+    summary="Create one VM in the latest site config",
+    tags=[CONFIGS],
+)
+async def create_vm_config(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name")],
+    vm: Annotated[str, ApiPath(min_length=1, description="VM name")],
+    vm_config: VMConfig,
+    request: Request,
+) -> SiteConfig:
+    _set_audit_target(request, resource_type="config", site=site, vm=vm, file_path=f"configs/sites/{site}.json")
+    require_dev_user(request)
+    require_site_access(request, site)
+    _validate_vm_backend_auth(vm, vm_config)
+    async with _lock_site_configs(site):
+        try:
+            config = config_store.load_config(site)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if vm in config.vms:
+            raise HTTPException(status_code=409, detail=f"VM '{vm}' already exists.")
+        return config_store.save_config(config.model_copy(update={"vms": {**config.vms, vm: vm_config}}))
+
+
+@app.put(
+    "/api/configs/{site}/vms/{vm}",
+    response_model=SiteConfig,
+    summary="Update one VM in the latest site config",
+    tags=[CONFIGS],
+)
+async def update_vm_config(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name")],
+    vm: Annotated[str, ApiPath(min_length=1, description="VM name")],
+    vm_config: VMConfig,
+    request: Request,
+) -> SiteConfig:
+    _set_audit_target(request, resource_type="config", site=site, vm=vm, file_path=f"configs/sites/{site}.json")
+    require_dev_user(request)
+    require_site_access(request, site)
+    _validate_vm_backend_auth(vm, vm_config)
+    async with _lock_site_configs(site):
+        try:
+            config = config_store.load_config(site)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        old_vm = config.vms.get(vm)
+        if old_vm is None:
+            raise HTTPException(status_code=404, detail=f"VM '{vm}' does not exist.")
+        updated_vm = vm_config.model_copy(update={"services": old_vm.services})
+        saved = config_store.save_config(config.model_copy(update={"vms": {**config.vms, vm: updated_vm}}))
+        connection_fields = ("ip", "user", "port", "password", "key", "putty_key")
+        if any(getattr(old_vm, field) != getattr(updated_vm, field) for field in connection_fields):
+            close_sftp_pool_vm(site, vm)
+        return saved
+
+
+@app.delete(
+    "/api/configs/{site}/vms/{vm}",
+    response_model=SiteConfig,
+    summary="Delete one VM from the latest site config",
+    tags=[CONFIGS],
+)
+async def delete_vm_config(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name")],
+    vm: Annotated[str, ApiPath(min_length=1, description="VM name")],
+    request: Request,
+) -> SiteConfig:
+    _set_audit_target(request, resource_type="config", site=site, vm=vm, file_path=f"configs/sites/{site}.json")
+    require_dev_user(request)
+    require_site_access(request, site)
+    async with _lock_site_configs(site):
+        try:
+            config = config_store.load_config(site)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if vm not in config.vms:
+            raise HTTPException(status_code=404, detail=f"VM '{vm}' does not exist.")
+        vms = {name: value for name, value in config.vms.items() if name != vm}
+        saved = config_store.save_config(config.model_copy(update={"vms": vms}))
+        try:
+            await audit.delete_vm_references(site, [vm])
+        except Exception:
+            try:
+                config_store.save_config(config)
+            except Exception:
+                logger.exception("Failed to restore VM %s in site %s after reference cleanup failed.", vm, site)
+            raise
+        close_sftp_pool_vm(site, vm)
+        return saved
 
 
 @app.post(
@@ -473,24 +624,25 @@ async def rename_config(
     require_site_access(request, site)
     if new_site == site:
         return config_store.load_config(site)
-    try:
-        renamed = config_store.rename_config(site, new_site)
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except config_store.ConfigStoreError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    try:
-        await audit.rename_site_references(site, new_site)
-    except Exception:
+    async with _lock_site_configs(site, new_site):
         try:
-            config_store.rename_config(new_site, site)
-        except Exception:
-            logger.exception("Failed to roll back site config rename from %s to %s.", new_site, site)
-        raise
+            renamed = config_store.rename_config(site, new_site)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except config_store.ConfigStoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    close_sftp_pool_site(site)
-    return renamed
+        try:
+            await audit.rename_site_references(site, new_site)
+        except Exception:
+            try:
+                config_store.rename_config(new_site, site)
+            except Exception:
+                logger.exception("Failed to roll back site config rename from %s to %s.", new_site, site)
+            raise
+
+        close_sftp_pool_site(site)
+        return renamed
 
 
 @app.post(
@@ -500,7 +652,7 @@ async def rename_config(
     tags=[CONFIGS],
     responses={200: {"description": "Created site config"}},
 )
-def create_config(
+async def create_config(
     config: SiteConfig,
     request: Request,
 ) -> SiteConfig:
@@ -513,10 +665,12 @@ def create_config(
     user = require_dev_user(request)
     if not user.is_local_admin and not user.all_sites:
         raise HTTPException(status_code=403, detail="Creating sites requires all-sites access.")
-    try:
-        return config_store.save_config(config)
-    except config_store.ConfigStoreError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _validate_config_vm_auth(config)
+    async with _lock_site_configs(config.site):
+        try:
+            return config_store.save_config(config)
+        except config_store.ConfigStoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.delete(
@@ -541,21 +695,22 @@ async def delete_config(
     _set_audit_target(request, resource_type="config", site=site, file_path=f"configs/sites/{site}.json")
     require_dev_user(request)
     require_site_access(request, site)
-    try:
-        deleted = config_store.load_config(site)
-        config_store.delete_config(site)
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    try:
-        await audit.delete_site_references(site)
-    except Exception:
+    async with _lock_site_configs(site):
         try:
-            config_store.save_config(deleted)
+            deleted = config_store.load_config(site)
+            config_store.delete_config(site)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        try:
+            await audit.delete_site_references(site)
         except Exception:
-            logger.exception("Failed to restore site config %s after reference cleanup failed.", site)
-        raise
-    close_sftp_pool_site(site)
-    return {"status": "deleted"}
+            try:
+                config_store.save_config(deleted)
+            except Exception:
+                logger.exception("Failed to restore site config %s after reference cleanup failed.", site)
+            raise
+        close_sftp_pool_site(site)
+        return {"status": "deleted"}
 
 
 class WebSocketSessionEnded(RuntimeError):
@@ -764,14 +919,22 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
                 stop_event=stop_event,
             ),
         )
-        await audit.save_user_action_variable_values(
-            user.id,
-            site,
-            vm,
-            service,
-            action,
-            normalized_variables,
-        )
+        async with _lock_site_configs(site):
+            try:
+                current_config = config_store.load_config(site)
+            except FileNotFoundError:
+                current_config = None
+            current_vm = current_config.vms.get(vm) if current_config is not None else None
+            current_service = current_vm.services.get(service) if current_vm is not None else None
+            if current_service is not None and action in current_service.actions:
+                await audit.save_user_action_variable_values(
+                    user.id,
+                    site,
+                    vm,
+                    service,
+                    action,
+                    normalized_variables,
+                )
         audit_target.exit_code = result.exit_code
         audit_target.client_disconnected = result.client_disconnected
         if result.client_disconnected or result.user_cancelled:

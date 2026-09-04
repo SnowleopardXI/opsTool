@@ -1,0 +1,110 @@
+import { describe, expect, it } from "vitest";
+import type { SiteConfig } from "../../web/src/types";
+import { createVmEditorDraft, saveVmDraft } from "./siteVmConfig";
+
+const config: SiteConfig = {
+  site: "lab",
+  tag: "",
+  vms: {
+    existing: {
+      ip: "10.0.0.1",
+      user: "root",
+      port: 22,
+      password: "old",
+      key: "/keys/lab",
+      health_check: { script: "true", variables: {}, timeout_seconds: 10 },
+      services: {
+        api: { location: "/srv/api", actions: {} },
+      },
+    },
+  },
+};
+
+describe("site VM configuration", () => {
+  it("creates a VM with an empty service map", () => {
+    const saved = saveVmDraft(config, null, {
+      ...createVmEditorDraft(),
+      name: "worker",
+      ip: "10.0.0.2",
+      user: "ops",
+      port: "2222",
+      password: "secret",
+    });
+
+    expect(saved.vms.worker).toEqual({
+      ip: "10.0.0.2",
+      user: "ops",
+      port: 2222,
+      password: "secret",
+      key: undefined,
+      putty_key: undefined,
+      health_check: null,
+      services: {},
+    });
+  });
+
+  it("edits connection details without removing services or health checks", () => {
+    const saved = saveVmDraft(config, "existing", {
+      ...createVmEditorDraft("existing", config.vms.existing),
+      ip: "10.0.0.9",
+      password: "",
+    });
+
+    expect(saved.vms.existing.ip).toBe("10.0.0.9");
+    expect(saved.vms.existing.password).toBeUndefined();
+    expect(saved.vms.existing.services).toEqual(config.vms.existing.services);
+    expect(saved.vms.existing.health_check).toEqual(config.vms.existing.health_check);
+  });
+
+  it("rejects duplicate VM names", () => {
+    expect(() => saveVmDraft(config, null, {
+      ...createVmEditorDraft(),
+      name: "existing",
+      ip: "10.0.0.2",
+      user: "ops",
+      password: "secret",
+    })).toThrow("已存在");
+  });
+
+  it("requires authentication usable by backend SSH connections", () => {
+    expect(() => saveVmDraft(config, null, {
+      ...createVmEditorDraft(),
+      name: "worker",
+      ip: "10.0.0.2",
+      user: "ops",
+      puttyKey: "putty-only",
+    })).toThrow("OpenSSH");
+  });
+
+  it("rejects VM names that cannot be addressed by API routes", () => {
+    expect(() => saveVmDraft(config, null, {
+      ...createVmEditorDraft(),
+      name: "group/worker",
+      ip: "10.0.0.2",
+      user: "ops",
+      password: "secret",
+    })).toThrow("/");
+  });
+
+  it("does not rename an existing VM through connection editing", () => {
+    expect(() => saveVmDraft(config, "existing", {
+      ...createVmEditorDraft("existing", config.vms.existing),
+      name: "renamed",
+    })).toThrow("不能");
+  });
+
+  it("updates health checks while preserving their variables", () => {
+    const saved = saveVmDraft(config, "existing", {
+      ...createVmEditorDraft("existing", config.vms.existing),
+      healthCheckScript: "echo ready",
+      healthCheckTimeout: "30",
+    });
+
+    expect(saved.vms.existing.health_check).toEqual({
+      script: "echo ready",
+      variables: {},
+      timeout_seconds: 30,
+    });
+  });
+
+});
