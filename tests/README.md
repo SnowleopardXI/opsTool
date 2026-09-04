@@ -19,13 +19,11 @@ The suite keeps external PostgreSQL, Active Directory, SSH, and SFTP systems at 
 | SFTP list, upload, create, rename, and delete behavior | `server/sftp.py` | `test_sftp.py` |
 | Structured operation logging and operation-start timestamps | `server/operation_logging.py` | `test_operation_logging.py` |
 | Build/version metadata and fallbacks | `server/version.py` | `test_version.py` |
-| Browser API calls and authentication-generation race handling | `web/src/api.ts` | `web/src/api.test.ts` |
-| Action configuration and per-user variable resolution | `web/src/actionConfig.ts` | `web/src/actionConfig.test.ts` |
-| Action execution confirmation target text | `web/src/actionRunConfirmation.ts` | `web/src/actionRunConfirmation.test.ts` |
-| Site tag labels, grouping, and ordering | `web/src/siteTags.ts` | `web/src/siteTags.test.ts` |
-| VM/service health presentation | `web/src/health.ts` | `web/src/health.test.ts` |
-| Remote-file paths, sorting, backups, sizes, and search | `web/src/components/remoteFileUtils.ts` | `web/src/components/remoteFileUtils.test.ts` |
-| Connection-debug HTML rendering and escaping | `web/src/components/connectionDebugDocument.ts` | `web/src/components/connectionDebugDocument.test.ts` |
+| Browser API calls and authentication-generation race handling | `web-v2/src/shared/api.ts` | `web-v2/src/shared/api.test.ts` |
+| Action configuration and per-user variable resolution | `web-v2/src/shared/actionConfig.ts` | `web-v2/src/shared/actionConfig.test.ts` |
+| Action execution confirmation target text | `web-v2/src/shared/actionRunConfirmation.ts` | `web-v2/src/shared/actionRunConfirmation.test.ts` |
+| VM/service health presentation | `web-v2/src/shared/health.ts` | `web-v2/src/shared/health.test.ts` |
+| Remote-file paths, sorting, backups, sizes, and search | `web-v2/src/shared/remoteFileUtils.ts` | `web-v2/src/shared/remoteFileUtils.test.ts` |
 | VM and service editor validation and preservation rules | `web-v2/src/siteVmConfig.ts`, `web-v2/src/serviceConfig.ts` | `web-v2/src/siteVmConfig.test.ts`, `web-v2/src/serviceConfig.test.ts` |
 
 Run locally:

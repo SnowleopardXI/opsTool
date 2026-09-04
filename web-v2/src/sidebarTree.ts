@@ -1,4 +1,4 @@
-import type { ServiceConfig, SiteConfig, VMConfig } from "../../web/src/types";
+import type { ServiceConfig, SiteConfig, VMConfig } from "./shared/types";
 
 export const UNTAGGED_SIDEBAR_GROUP = "未分类";
 

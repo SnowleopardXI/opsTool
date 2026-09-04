@@ -3,8 +3,8 @@ import CodeMirror from "@uiw/react-codemirror";
 import { StreamLanguage } from "@codemirror/language";
 import { shell } from "@codemirror/legacy-modes/mode/shell";
 
-import { saveScripts } from "../../../web/src/api";
-import type { ScriptsConfig, SharedScript } from "../../../web/src/types";
+import { saveScripts } from "../shared/api";
+import type { ScriptsConfig, SharedScript } from "../shared/types";
 import { showUiConfirm, showUiPrompt } from "../dialogs";
 import { fixedContext } from "../resourceContext";
 

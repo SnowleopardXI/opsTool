@@ -39,6 +39,7 @@ interface DialogRequest {
   confirmTone?: "default" | "action";
   responseTimeoutSeconds?: number;
   responseTimeoutLabel?: string;
+  requireExplicitConfirmation?: boolean;
 }
 
 interface DialogResult {
@@ -97,6 +98,43 @@ const DIALOG_CSS = `
   color: var(--muted, #6b7280);
   font-size: 12px;
   margin: 0;
+}
+.mt-dialog.mt-dialog-response-required {
+  background: #171a20;
+  border: 2px solid #f59e0b;
+  box-shadow: 0 18px 64px rgba(0, 0, 0, 0.72), 0 0 0 4px rgba(245, 158, 11, 0.18);
+  color: #f8fafc;
+  gap: 16px;
+  max-width: 680px;
+  padding: 24px;
+  width: min(100%, 680px);
+}
+.mt-dialog-response-required .mt-dialog-title {
+  color: #fbbf24;
+  font-size: 20px;
+  line-height: 1.35;
+}
+.mt-dialog-response-required .mt-dialog-message {
+  color: #f1f5f9;
+  font-size: 16px;
+  line-height: 1.65;
+}
+.mt-dialog-response-required .mt-dialog-timeout {
+  background: #451a03;
+  border: 1px solid #f97316;
+  border-radius: 8px;
+  color: #ffedd5;
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.4;
+  padding: 12px 14px;
+  text-align: center;
+}
+.mt-dialog-response-required .mt-dialog-actions button {
+  font-size: 16px;
+  font-weight: 750;
+  min-height: 44px;
+  padding: 9px 18px;
 }
 .mt-dialog-actions {
   display: flex;
@@ -212,6 +250,7 @@ function DialogView({ request, onClose }: { request: DialogRequest; onClose: (re
   }
 
   function cancel() {
+    if (request.requireExplicitConfirmation) return;
     onClose({ confirmed: false, value });
   }
 
@@ -230,7 +269,11 @@ function DialogView({ request, onClose }: { request: DialogRequest; onClose: (re
       }}
     >
       <style>{DIALOG_CSS}</style>
-      <section className="mt-dialog" role="dialog" aria-modal="true">
+      <section
+        className={`mt-dialog${request.requireExplicitConfirmation ? " mt-dialog-response-required" : ""}`}
+        role={request.requireExplicitConfirmation ? "alertdialog" : "dialog"}
+        aria-modal="true"
+      >
         <div className="mt-dialog-title">{request.title ?? DEFAULT_TITLES[request.kind]}</div>
         {request.message ? <p className="mt-dialog-message">{request.message}</p> : null}
         {request.kind === "prompt" ? (
@@ -254,7 +297,7 @@ function DialogView({ request, onClose }: { request: DialogRequest; onClose: (re
           </p>
         ) : null}
         <div className="mt-dialog-actions">
-          {request.kind !== "alert" ? (
+          {request.kind !== "alert" && !request.requireExplicitConfirmation ? (
             <button ref={cancelRef} type="button" onClick={cancel}>
               {request.cancelLabel ?? "Cancel"}
             </button>
@@ -315,6 +358,7 @@ export interface ConfirmOptions extends AlertOptions {
   confirmTone?: "default" | "action";
   responseTimeoutSeconds?: number;
   responseTimeoutLabel?: string;
+  requireExplicitConfirmation?: boolean;
 }
 
 export interface PromptOptions extends ConfirmOptions {
@@ -342,6 +386,7 @@ export async function showConfirm(message: string, options: ConfirmOptions = {})
       confirmTone: options.confirmTone,
       responseTimeoutSeconds: options.responseTimeoutSeconds,
       responseTimeoutLabel: options.responseTimeoutLabel,
+      requireExplicitConfirmation: options.requireExplicitConfirmation,
     },
     options.targetWindow,
   );

@@ -6,13 +6,13 @@ import {
   closeCurrentUserSshConnections,
   getSshSessionPolicy,
   type SshSessionPolicy,
-} from "../../web/src/api";
+} from "./shared/api";
 import { showUiConfirm } from "./dialogs";
 import { fixedContext } from "./resourceContext";
 
 type SessionState = "preparing" | "connecting" | "connected" | "disconnected" | "failed";
 
-interface ConsoleSessionOptions {
+export interface ConsoleSessionOptions {
   key: string;
   title: string;
   context: string;
@@ -170,9 +170,9 @@ async function promptForIdleConnections() {
         title: "SSH session idle",
         context: selectedContext,
         confirmLabel: "Continue using SSH",
-        cancelLabel: "Disconnect all",
         responseTimeoutSeconds: sshSessionPolicy.prompt_timeout_seconds,
-        responseTimeoutLabel: "No response: disconnecting all SSH connections in",
+        responseTimeoutLabel: "Click “Continue using SSH” to keep the connections. Automatic disconnect in",
+        requireExplicitConfirmation: true,
         targetWindow: popup,
       },
     );
@@ -329,14 +329,14 @@ function resetClosedWindow() {
   activeSessionId = "";
 }
 
-function ensureConsoleWindow() {
+function ensureConsoleWindow(reservedWindow?: Window) {
   resetClosedWindow();
   if (consoleWindow && !consoleWindow.closed) {
     consoleWindow.focus();
     return consoleWindow;
   }
 
-  const popup = window.open("", "maintain-tool-console-workspace");
+  const popup = reservedWindow ?? window.open("", "maintain-tool-console-workspace");
   if (!popup) return null;
   consoleWindow = popup;
   popup.document.open();
@@ -614,8 +614,11 @@ function createPanel(popup: Window, id: string, title: string, context: string) 
   return panel;
 }
 
-export function openConsoleSession(options: ConsoleSessionOptions): ConsoleSessionController | null {
-  const popup = ensureConsoleWindow();
+export function openConsoleSession(
+  options: ConsoleSessionOptions,
+  reservedWindow?: Window,
+): ConsoleSessionController | null {
+  const popup = ensureConsoleWindow(reservedWindow);
   if (!popup) return null;
   const id = sessionId(options.key, Boolean(options.unique));
   const existing = sessions.get(id);

@@ -1,4 +1,4 @@
-import type { SiteConfig, VMConfig } from "../../web/src/types";
+import type { SiteConfig, VMConfig } from "./shared/types";
 
 export interface VmEditorDraft {
   name: string;

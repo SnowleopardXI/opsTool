@@ -11,13 +11,13 @@ import {
   refreshUser,
   updateGroup,
   updateUser,
-} from "../../../web/src/api";
+} from "../shared/api";
 import type {
   AccessGroup,
   AccessGroupInput,
   AdUserProfile,
   ManagedUser,
-} from "../../../web/src/types";
+} from "../shared/types";
 import { showUiConfirm, showUiPrompt } from "../dialogs";
 import { fixedContext } from "../resourceContext";
 

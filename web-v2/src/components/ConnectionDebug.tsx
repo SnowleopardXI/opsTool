@@ -6,7 +6,7 @@ import {
   getDebugConnections,
   type DebugConnection,
   type DebugConnectionsResponse,
-} from "../../../web/src/api";
+} from "../shared/api";
 import { showUiConfirm } from "../dialogs";
 import { fixedContext, resourceContext } from "../resourceContext";
 

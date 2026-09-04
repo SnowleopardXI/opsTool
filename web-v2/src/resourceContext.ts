@@ -1,4 +1,4 @@
-import type { SiteConfig } from "../../web/src/types";
+import type { SiteConfig } from "./shared/types";
 
 export interface ResourceContextParts {
   vm?: string;

@@ -10,8 +10,8 @@ import {
   withActionScript,
   withActionScriptId,
   withActionVariables,
-} from "../../../web/src/actionConfig";
-import type { ActionValue, SharedScript } from "../../../web/src/types";
+} from "../shared/actionConfig";
+import type { ActionValue, SharedScript } from "../shared/types";
 import { showUiAlert, showUiPrompt } from "../dialogs";
 
 interface ActionEditorProps {

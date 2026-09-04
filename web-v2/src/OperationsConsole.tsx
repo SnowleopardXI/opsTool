@@ -30,10 +30,9 @@ import {
   updateSiteTag,
   updateVmConfig,
   vmShellSocket,
-} from "../../web/src/api";
-import { actionVariableValuesKey, getActionVariables, resolveActionVariableValues } from "../../web/src/actionConfig";
-import { ACTION_RUN_CONFIRM_DELAY_SECONDS } from "../../web/src/actionRunConfirmation";
-import { summarizeVmHealth, type HealthDisplayStatus, type ServiceHealthDisplay, type VMHealthDisplay } from "../../web/src/health";
+} from "./shared/api";
+import { actionVariableValuesKey, getActionVariables, resolveActionVariableValues } from "./shared/actionConfig";
+import { summarizeVmHealth, type HealthDisplayStatus, type ServiceHealthDisplay, type VMHealthDisplay } from "./shared/health";
 import type {
   ActionValue,
   AuthUser,
@@ -45,12 +44,13 @@ import type {
   SiteConfig,
   VersionInfo,
   VMConfig,
-} from "../../web/src/types";
+} from "./shared/types";
 import {
-  closeConsoleWorkspace,
-  isConsoleSessionActive,
-  openConsoleSession,
-} from "./consoleWorkspace";
+  closeLoadedConsoleWorkspace,
+  createConsoleSession,
+  isLoadedConsoleSessionActive,
+  reserveConsoleWorkspaceWindow,
+} from "./consoleWorkspaceLoader";
 import { releaseActiveConnections } from "./connectionCleanup";
 import { showUiAlert, showUiConfirm, showUiPrompt } from "./dialogs";
 import { fixedContext, resourceContext, siteCategory } from "./resourceContext";
@@ -65,6 +65,7 @@ import {
   saveVmDraft,
   type VmEditorDraft,
 } from "./siteVmConfig";
+import { ActionExecutionDialog } from "./components/ActionExecutionDialog";
 const LazyAccessManagement = lazy(() =>
   import("./components/AccessManagement").then((module) => ({ default: module.AccessManagement })),
 );
@@ -342,14 +343,14 @@ export function OperationsConsole() {
     }
     window.addEventListener(AUTH_REQUIRED_EVENT, authenticationRequired);
     window.addEventListener("operations-console:login", loginCompleted);
-    const closePageConnections = () => closeConsoleWorkspace();
+    const closePageConnections = () => closeLoadedConsoleWorkspace();
     window.addEventListener("pagehide", closePageConnections);
     void initialize();
     return () => {
       window.removeEventListener(AUTH_REQUIRED_EVENT, authenticationRequired);
       window.removeEventListener("operations-console:login", loginCompleted);
       window.removeEventListener("pagehide", closePageConnections);
-      closeConsoleWorkspace();
+      closeLoadedConsoleWorkspace();
     };
   }, []);
 
@@ -402,7 +403,7 @@ export function OperationsConsole() {
     try {
       currentUser = await getCurrentUser();
     } catch {
-      closeConsoleWorkspace();
+      closeLoadedConsoleWorkspace();
       setUser(null);
       setLoading(false);
       return;
@@ -872,7 +873,7 @@ export function OperationsConsole() {
   async function endSession() {
     if (!(await confirmDiscard())) return;
     try {
-      closeConsoleWorkspace();
+      closeLoadedConsoleWorkspace();
       await releaseActiveConnections();
       await logout();
       resetSessionState(null);
@@ -882,7 +883,7 @@ export function OperationsConsole() {
   }
 
   function resetSessionState(nextUser: AuthUser | null | undefined) {
-    closeConsoleWorkspace();
+    closeLoadedConsoleWorkspace();
     setUser(nextUser);
     setData({ configs: {}, scripts: { scripts: [] } });
     setActionValues({});
@@ -1515,74 +1516,10 @@ interface VmWorkspaceProps {
   theme: ThemeMode;
 }
 
-interface ActionExecutionDialogProps {
-  action: string;
-  target: string;
-  context: string;
-  useSudo: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}
-
 interface ServiceEditorSession {
   originalName: string | null;
   draft: ServiceEditorDraft;
   error: string;
-}
-
-function ActionExecutionDialog({ action, target, context, useSudo, onCancel, onConfirm }: ActionExecutionDialogProps) {
-  const [remainingSeconds, setRemainingSeconds] = useState(ACTION_RUN_CONFIRM_DELAY_SECONDS);
-  const cancelRef = useRef<HTMLButtonElement | null>(null);
-  const ready = remainingSeconds === 0;
-
-  useEffect(() => {
-    setRemainingSeconds(ACTION_RUN_CONFIRM_DELAY_SECONDS);
-    cancelRef.current?.focus();
-    const timer = window.setInterval(() => {
-      setRemainingSeconds((current) => {
-        if (current <= 1) {
-          window.clearInterval(timer);
-          return 0;
-        }
-        return current - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [action, target]);
-
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCancel();
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [onCancel]);
-
-  return (
-    <div className="action-confirm-backdrop" role="presentation" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) onCancel();
-    }}>
-      <section className="action-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="action-confirm-title" aria-describedby="action-confirm-description">
-        <div className="action-confirm-icon" aria-hidden>!</div>
-        <div className="action-confirm-copy">
-          <span className="eyebrow danger-copy">高风险操作</span>
-          <h2 id="action-confirm-title">确定执行动作？ · {context}</h2>
-          <p id="action-confirm-description">操作对象：{context}。远程命令可能改变服务状态，请核对目标后再继续。</p>
-        </div>
-        <dl className="action-confirm-target">
-          <div><dt>目标</dt><dd>{target}</dd></div>
-          <div><dt>动作</dt><dd>{action}</dd></div>
-          <div><dt>权限</dt><dd>{useSudo ? "sudo（按服务配置自动提权）" : "SSH 用户权限"}</dd></div>
-        </dl>
-        <div className="action-confirm-actions">
-          <button className="button" type="button" onClick={onCancel} ref={cancelRef}>取消</button>
-          <button className="button danger-solid action-confirm-button" type="button" disabled={!ready} onClick={onConfirm} aria-live="polite">
-            {ready ? "确定执行" : `请等待 ${remainingSeconds} 秒`}
-          </button>
-        </div>
-      </section>
-    </div>
-  );
 }
 
 function VmWorkspace(props: VmWorkspaceProps) {
@@ -1808,7 +1745,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
   function requestActionRun() {
     if (!selectedAction || effectiveAction === undefined || actionLaunching) return;
     const consoleKey = `action:${actionValueKey}`;
-    if (isConsoleSessionActive(consoleKey)) {
+    if (isLoadedConsoleSessionActive(consoleKey)) {
       setActionNotice("该动作已经在终端工作区中准备或执行，请先查看现有虚拟标签。");
       return;
     }
@@ -1820,18 +1757,29 @@ function VmWorkspace(props: VmWorkspaceProps) {
     if (!selectedAction || effectiveAction === undefined || actionLaunching) return;
     setActionConfirmOpen(false);
     const consoleKey = `action:${actionValueKey}`;
-    if (isConsoleSessionActive(consoleKey)) {
+    if (isLoadedConsoleSessionActive(consoleKey)) {
       setActionNotice("该动作已经在终端工作区中准备或执行，请先查看现有虚拟标签。");
       return;
     }
 
-    const session = openConsoleSession({
-      key: consoleKey,
-      title: `${siteCategory(config)} / ${config.site} / ${vmName} / ${selectedAction.service} / ${selectedAction.action}`,
-      context: selectedActionContext,
-    });
-    if (!session) {
+    const popup = reserveConsoleWorkspaceWindow();
+    if (!popup) {
       setActionNotice("浏览器阻止了终端标签页，请允许本站打开新标签页后重试。");
+      return;
+    }
+    let session: Awaited<ReturnType<typeof createConsoleSession>>;
+    try {
+      session = await createConsoleSession({
+        key: consoleKey,
+        title: `${siteCategory(config)} / ${config.site} / ${vmName} / ${selectedAction.service} / ${selectedAction.action}`,
+        context: selectedActionContext,
+      }, popup);
+    } catch (reason) {
+      setActionNotice(`终端工作区加载失败：${errorMessage(reason)}`);
+      return;
+    }
+    if (!session) {
+      setActionNotice("该动作已经在终端工作区中准备或执行，请先查看现有虚拟标签。");
       return;
     }
 
@@ -1858,16 +1806,29 @@ function VmWorkspace(props: VmWorkspaceProps) {
   async function openShellConsole() {
     const serviceName = shellTarget === "vm" ? undefined : shellTarget;
     const shellContext = resourceContext(config, { vm: vmName, service: serviceName });
-    const session = openConsoleSession({
-      key: `shell:${config.site}/${vmName}/${shellTarget}`,
-      reconnectable: true,
-      title: serviceName
-        ? `${siteCategory(config)} / ${config.site} / ${vmName} / ${serviceName}`
-        : `${siteCategory(config)} / ${config.site} / ${vmName} / VM Shell`,
-      context: shellContext,
-    });
-    if (!session) {
+    const popup = reserveConsoleWorkspaceWindow();
+    if (!popup) {
       await showUiAlert("浏览器阻止了终端标签页，请允许本站打开新标签页后重试。", {
+        context: shellContext,
+      });
+      return;
+    }
+    let session: Awaited<ReturnType<typeof createConsoleSession>>;
+    try {
+      session = await createConsoleSession({
+        key: `shell:${config.site}/${vmName}/${shellTarget}`,
+        reconnectable: true,
+        title: serviceName
+          ? `${siteCategory(config)} / ${config.site} / ${vmName} / ${serviceName}`
+          : `${siteCategory(config)} / ${config.site} / ${vmName} / VM Shell`,
+        context: shellContext,
+      }, popup);
+    } catch (reason) {
+      await showUiAlert(`终端工作区加载失败：${errorMessage(reason)}`, { context: shellContext });
+      return;
+    }
+    if (!session) {
+      await showUiAlert("该 Shell 已经在终端工作区中准备或连接。", {
         context: shellContext,
       });
       return;

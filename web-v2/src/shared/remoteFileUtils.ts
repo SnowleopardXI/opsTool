@@ -20,7 +20,7 @@
  *
  *         ♪ Miku Miku ni shite ageru ♪
  */
-import type { SftpEntry } from "../types";
+import type { SftpEntry } from "./types";
 
 export const MAX_BROWSER_OPEN_BYTES = 1 * 1024 * 1024;
 export const MIN_FILE_NAME_COLUMN_WIDTH = 180;

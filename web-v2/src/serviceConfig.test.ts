@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ServiceConfig } from "../../web/src/types";
+import type { ServiceConfig } from "./shared/types";
 import { createServiceEditorDraft, saveServiceDraft } from "./serviceConfig";
 
 const existing: ServiceConfig = {

@@ -73,7 +73,9 @@ maintainTool/
 │  ├─ sftp_pool.py          # SFTP 连接池
 │  ├─ sql/                   # PostgreSQL 建表与兼容迁移 SQL
 │  └─ version.py            # 版本信息读取
-├─ web/src/                 # React 前端源码
+├─ web-v2/src/              # React 前端源码
+│  ├─ components/           # 按需加载的功能工作区
+│  └─ shared/               # API、类型、Dialog 与纯前端工具
 ├─ configs/                 # 程序配置
 │  ├─ sites/                # 站点配置（此目录下的 JSON 才会作为 site 加载）
 │  │  └─ rpi.json           # rpi 站点配置

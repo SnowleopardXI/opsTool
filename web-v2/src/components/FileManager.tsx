@@ -12,14 +12,14 @@ import {
   renameSftp,
   saveRemoteFile,
   uploadSftp,
-} from "../../../web/src/api";
-import type { SftpEntry } from "../../../web/src/types";
+} from "../shared/api";
+import type { SftpEntry } from "../shared/types";
 import {
   formatFileSize,
   parentRemotePath,
   sortEntries,
   visibleEntries,
-} from "../../../web/src/components/remoteFileUtils";
+} from "../shared/remoteFileUtils";
 import { registerConnectionReleaser } from "../connectionCleanup";
 import { showUiConfirm, showUiPrompt } from "../dialogs";
 import { resourceContext } from "../resourceContext";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { SiteConfig } from "../../web/src/types";
+import type { SiteConfig } from "./shared/types";
 import { createVmEditorDraft, saveVmDraft } from "./siteVmConfig";
 
 const config: SiteConfig = {

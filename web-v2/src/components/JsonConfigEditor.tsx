@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import { json } from "@codemirror/lang-json";
 
-import type { SiteConfig } from "../../../web/src/types";
+import type { SiteConfig } from "../shared/types";
 
 interface JsonConfigEditorProps {
   config: SiteConfig;

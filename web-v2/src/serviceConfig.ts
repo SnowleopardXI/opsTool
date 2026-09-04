@@ -1,4 +1,4 @@
-import type { ServiceConfig } from "../../web/src/types";
+import type { ServiceConfig } from "./shared/types";
 
 export interface ServiceEditorDraft {
   name: string;

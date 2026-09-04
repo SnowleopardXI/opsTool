@@ -5,7 +5,7 @@ import {
   type AlertOptions,
   type ConfirmOptions,
   type PromptOptions,
-} from "../../web/src/components/Dialog";
+} from "./shared/Dialog";
 
 type ContextualOptions = {
   context?: string;
