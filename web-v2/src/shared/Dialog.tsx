@@ -23,6 +23,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
+import { startCountdownTimer } from "./countdownTimer";
+
 type DialogKind = "alert" | "confirm" | "prompt";
 
 interface DialogRequest {
@@ -219,7 +221,15 @@ const DIALOG_CSS = `
 }
 `;
 
-function DialogView({ request, onClose }: { request: DialogRequest; onClose: (result: DialogResult) => void }) {
+function DialogView({
+  request,
+  onClose,
+  timerWindow,
+}: {
+  request: DialogRequest;
+  onClose: (result: DialogResult) => void;
+  timerWindow: Window;
+}) {
   const [value, setValue] = useState(request.defaultValue ?? "");
   const [remainingSeconds, setRemainingSeconds] = useState(Math.max(0, Math.ceil(request.confirmDelaySeconds ?? 0)));
   const responseTimeoutMilliseconds = Math.max(0, (request.responseTimeoutSeconds ?? 0) * 1000);
@@ -258,17 +268,13 @@ function DialogView({ request, onClose }: { request: DialogRequest; onClose: (re
 
   useEffect(() => {
     if (responseTimeoutMilliseconds <= 0) return;
-    const deadline = Date.now() + responseTimeoutMilliseconds;
-    const timer = window.setInterval(() => {
-      const nextRemaining = Math.max(0, deadline - Date.now());
+    return startCountdownTimer(timerWindow, responseTimeoutMilliseconds, (nextRemaining) => {
       setResponseRemainingMilliseconds(nextRemaining);
       if (nextRemaining <= 0) {
-        window.clearInterval(timer);
         onClose({ confirmed: false, value: "" });
       }
-    }, 100);
-    return () => window.clearInterval(timer);
-  }, [onClose, responseTimeoutMilliseconds]);
+    });
+  }, [onClose, responseTimeoutMilliseconds, timerWindow]);
 
   function confirm() {
     if (!confirmReady) return;
@@ -386,7 +392,7 @@ function showDialog(request: DialogRequest, targetWindow?: Window): Promise<Dial
       }, 0);
     }
 
-    root.render(<DialogView request={request} onClose={close} />);
+    root.render(<DialogView request={request} onClose={close} timerWindow={dialogWindow} />);
   });
 }
 
