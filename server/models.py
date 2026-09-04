@@ -253,21 +253,28 @@ class VMConfig(BaseModel):
     password: Optional[str] = None
     key: Optional[str] = None
     putty_key: Optional[str] = None
+    jump_site: Optional[str] = None
     jump_vm: Optional[str] = None
     health_check: Optional[HealthCheckConfig] = None
     services: Dict[str, ServiceConfig] = Field(default_factory=dict)
 
-    @field_validator("jump_vm")
+    @field_validator("jump_site", "jump_vm")
     @classmethod
-    def normalize_jump_vm(cls, value: Optional[str]) -> Optional[str]:
+    def normalize_jump_reference(cls, value: Optional[str]) -> Optional[str]:
         if value is None:
             return None
         normalized = value.strip()
         if not normalized:
             return None
         if "/" in normalized or normalized in {".", ".."}:
-            raise ValueError("jump_vm must be a valid VM name")
+            raise ValueError("jump_site and jump_vm must be valid resource names")
         return normalized
+
+    @model_validator(mode="after")
+    def validate_jump_reference(self) -> "VMConfig":
+        if self.jump_site and not self.jump_vm:
+            raise ValueError("jump_site requires jump_vm")
+        return self
 
 
 class SiteConfig(BaseModel):
@@ -293,8 +300,11 @@ class SiteConfig(BaseModel):
         for vm_name, vm in self.vms.items():
             if not vm.jump_vm:
                 continue
-            if vm.jump_vm == vm_name:
+            jump_site = vm.jump_site or self.site
+            if jump_site == self.site and vm.jump_vm == vm_name:
                 raise ValueError(f"VM '{vm_name}' cannot use itself as jump_vm")
+            if jump_site != self.site:
+                continue
             jump_vm = self.vms.get(vm.jump_vm)
             if jump_vm is None:
                 raise ValueError(f"jump_vm '{vm.jump_vm}' for VM '{vm_name}' does not exist in this site")
@@ -305,6 +315,15 @@ class SiteConfig(BaseModel):
 
 class SiteRenameRequest(BaseModel):
     new_site: str
+
+
+class SiteTagUpdateRequest(BaseModel):
+    tag: str = Field(default="", max_length=100)
+
+    @field_validator("tag")
+    @classmethod
+    def normalize_tag(cls, value: str) -> str:
+        return value.strip()
 
 
 class VMRenameRequest(BaseModel):

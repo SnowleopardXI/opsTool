@@ -41,6 +41,7 @@ from .connection_debug import (
     update_connection,
 )
 from .config_store import load_config, load_scripts, load_ssh_config
+from .jump_hosts import load_jump_vm
 from .ssh_client import open_ssh_client
 
 
@@ -159,7 +160,7 @@ async def stream_action(
 ) -> StreamResult:
     config = load_config(site)
     vm = config.vms[vm_name]
-    jump_vm = config.vms.get(vm.jump_vm) if vm.jump_vm else None
+    jump_vm = load_jump_vm(site, vm, config)
     service = vm.services[service_name]
     action = service.actions[action_name]
     location = service.location or "."
@@ -379,7 +380,7 @@ async def stream_service_shell(
     vm = config.vms[vm_name]
     service = vm.services[service_name]
     location = service.location or "."
-    jump_vm = config.vms.get(vm.jump_vm) if vm.jump_vm else None
+    jump_vm = load_jump_vm(site, vm, config)
 
     return await _stream_shell(
         websocket,
@@ -403,7 +404,7 @@ async def stream_vm_shell(
 ) -> StreamResult:
     config = load_config(site)
     vm = config.vms[vm_name]
-    jump_vm = config.vms.get(vm.jump_vm) if vm.jump_vm else None
+    jump_vm = load_jump_vm(site, vm, config)
 
     return await _stream_shell(websocket, vm, None, site, vm_name, None, stop_event, owner_user_id, jump_vm)
 

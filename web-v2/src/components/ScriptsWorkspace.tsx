@@ -6,6 +6,9 @@ import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { saveScripts } from "../../../web/src/api";
 import type { ScriptsConfig, SharedScript } from "../../../web/src/types";
 import { showUiConfirm, showUiPrompt } from "../dialogs";
+import { fixedContext } from "../resourceContext";
+
+const SCRIPTS_CONTEXT = fixedContext("开发配置", "工作区：共享脚本");
 
 interface ScriptsWorkspaceProps {
   scriptsConfig: ScriptsConfig;
@@ -48,7 +51,10 @@ export function ScriptsWorkspace({ scriptsConfig, onChange, onDirtyChange, theme
 
   async function create() {
     if (saving) return;
-    const id = await showUiPrompt("共享脚本 ID", "", { placeholder: "请输入唯一脚本 ID" });
+    const id = await showUiPrompt("共享脚本 ID", "", {
+      placeholder: "请输入唯一脚本 ID",
+      context: SCRIPTS_CONTEXT,
+    });
     if (!id?.trim()) return;
     if (draft.scripts.some((script) => script.id === id.trim())) {
       setMessage("该脚本 ID 已存在。");
@@ -61,7 +67,10 @@ export function ScriptsWorkspace({ scriptsConfig, onChange, onDirtyChange, theme
 
   async function remove() {
     if (saving) return;
-    if (!selected || !(await showUiConfirm(`确认删除共享脚本 ${selected.name}？`, { danger: true }))) return;
+    if (!selected || !(await showUiConfirm(`确认删除共享脚本 ${selected.name}？`, {
+      danger: true,
+      context: fixedContext("开发配置", `共享脚本：${selected.name}`),
+    }))) return;
     const next = draft.scripts.filter((script) => script.id !== selected.id);
     changeDraft({ scripts: next });
     setSelectedId(next[0]?.id ?? "");

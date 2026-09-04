@@ -8,6 +8,7 @@ import {
   type SshSessionPolicy,
 } from "../../web/src/api";
 import { showUiConfirm } from "./dialogs";
+import { fixedContext } from "./resourceContext";
 
 type SessionState = "preparing" | "connecting" | "connected" | "disconnected" | "failed";
 
@@ -152,11 +153,22 @@ async function promptForIdleConnections() {
   clearIdleTimer();
   idlePromptOpen = true;
   let shouldContinue = false;
+  const activeSessions = [...sessions.values()].filter((session) =>
+    session.socket?.readyState === WebSocket.OPEN
+    || session.socket?.readyState === WebSocket.CONNECTING,
+  );
+  const activeContexts = [...new Set(activeSessions.map((session) => session.context))];
+  const selectedContext = sessions.get(activeSessionId)?.context || activeContexts[0]
+    || fixedContext("SSH 终端", "连接：当前用户全部连接");
+  const connectionList = activeContexts.length > 0
+    ? `\n\nActive connection paths:\n${activeContexts.map((context) => `- ${context}`).join("\n")}`
+    : "";
   try {
     shouldContinue = await showUiConfirm(
-      `No activity has been detected for ${sshSessionPolicy.idle_timeout_seconds} seconds.\n\nDo you want to keep using your SSH connections?`,
+      `No activity has been detected for ${sshSessionPolicy.idle_timeout_seconds} seconds.${connectionList}\n\nDo you want to keep using your SSH connections?`,
       {
         title: "SSH session idle",
+        context: selectedContext,
         confirmLabel: "Continue using SSH",
         cancelLabel: "Disconnect all",
         responseTimeoutSeconds: sshSessionPolicy.prompt_timeout_seconds,

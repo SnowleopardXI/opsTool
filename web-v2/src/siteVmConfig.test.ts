@@ -38,6 +38,7 @@ describe("site VM configuration", () => {
       password: "secret",
       key: undefined,
       putty_key: undefined,
+      jump_site: undefined,
       jump_vm: undefined,
       health_check: null,
       services: {},
@@ -138,6 +139,28 @@ describe("site VM configuration", () => {
       jumpVm: "jump",
     });
     expect(saved.vms.existing.jump_vm).toBe("jump");
+    expect(saved.vms.existing.jump_site).toBeUndefined();
+  });
+
+  it("stores a cross-site direct jump VM", () => {
+    const gatewaySite: SiteConfig = {
+      site: "gateway",
+      tag: "Infrastructure",
+      vms: {
+        bastion: { ...config.vms.existing, ip: "10.0.0.254" },
+      },
+    };
+    const saved = saveVmDraft(config, "existing", {
+      ...createVmEditorDraft("existing", config.vms.existing, config.site),
+      jumpSite: gatewaySite.site,
+      jumpVm: "bastion",
+    }, {
+      [config.site]: config,
+      [gatewaySite.site]: gatewaySite,
+    });
+
+    expect(saved.vms.existing.jump_site).toBe("gateway");
+    expect(saved.vms.existing.jump_vm).toBe("bastion");
   });
 
   it("rejects self and multi-hop jump VMs", () => {

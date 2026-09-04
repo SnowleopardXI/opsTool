@@ -35,6 +35,7 @@ import paramiko
 from .config_store import load_config, load_ssh_config
 from .models import VMConfig
 from .ssh_client import open_ssh_client
+from .jump_hosts import load_jump_vm
 
 
 def _vm_signature(vm: VMConfig, jump_vm: Optional[VMConfig] = None) -> tuple[object, ...]:
@@ -45,7 +46,7 @@ def _vm_signature(vm: VMConfig, jump_vm: Optional[VMConfig] = None) -> tuple[obj
         jump_vm.password,
         jump_vm.key,
     )
-    return (vm.ip, vm.user, vm.port, vm.password, vm.key, vm.jump_vm, jump_signature)
+    return (vm.ip, vm.user, vm.port, vm.password, vm.key, vm.jump_site, vm.jump_vm, jump_signature)
 
 
 @dataclass
@@ -181,7 +182,7 @@ def lease_sftp_connection(
 ) -> Iterator[tuple[paramiko.SSHClient, paramiko.SFTPClient]]:
     config = load_config(site)
     vm = config.vms[vm_name]
-    jump_vm = config.vms.get(vm.jump_vm) if vm.jump_vm else None
+    jump_vm = load_jump_vm(site, vm, config)
     key = _connection_key(pool_owner, site, vm_name)
     signature = _vm_signature(vm, jump_vm)
     connection_lock, connection = _acquire_connection(key, signature)
@@ -215,7 +216,7 @@ def lease_ssh_client(
 ) -> Iterator[paramiko.SSHClient]:
     config = load_config(site)
     vm = config.vms[vm_name]
-    jump_vm = config.vms.get(vm.jump_vm) if vm.jump_vm else None
+    jump_vm = load_jump_vm(site, vm, config)
     key = _connection_key(pool_owner, site, vm_name)
     signature = _vm_signature(vm, jump_vm)
     connection_lock, connection = _acquire_connection(key, signature)

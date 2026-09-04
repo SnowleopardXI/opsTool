@@ -56,6 +56,25 @@ class HealthCheckTests(unittest.TestCase):
         self.assertEqual(response.vms[0].status, "healthy")
         self.assertEqual(response.services[0].error, "boom")
 
+    def test_jump_resolution_error_is_reported_per_configured_check(self) -> None:
+        vm = make_vm(
+            health_check=HealthCheckConfig(script="true"),
+            services={"api": ServiceConfig(health_check=HealthCheckConfig(script="true"), actions={})},
+        )
+
+        response = health_checks._run_named_vm_health_checks(
+            "lab",
+            "vm1",
+            vm,
+            "now",
+            connection_error="jump VM missing",
+        )
+
+        self.assertEqual(response.vms[0].status, "unhealthy")
+        self.assertEqual(response.vms[0].error, "jump VM missing")
+        self.assertEqual(response.services[0].status, "unhealthy")
+        self.assertEqual(response.services[0].error, "jump VM missing")
+
 
 if __name__ == "__main__":
     unittest.main()

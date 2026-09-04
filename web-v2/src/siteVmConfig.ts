@@ -8,13 +8,14 @@ export interface VmEditorDraft {
   password: string;
   key: string;
   puttyKey: string;
+  jumpSite: string;
   jumpVm: string;
   healthCheckEnabled: boolean;
   healthCheckScript: string;
   healthCheckTimeout: string;
 }
 
-export function createVmEditorDraft(name = "", vm?: VMConfig): VmEditorDraft {
+export function createVmEditorDraft(name = "", vm?: VMConfig, currentSite = ""): VmEditorDraft {
   return {
     name,
     ip: vm?.ip ?? "",
@@ -23,6 +24,7 @@ export function createVmEditorDraft(name = "", vm?: VMConfig): VmEditorDraft {
     password: vm?.password ?? "",
     key: vm?.key ?? "",
     puttyKey: vm?.putty_key ?? "",
+    jumpSite: vm?.jump_site ?? (vm?.jump_vm ? currentSite : ""),
     jumpVm: vm?.jump_vm ?? "",
     healthCheckEnabled: Boolean(vm?.health_check),
     healthCheckScript: vm?.health_check?.script ?? "",
@@ -34,12 +36,14 @@ export function saveVmDraft(
   config: SiteConfig,
   originalName: string | null,
   draft: VmEditorDraft,
+  configs: Record<string, SiteConfig> = { [config.site]: config },
 ): SiteConfig {
   const name = draft.name.trim();
   const ip = draft.ip.trim();
   const user = draft.user.trim();
   const port = Number(draft.port);
   const healthCheckTimeout = Number(draft.healthCheckTimeout);
+  const existing = originalName === null ? undefined : config.vms[originalName];
 
   if (!name) throw new Error("VM 名称不能为空。");
   if (name.includes("/") || name === "." || name === "..") {
@@ -53,19 +57,38 @@ export function saveVmDraft(
   if (!draft.password && !draft.key.trim()) {
     throw new Error("必须配置 SSH 密码或 OpenSSH 私钥。");
   }
-  if (draft.jumpVm && draft.jumpVm === name) {
+  const jumpSite = draft.jumpVm ? (draft.jumpSite.trim() || config.site) : "";
+  const jumpConfig = jumpSite ? configs[jumpSite] : undefined;
+  const jumpVm = jumpConfig?.vms[draft.jumpVm];
+  if (draft.jumpVm && jumpSite === config.site && draft.jumpVm === name) {
     throw new Error("VM 不能将自身设置为 SSH 跳板。");
   }
-  if (draft.jumpVm && !config.vms[draft.jumpVm]) {
-    throw new Error(`SSH 跳板 VM ${draft.jumpVm} 不存在于当前站点。`);
+  if (draft.jumpVm && jumpConfig && !jumpVm) {
+    throw new Error(`SSH 跳板 VM ${jumpSite} / ${draft.jumpVm} 不存在。`);
   }
-  if (draft.jumpVm && config.vms[draft.jumpVm]?.jump_vm) {
+  if (
+    draft.jumpVm
+    && !jumpConfig
+    && (
+      draft.jumpVm !== existing?.jump_vm
+      || jumpSite !== (existing?.jump_site || config.site)
+    )
+  ) {
+    throw new Error(`无权访问 SSH 跳板站点 ${jumpSite}，不能修改该跳板配置。`);
+  }
+  if (jumpVm?.jump_vm) {
     throw new Error("仅支持一层 SSH 跳板，所选跳板 VM 必须可被后端直接连接。");
   }
   if (
     draft.jumpVm
     && originalName !== null
-    && Object.entries(config.vms).some(([vmName, vm]) => vmName !== originalName && vm.jump_vm === originalName)
+    && Object.entries(configs).some(([ownerSite, ownerConfig]) =>
+      Object.entries(ownerConfig.vms).some(([vmName, vm]) =>
+        !(ownerSite === config.site && vmName === originalName)
+        && vm.jump_vm === originalName
+        && (vm.jump_site || ownerSite) === config.site,
+      ),
+    )
   ) {
     throw new Error("当前 VM 已被其他 VM 用作跳板，不能再为它配置上级跳板。");
   }
@@ -84,7 +107,6 @@ export function saveVmDraft(
   if (originalName !== null && !config.vms[originalName]) {
     throw new Error(`VM ${originalName} 不存在。`);
   }
-  const existing = originalName === null ? undefined : config.vms[originalName];
   const vm: VMConfig = {
     ...existing,
     ip,
@@ -93,6 +115,7 @@ export function saveVmDraft(
     password: draft.password || undefined,
     key: draft.key || undefined,
     putty_key: draft.puttyKey || undefined,
+    jump_site: draft.jumpVm && jumpSite !== config.site ? jumpSite : undefined,
     jump_vm: draft.jumpVm || undefined,
     health_check: draft.healthCheckEnabled ? {
       script: draft.healthCheckScript,

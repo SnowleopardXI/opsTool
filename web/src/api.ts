@@ -366,6 +366,13 @@ export function deleteConfig(site: string): Promise<{ status: string }> {
   });
 }
 
+export function updateSiteTag(site: string, tag: string): Promise<SiteConfig> {
+  return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}/tag`, {
+    method: "PUT",
+    body: JSON.stringify({ tag }),
+  });
+}
+
 export function renameConfig(site: string, newSite: string): Promise<SiteConfig> {
   return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}/rename`, {
     method: "POST",

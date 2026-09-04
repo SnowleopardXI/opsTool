@@ -63,6 +63,14 @@ class ModelValidationTests(unittest.TestCase):
                 },
             )
 
+    def test_site_accepts_cross_site_jump_reference_for_catalog_validation(self) -> None:
+        config = SiteConfig(
+            site="app",
+            vms={"target": make_vm(jump_site="gateway", jump_vm="bastion")},
+        )
+        self.assertEqual(config.vms["target"].jump_site, "gateway")
+        self.assertEqual(config.vms["target"].jump_vm, "bastion")
+
     def test_mutable_defaults_are_not_shared(self) -> None:
         first = ScriptsConfig()
         second = ScriptsConfig()

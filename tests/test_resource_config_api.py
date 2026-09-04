@@ -8,7 +8,15 @@ from unittest.mock import AsyncMock, patch
 from fastapi import HTTPException, Request
 
 from server import config_store, main
-from server.models import ActionConfig, ActionRenameRequest, ServiceConfig, ServiceRenameRequest, SiteConfig, VMRenameRequest
+from server.models import (
+    ActionConfig,
+    ActionRenameRequest,
+    ServiceConfig,
+    ServiceRenameRequest,
+    SiteConfig,
+    SiteTagUpdateRequest,
+    VMRenameRequest,
+)
 from tests.factories import make_site, make_user, make_vm
 
 
@@ -34,6 +42,12 @@ class ResourceConfigApiTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(error.exception.status_code, 409)
         self.assertEqual(config_store.load_config("lab"), original)
+
+    async def test_site_tag_can_be_updated_without_replacing_resources(self) -> None:
+        saved = await main.update_site_tag("lab", SiteTagUpdateRequest(tag=" Production "), make_request())
+
+        self.assertEqual(saved.tag, "Production")
+        self.assertIn("vm1", saved.vms)
 
     async def test_vm_rename_updates_latest_config_and_references(self) -> None:
         payload = VMRenameRequest(new_vm="renamed", config=make_vm(ip="10.0.0.9"))
@@ -62,6 +76,108 @@ class ResourceConfigApiTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HTTPException) as error:
             await main.delete_vm_config("lab", "gateway", make_request())
         self.assertEqual(error.exception.status_code, 409)
+
+    async def test_cross_site_jump_reference_is_validated_migrated_and_blocks_delete(self) -> None:
+        config_store.save_config(SiteConfig(site="gateway", vms={
+            "bastion": make_vm(ip="10.0.0.1"),
+        }))
+        config_store.save_config(SiteConfig(site="app", vms={
+            "target": make_vm(ip="10.0.0.2", jump_site="gateway", jump_vm="bastion"),
+        }))
+
+        payload = VMRenameRequest(new_vm="edge", config=make_vm(ip="10.0.0.1"))
+        with patch.object(main.audit, "rename_vm_references", new=AsyncMock()):
+            await main.rename_vm_config("gateway", "bastion", payload, make_request())
+
+        self.assertEqual(config_store.load_config("app").vms["target"].jump_vm, "edge")
+        with self.assertRaises(HTTPException) as error:
+            await main.delete_vm_config("gateway", "edge", make_request())
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertIn("app/target", str(error.exception.detail))
+
+    async def test_site_rename_migrates_cross_site_jump_reference(self) -> None:
+        config_store.save_config(SiteConfig(site="gateway", vms={
+            "bastion": make_vm(ip="10.0.0.1"),
+        }))
+        config_store.save_config(SiteConfig(site="app", vms={
+            "target": make_vm(ip="10.0.0.2", jump_site="gateway", jump_vm="bastion"),
+        }))
+
+        with patch.object(main.audit, "rename_site_references", new=AsyncMock()):
+            await main.rename_config("gateway", main.SiteRenameRequest(new_site="edge"), make_request())
+
+        self.assertEqual(config_store.load_config("app").vms["target"].jump_site, "edge")
+
+    async def test_cross_site_jump_requires_existing_direct_vm_and_blocks_site_delete(self) -> None:
+        config_store.save_config(SiteConfig(site="gateway", vms={
+            "bastion": make_vm(ip="10.0.0.1"),
+        }))
+        config_store.save_config(SiteConfig(site="app", vms={
+            "target": make_vm(ip="10.0.0.2", jump_site="gateway", jump_vm="bastion"),
+        }))
+
+        with self.assertRaises(HTTPException) as delete_error:
+            await main.delete_config("gateway", make_request())
+        self.assertEqual(delete_error.exception.status_code, 409)
+        self.assertIn("app/target", str(delete_error.exception.detail))
+
+        with self.assertRaises(HTTPException) as missing_error:
+            await main.create_vm_config(
+                "lab",
+                "broken",
+                make_vm(jump_site="gateway", jump_vm="missing"),
+                make_request(),
+            )
+        self.assertEqual(missing_error.exception.status_code, 400)
+
+    async def test_cross_site_jump_requires_access_to_jump_site(self) -> None:
+        config_store.save_config(SiteConfig(site="gateway", vms={
+            "bastion": make_vm(ip="10.0.0.1"),
+        }))
+        request = make_request()
+        request.state.audit_user = make_user(
+            is_local_admin=False,
+            all_sites=False,
+            sites=frozenset({"lab"}),
+            remote_access_all_sites=False,
+            remote_access_sites=frozenset({"lab"}),
+        )
+
+        with self.assertRaises(HTTPException) as error:
+            await main.create_vm_config(
+                "lab",
+                "target",
+                make_vm(jump_site="gateway", jump_vm="bastion"),
+                request,
+            )
+
+        self.assertEqual(error.exception.status_code, 403)
+        self.assertNotIn("gateway", str(error.exception.detail))
+
+    async def test_scoped_developer_can_preserve_existing_cross_site_jump(self) -> None:
+        config_store.save_config(SiteConfig(site="gateway", vms={
+            "bastion": make_vm(ip="10.0.0.1"),
+        }))
+        target = make_vm(ip="10.0.0.2", jump_site="gateway", jump_vm="bastion")
+        config_store.save_config(SiteConfig(site="lab", vms={"target": target}))
+        request = make_request()
+        request.state.audit_user = make_user(
+            is_local_admin=False,
+            all_sites=False,
+            sites=frozenset({"lab"}),
+            remote_access_all_sites=False,
+            remote_access_sites=frozenset({"lab"}),
+        )
+
+        saved = await main.update_vm_config(
+            "lab",
+            "target",
+            target.model_copy(update={"port": 2222}),
+            request,
+        )
+
+        self.assertEqual(saved.vms["target"].port, 2222)
+        self.assertEqual(saved.vms["target"].jump_site, "gateway")
 
     async def test_vm_and_service_create_update_and_delete(self) -> None:
         created_vm = await main.create_vm_config("lab", "vm2", make_vm(ip="10.0.0.20"), make_request())

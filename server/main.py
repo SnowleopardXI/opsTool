@@ -70,6 +70,7 @@ from .models import (
     ServiceRenameRequest,
     SiteConfig,
     SiteRenameRequest,
+    SiteTagUpdateRequest,
     UserActionVariableValues,
     VMConfig,
     VMRenameRequest,
@@ -136,38 +137,119 @@ def _validate_config_vm_auth(config: SiteConfig) -> None:
         _validate_resource_name(vm_name, "VM")
         _validate_vm_backend_auth(vm_name, vm)
         _validate_vm_nested_resource_names(vm)
-    _validate_vm_jump_hosts(config.vms)
 
 
-def _validate_vm_jump_hosts(vms: dict[str, VMConfig]) -> None:
-    for vm_name, vm in vms.items():
-        if not vm.jump_vm:
-            continue
-        if vm.jump_vm == vm_name:
-            raise HTTPException(status_code=400, detail=f"VM '{vm_name}' cannot use itself as an SSH jump VM.")
-        jump_vm = vms.get(vm.jump_vm)
-        if jump_vm is None:
-            raise HTTPException(
-                status_code=400,
-                detail=f"SSH jump VM '{vm.jump_vm}' for VM '{vm_name}' does not exist in this site.",
+def _validate_vm_jump_hosts(configs: dict[str, SiteConfig], changed_sites: set[str]) -> None:
+    for site, config in configs.items():
+        for vm_name, vm in config.vms.items():
+            if not vm.jump_vm:
+                continue
+            jump_site = vm.jump_site or site
+            if site not in changed_sites and jump_site not in changed_sites:
+                continue
+            if jump_site == site and vm.jump_vm == vm_name:
+                raise HTTPException(status_code=400, detail=f"VM '{site}/{vm_name}' cannot use itself as an SSH jump VM.")
+            jump_config = configs.get(jump_site)
+            if jump_config is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"SSH jump site '{jump_site}' does not exist.",
+                )
+            jump_vm = jump_config.vms.get(vm.jump_vm)
+            if jump_vm is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"SSH jump VM '{jump_site}/{vm.jump_vm}' does not exist.",
+                )
+            if jump_vm.jump_vm:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"SSH jump VM '{jump_site}/{vm.jump_vm}' must be directly reachable.",
+                )
+
+
+def _require_jump_site_access(
+    request: Request,
+    site: str,
+    vms: dict[str, VMConfig],
+    existing_vms: Optional[dict[str, VMConfig]] = None,
+) -> None:
+    user = _request_user(request)
+    inaccessible_sites = sorted({
+        vm.jump_site
+        for vm_name, vm in vms.items()
+        if vm.jump_vm
+        and vm.jump_site
+        and vm.jump_site != site
+        and (
+            existing_vms is None
+            or existing_vms.get(vm_name) is None
+            or (
+                existing_vms[vm_name].jump_site or site,
+                existing_vms[vm_name].jump_vm,
+            ) != (vm.jump_site, vm.jump_vm)
+        )
+        and (
+            not user.can_access_site(vm.jump_site)
+            or not user.can_remote_access(vm.jump_site)
+        )
+    })
+    if inaccessible_sites:
+        raise HTTPException(
+            status_code=403,
+            detail="Configuring a cross-site SSH jump VM requires site access and remote-access permission for every referenced jump site.",
+        )
+
+
+def _rename_jump_vm_references(
+    configs: dict[str, SiteConfig],
+    jump_site: str,
+    old_vm: str,
+    new_vm: str,
+) -> dict[str, SiteConfig]:
+    updated: dict[str, SiteConfig] = {}
+    for site, config in configs.items():
+        vms = {
+            vm_name: (
+                vm.model_copy(update={"jump_vm": new_vm})
+                if vm.jump_vm == old_vm and (vm.jump_site or site) == jump_site
+                else vm
             )
-        if jump_vm.jump_vm:
-            raise HTTPException(
-                status_code=400,
-                detail=f"SSH jump VM '{vm.jump_vm}' for VM '{vm_name}' must be directly reachable.",
+            for vm_name, vm in config.vms.items()
+        }
+        updated[site] = config.model_copy(update={"vms": vms}) if vms != config.vms else config
+    return updated
+
+
+def _rename_jump_site_references(
+    configs: dict[str, SiteConfig],
+    old_site: str,
+    new_site: str,
+) -> dict[str, SiteConfig]:
+    updated: dict[str, SiteConfig] = {}
+    for site, config in configs.items():
+        vms = {
+            vm_name: (
+                vm.model_copy(update={"jump_site": new_site})
+                if vm.jump_site == old_site
+                else vm
             )
+            for vm_name, vm in config.vms.items()
+        }
+        updated[site] = config.model_copy(update={"vms": vms}) if vms != config.vms else config
+    return updated
 
 
 def _close_sftp_vm_dependencies(site: str, vm_names: set[str], *configs: SiteConfig) -> None:
-    affected = set(vm_names)
+    affected = {(site, vm_name) for vm_name in vm_names}
     for config in configs:
         affected.update(
-            vm_name
+            (config.site, vm_name)
             for vm_name, vm in config.vms.items()
-            if vm.jump_vm in vm_names
+            if (vm.jump_site or config.site) == site and vm.jump_vm in vm_names
         )
-    for vm_name in affected:
-        close_sftp_pool_vm(site, vm_name)
+    for affected_site, vm_name in sorted(affected):
+        close_sftp_pool_vm(affected_site, vm_name)
 
 
 def _validate_service_action_names(service: ServiceConfig) -> None:
@@ -579,9 +661,15 @@ async def put_config(
     _validate_config_vm_auth(config)
     async with _lock_site_configs(site):
         try:
-            existing = config_store.load_config(site)
+            configs = config_store.load_all_configs()
+            existing = configs.get(site)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if existing is None:
+            raise HTTPException(status_code=404, detail=f"config for site '{site}' does not exist")
+        _require_jump_site_access(request, site, config.vms, existing.vms)
+        configs[site] = config
+        _validate_vm_jump_hosts(configs, {site})
         try:
             saved = config_store.save_config(config)
         except config_store.ConfigStoreError as exc:
@@ -619,14 +707,39 @@ async def put_config(
                 logger.exception("Failed to restore site config %s after VM reference cleanup failed.", site)
             raise
 
-        connection_fields = ("ip", "user", "port", "password", "key", "putty_key", "jump_vm")
+        connection_fields = ("ip", "user", "port", "password", "key", "putty_key", "jump_site", "jump_vm")
         changed_vms: set[str] = set()
         for vm_name, old_vm in existing.vms.items():
             new_vm = saved.vms.get(vm_name)
             if new_vm is None or any(getattr(old_vm, field) != getattr(new_vm, field) for field in connection_fields):
                 changed_vms.add(vm_name)
-        _close_sftp_vm_dependencies(site, changed_vms, existing, saved)
+        _close_sftp_vm_dependencies(site, changed_vms, *configs.values(), existing)
         return saved
+
+
+@app.put(
+    "/api/configs/{site}/tag",
+    response_model=SiteConfig,
+    summary="Update one site category tag",
+    tags=[CONFIGS],
+)
+async def update_site_tag(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name")],
+    payload: SiteTagUpdateRequest,
+    request: Request,
+) -> SiteConfig:
+    _set_audit_target(request, resource_type="config", site=site, file_path=f"configs/sites/{site}.json")
+    require_dev_user(request)
+    require_site_access(request, site)
+    async with _lock_site_configs(site):
+        try:
+            config = config_store.load_config(site)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        try:
+            return config_store.save_config(config.model_copy(update={"tag": payload.tag}))
+        except config_store.ConfigStoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post(
@@ -648,16 +761,22 @@ async def create_vm_config(
     require_site_access(request, site)
     _validate_vm_backend_auth(vm, vm_config)
     _validate_vm_nested_resource_names(vm_config)
+    _require_jump_site_access(request, site, {vm: vm_config})
     async with _lock_site_configs(site):
         try:
-            config = config_store.load_config(site)
+            configs = config_store.load_all_configs()
+            config = configs.get(site)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if config is None:
+            raise HTTPException(status_code=404, detail=f"config for site '{site}' does not exist")
         if vm in config.vms:
             raise HTTPException(status_code=409, detail=f"VM '{vm}' already exists.")
         vms = {**config.vms, vm: vm_config}
-        _validate_vm_jump_hosts(vms)
-        return config_store.save_config(config.model_copy(update={"vms": vms}))
+        candidate = config.model_copy(update={"vms": vms})
+        configs[site] = candidate
+        _validate_vm_jump_hosts(configs, {site})
+        return config_store.save_config(candidate)
 
 
 @app.put(
@@ -679,19 +798,25 @@ async def update_vm_config(
     _validate_vm_backend_auth(vm, vm_config)
     async with _lock_site_configs(site):
         try:
-            config = config_store.load_config(site)
+            configs = config_store.load_all_configs()
+            config = configs.get(site)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if config is None:
+            raise HTTPException(status_code=404, detail=f"config for site '{site}' does not exist")
         old_vm = config.vms.get(vm)
         if old_vm is None:
             raise HTTPException(status_code=404, detail=f"VM '{vm}' does not exist.")
+        _require_jump_site_access(request, site, {vm: vm_config}, {vm: old_vm})
         updated_vm = vm_config.model_copy(update={"services": old_vm.services})
         vms = {**config.vms, vm: updated_vm}
-        _validate_vm_jump_hosts(vms)
-        saved = config_store.save_config(config.model_copy(update={"vms": vms}))
-        connection_fields = ("ip", "user", "port", "password", "key", "putty_key", "jump_vm")
+        candidate = config.model_copy(update={"vms": vms})
+        configs[site] = candidate
+        _validate_vm_jump_hosts(configs, {site})
+        saved = config_store.save_config(candidate)
+        connection_fields = ("ip", "user", "port", "password", "key", "putty_key", "jump_site", "jump_vm")
         if any(getattr(old_vm, field) != getattr(updated_vm, field) for field in connection_fields):
-            _close_sftp_vm_dependencies(site, {vm}, config, saved)
+            _close_sftp_vm_dependencies(site, {vm}, *configs.values(), config)
         return saved
 
 
@@ -715,37 +840,57 @@ async def rename_vm_config(
     _validate_vm_backend_auth(new_vm, payload.config)
     async with _lock_site_configs(site):
         try:
-            config = config_store.load_config(site)
+            original_configs = config_store.load_all_configs()
+            config = original_configs.get(site)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if config is None:
+            raise HTTPException(status_code=404, detail=f"config for site '{site}' does not exist")
         old_vm = config.vms.get(vm)
         if old_vm is None:
             raise HTTPException(status_code=404, detail=f"VM '{vm}' does not exist.")
         if new_vm != vm and new_vm in config.vms:
             raise HTTPException(status_code=409, detail=f"VM '{new_vm}' already exists.")
 
+        _require_jump_site_access(request, site, {new_vm: payload.config}, {new_vm: old_vm})
         updated_vm = payload.config.model_copy(update={"services": old_vm.services})
         vms = {
             (new_vm if name == vm else name): (updated_vm if name == vm else value)
             for name, value in config.vms.items()
         }
+        configs = {
+            **original_configs,
+            site: config.model_copy(update={"vms": vms}),
+        }
         if new_vm != vm:
-            vms = {
-                name: value.model_copy(update={"jump_vm": new_vm}) if value.jump_vm == vm else value
-                for name, value in vms.items()
-            }
-        _validate_vm_jump_hosts(vms)
-        saved = config_store.save_config(config.model_copy(update={"vms": vms}))
+            configs = _rename_jump_vm_references(configs, site, vm, new_vm)
+        _validate_vm_jump_hosts(configs, {site})
+        changed_sites = [
+            config_site
+            for config_site, candidate in configs.items()
+            if candidate != original_configs[config_site]
+        ]
+        try:
+            for config_site in changed_sites:
+                config_store.save_config(configs[config_site])
+        except BaseException:
+            for config_site in changed_sites:
+                try:
+                    config_store.save_config(original_configs[config_site])
+                except Exception:
+                    logger.exception("Failed to restore site %s after VM rename save failed.", config_site)
+            raise
         try:
             await audit.rename_vm_references(site, vm, new_vm)
         except BaseException:
-            try:
-                config_store.save_config(config)
-            except Exception:
-                logger.exception("Failed to restore VM %s in site %s after rename cleanup failed.", vm, site)
+            for config_site in changed_sites:
+                try:
+                    config_store.save_config(original_configs[config_site])
+                except Exception:
+                    logger.exception("Failed to restore site %s after VM rename cleanup failed.", config_site)
             raise
-        _close_sftp_vm_dependencies(site, {vm}, config, saved)
-        return saved
+        _close_sftp_vm_dependencies(site, {vm}, *original_configs.values(), *configs.values())
+        return configs[site]
 
 
 @app.delete(
@@ -765,16 +910,35 @@ async def delete_vm_config(
     require_site_access(request, site)
     async with _lock_site_configs(site):
         try:
-            config = config_store.load_config(site)
+            configs = config_store.load_all_configs()
+            config = configs.get(site)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if config is None:
+            raise HTTPException(status_code=404, detail=f"config for site '{site}' does not exist")
         if vm not in config.vms:
             raise HTTPException(status_code=404, detail=f"VM '{vm}' does not exist.")
-        dependent_vms = sorted(name for name, value in config.vms.items() if value.jump_vm == vm)
+        dependent_vms = sorted(
+            f"{owner_site}/{owner_vm}"
+            for owner_site, owner_config in configs.items()
+            for owner_vm, value in owner_config.vms.items()
+            if value.jump_vm == vm and (value.jump_site or owner_site) == site
+        )
         if dependent_vms:
+            user = _request_user(request)
+            visible_dependents = [
+                dependency
+                for dependency in dependent_vms
+                if user.can_access_site(dependency.split("/", 1)[0])
+            ]
+            dependency_detail = (
+                f": {', '.join(visible_dependents)}"
+                if len(visible_dependents) == len(dependent_vms)
+                else ""
+            )
             raise HTTPException(
                 status_code=409,
-                detail=f"VM '{vm}' is used as an SSH jump VM by: {', '.join(dependent_vms)}.",
+                detail=f"VM '{vm}' is used as an SSH jump VM{dependency_detail}.",
             )
         vms = {name: value for name, value in config.vms.items() if name != vm}
         saved = config_store.save_config(config.model_copy(update={"vms": vms}))
@@ -786,7 +950,7 @@ async def delete_vm_config(
             except Exception:
                 logger.exception("Failed to restore VM %s in site %s after reference cleanup failed.", vm, site)
             raise
-        _close_sftp_vm_dependencies(site, {vm}, config, saved)
+        _close_sftp_vm_dependencies(site, {vm}, *configs.values())
         return saved
 
 
@@ -1174,8 +1338,25 @@ async def rename_config(
     if new_site == site:
         return config_store.load_config(site)
     async with _lock_site_configs(site, new_site):
+        original_configs = config_store.load_all_configs()
+        original = original_configs.get(site)
+        if original is None:
+            raise HTTPException(status_code=404, detail=f"config for site '{site}' does not exist")
+        if any(config_site.casefold() == new_site.casefold() for config_site in original_configs):
+            raise HTTPException(status_code=409, detail=f"config for site '{new_site}' already exists")
+        configs = dict(original_configs)
+        configs.pop(site)
+        configs[new_site] = original.model_copy(update={"site": new_site})
+        configs = _rename_jump_site_references(configs, site, new_site)
+        _validate_vm_jump_hosts(configs, {site, new_site})
+        changed_existing_sites = [
+            config_site
+            for config_site, candidate in configs.items()
+            if config_site != new_site and candidate != original_configs.get(config_site)
+        ]
+
         try:
-            renamed = config_store.rename_config(site, new_site)
+            config_store.rename_config(site, new_site)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except config_store.ConfigAlreadyExistsError as exc:
@@ -1183,17 +1364,34 @@ async def rename_config(
         except config_store.ConfigStoreError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        try:
-            await audit.rename_site_references(site, new_site)
-        except BaseException:
+        def rollback_site_rename() -> None:
             try:
                 config_store.rename_config(new_site, site)
             except Exception:
                 logger.exception("Failed to roll back site config rename from %s to %s.", new_site, site)
+                return
+            for config_site in [site, *changed_existing_sites]:
+                try:
+                    config_store.save_config(original_configs[config_site])
+                except Exception:
+                    logger.exception("Failed to restore site %s after site rename rollback.", config_site)
+
+        try:
+            config_store.save_config(configs[new_site])
+            for config_site in changed_existing_sites:
+                config_store.save_config(configs[config_site])
+        except BaseException:
+            rollback_site_rename()
             raise
 
-        close_sftp_pool_site(site)
-        return renamed
+        try:
+            await audit.rename_site_references(site, new_site)
+        except BaseException:
+            rollback_site_rename()
+            raise
+
+        _close_sftp_vm_dependencies(site, set(original.vms), *original_configs.values())
+        return configs[new_site]
 
 
 @app.post(
@@ -1218,7 +1416,11 @@ async def create_config(
     if not user.is_local_admin and not user.all_sites:
         raise HTTPException(status_code=403, detail="Creating sites requires all-sites access.")
     _validate_config_vm_auth(config)
+    _require_jump_site_access(request, config.site, config.vms)
     async with _lock_site_configs(config.site):
+        configs = config_store.load_all_configs()
+        configs[config.site] = config
+        _validate_vm_jump_hosts(configs, {config.site})
         try:
             return config_store.create_config(config)
         except config_store.ConfigAlreadyExistsError as exc:
@@ -1251,7 +1453,33 @@ async def delete_config(
     require_site_access(request, site)
     async with _lock_site_configs(site):
         try:
-            deleted = config_store.load_config(site)
+            configs = config_store.load_all_configs()
+            deleted = configs.get(site)
+            if deleted is None:
+                raise FileNotFoundError(f"config for site '{site}' does not exist")
+            dependent_vms = sorted(
+                f"{owner_site}/{vm_name}"
+                for owner_site, config in configs.items()
+                if owner_site != site
+                for vm_name, vm in config.vms.items()
+                if vm.jump_vm and (vm.jump_site or owner_site) == site
+            )
+            if dependent_vms:
+                user = _request_user(request)
+                visible_dependents = [
+                    dependency
+                    for dependency in dependent_vms
+                    if user.can_access_site(dependency.split("/", 1)[0])
+                ]
+                dependency_detail = (
+                    f": {', '.join(visible_dependents)}"
+                    if len(visible_dependents) == len(dependent_vms)
+                    else ""
+                )
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Site '{site}' contains SSH jump VMs used by other sites{dependency_detail}.",
+                )
             config_store.delete_config(site)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc

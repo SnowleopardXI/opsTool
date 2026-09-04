@@ -299,6 +299,7 @@ AD 用户必须由 local 管理员通过用户页面添加。创建时后端调�
       "user": "root",
       "password": "password",
       "key": "base64_encoded_private_key",
+      "jump_site": null,
       "jump_vm": null,
       "services": {
         "service1": {
@@ -320,9 +321,12 @@ AD 用户必须由 local 管理员通过用户页面添加。创建时后端调�
 }
 ```
 
-目标 VM 可将 `jump_vm` 设置为同一站点中另一台可直接连接的 VM 名称。后端会先登录跳板 VM，
-再通过 SSH `direct-tcpip` 通道连接目标 VM；Shell、动作执行、健康检查和 SFTP 均使用该链路。
-当前仅支持一层跳板，不能指向自身，也不能选择已经配置了 `jump_vm` 的 VM。
+目标 VM 可通过 `jump_site` 和 `jump_vm` 选择任意站点中另一台可直接连接的 VM。省略
+`jump_site` 时保持兼容，表示跳板位于目标 VM 的当前站点。后端会先登录跳板 VM，再通过 SSH
+`direct-tcpip` 通道连接目标 VM；Shell、动作执行、健康检查和 SFTP 均使用该链路。当前仅支持
+一层跳板，不能指向自身，也不能选择已经配置了 `jump_vm` 的 VM。重命名站点或跳板 VM 时，
+跨站点引用会同步迁移；仍被其他 VM 使用的跳板 VM 或站点不能删除。新增或修改跨站点跳板时，
+当前开发用户必须同时具有跳板站点的访问权限和远程访问权限；已有引用可在无跳板站点权限时原样保留。
 
 ### 字段说明
 
@@ -332,6 +336,8 @@ AD 用户必须由 local 管理员通过用户页面添加。创建时后端调�
 - `password`：SSH 登录密码（可选）
 - `key`：SSH 私钥（优先，建议为 base64）
 - `putty_key`：可选 PuTTY `.ppk` 私钥（原文、base64 或文件路径，仅用于受控导出）
+- `jump_site`：可选跳板站点；省略时表示当前站点
+- `jump_vm`：可选跳板 VM，必须是未配置上级跳板的直连 VM
 - `services.<service>.location`：执行动作时先进入的目录
 - `services.<service>.use_sudo`：是否使用 sudo 执行该 Service 的 Action，并默认使用 sudo 保存其远程文件
 - `actions`：

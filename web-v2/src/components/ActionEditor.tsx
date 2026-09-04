@@ -16,6 +16,7 @@ import { showUiAlert, showUiPrompt } from "../dialogs";
 
 interface ActionEditorProps {
   action: ActionValue;
+  resourceContext: string;
   scripts: SharedScript[];
   theme: "light" | "dark";
   saving: boolean;
@@ -26,6 +27,7 @@ interface ActionEditorProps {
 
 export function ActionEditor({
   action,
+  resourceContext,
   scripts,
   theme,
   saving,
@@ -48,22 +50,25 @@ export function ActionEditor({
   }
 
   async function addVariable() {
-    const name = await showUiPrompt("变量名称", "", { placeholder: "请输入变量名称" });
+    const name = await showUiPrompt("变量名称", "", {
+      placeholder: "请输入变量名称",
+      context: resourceContext,
+    });
     if (!name?.trim()) return;
     const normalized = name.trim();
     if (Object.prototype.hasOwnProperty.call(variables, normalized)) {
-      await showUiAlert(`变量 ${normalized} 已存在。`);
+      await showUiAlert(`变量 ${normalized} 已存在。`, { context: resourceContext });
       return;
     }
     changeVariables({ ...variables, [normalized]: "" });
   }
 
   async function renameVariable(name: string) {
-    const nextName = await showUiPrompt("新的变量名称", name);
+    const nextName = await showUiPrompt("新的变量名称", name, { context: resourceContext });
     if (!nextName?.trim() || nextName.trim() === name) return;
     const normalized = nextName.trim();
     if (Object.prototype.hasOwnProperty.call(variables, normalized)) {
-      await showUiAlert(`变量 ${normalized} 已存在。`);
+      await showUiAlert(`变量 ${normalized} 已存在。`, { context: resourceContext });
       return;
     }
     const { [name]: value, ...remaining } = variables;

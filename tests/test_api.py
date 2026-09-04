@@ -99,6 +99,9 @@ class ApiDependencyTests(unittest.TestCase):
             "jump": VMConfig(ip="10.0.0.1", user="ops", password="secret"),
             "target": VMConfig(ip="10.0.0.2", user="ops", password="secret", jump_vm="jump"),
         })
+        target = config.vms["target"].model_copy(update={"jump_site": "gateway"})
+        config = config.model_copy(update={"vms": {**config.vms, "target": target}})
+        self.assertEqual(dependencies.public_config(config).vms["target"].jump_site, "gateway")
         self.assertEqual(dependencies.public_config(config).vms["target"].jump_vm, "jump")
 
     def test_developer_sees_original_config(self) -> None:

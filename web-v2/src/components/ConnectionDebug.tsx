@@ -8,8 +8,13 @@ import {
   type DebugConnectionsResponse,
 } from "../../../web/src/api";
 import { showUiConfirm } from "../dialogs";
+import { fixedContext, resourceContext } from "../resourceContext";
 
 const EMPTY_CONNECTIONS: DebugConnectionsResponse = { ssh: [], sftp: [] };
+
+interface ConnectionDebugProps {
+  siteTags: Record<string, string>;
+}
 
 function formatDate(value?: string | null) {
   if (!value) return "—";
@@ -17,23 +22,39 @@ function formatDate(value?: string | null) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
-function targetLabel(connection: DebugConnection) {
-  return [
-    connection.site,
-    connection.vm,
-    connection.service,
-    connection.action,
-  ].filter(Boolean).join(" / ") || "—";
+function targetLabel(connection: DebugConnection, siteTags: Record<string, string>) {
+  if (!connection.site) return "—";
+  return resourceContext(
+    { site: connection.site, tag: siteTags[connection.site] || "" },
+    {
+      vm: connection.vm || undefined,
+      service: connection.service || undefined,
+      action: connection.action || undefined,
+    },
+  );
+}
+
+function connectionContext(
+  source: "ssh" | "sftp",
+  connection: DebugConnection,
+  siteTags: Record<string, string>,
+) {
+  const target = targetLabel(connection, siteTags);
+  return target === "—"
+    ? fixedContext("连接调试", `连接：${source.toUpperCase()}`)
+    : `${target} / 连接：${source.toUpperCase()}`;
 }
 
 function ConnectionTable({
   source,
   connections,
+  siteTags,
   closingId,
   onClose,
 }: {
   source: "ssh" | "sftp";
   connections: DebugConnection[];
+  siteTags: Record<string, string>;
   closingId: string;
   onClose: (source: "ssh" | "sftp", connection: DebugConnection) => void;
 }) {
@@ -66,7 +87,7 @@ function ConnectionTable({
               <tr key={connection.id}>
                 <td><span className={`debug-state state-${connection.state}`}>{connection.state}</span></td>
                 <td>{connection.kind || "—"}</td>
-                <td><strong>{targetLabel(connection)}</strong><small className="monospace">{connection.id}</small></td>
+                <td><strong>{targetLabel(connection, siteTags)}</strong><small className="monospace">{connection.id}</small></td>
                 <td className="monospace">{connection.user}@{connection.host}:{connection.port}</td>
                 <td>{connection.message || "—"}</td>
                 <td>{formatDate(connection.updated_at || connection.started_at)}</td>
@@ -89,7 +110,7 @@ function ConnectionTable({
   );
 }
 
-export function ConnectionDebug() {
+export function ConnectionDebug({ siteTags }: ConnectionDebugProps) {
   const requestSerialRef = useRef(0);
   const [connections, setConnections] = useState<DebugConnectionsResponse>(EMPTY_CONNECTIONS);
   const [loading, setLoading] = useState(true);
@@ -127,8 +148,8 @@ export function ConnectionDebug() {
 
   async function forceClose(source: "ssh" | "sftp", connection: DebugConnection) {
     if (!(await showUiConfirm(
-      `确认强制终止该连接？\n\n${targetLabel(connection)}\n${connection.user}@${connection.host}:${connection.port}`,
-      { danger: true },
+      `确认强制终止该连接？\n\n${targetLabel(connection, siteTags)}\n${connection.user}@${connection.host}:${connection.port}`,
+      { danger: true, context: connectionContext(source, connection, siteTags) },
     ))) return;
     setClosingId(connection.id);
     setMessage("");
@@ -150,7 +171,7 @@ export function ConnectionDebug() {
       total === 0
       || !(await showUiConfirm(
         `确认强制终止当前可见的 ${total} 个连接？\n\n这会中断正在执行的动作、Shell 和文件连接。`,
-        { danger: true },
+        { danger: true, context: fixedContext("连接调试", "连接：当前可见的全部连接") },
       ))
     ) return;
     setClosingAll(true);
@@ -198,8 +219,8 @@ export function ConnectionDebug() {
         <div><span>SFTP 连接池</span><strong>{connections.sftp.length}</strong></div>
       </div>
 
-      <ConnectionTable source="ssh" connections={connections.ssh} closingId={closingId} onClose={(source, connection) => void forceClose(source, connection)} />
-      <ConnectionTable source="sftp" connections={connections.sftp} closingId={closingId} onClose={(source, connection) => void forceClose(source, connection)} />
+      <ConnectionTable source="ssh" connections={connections.ssh} siteTags={siteTags} closingId={closingId} onClose={(source, connection) => void forceClose(source, connection)} />
+      <ConnectionTable source="sftp" connections={connections.sftp} siteTags={siteTags} closingId={closingId} onClose={(source, connection) => void forceClose(source, connection)} />
     </div>
   );
 }

@@ -27,6 +27,7 @@ import {
   serviceShellSocket,
   updateActionConfig,
   updateServiceConfig,
+  updateSiteTag,
   updateVmConfig,
   vmShellSocket,
 } from "../../web/src/api";
@@ -52,6 +53,7 @@ import {
 } from "./consoleWorkspace";
 import { releaseActiveConnections } from "./connectionCleanup";
 import { showUiAlert, showUiConfirm, showUiPrompt } from "./dialogs";
+import { fixedContext, resourceContext, siteCategory } from "./resourceContext";
 import { buildSidebarTree, UNTAGGED_SIDEBAR_GROUP } from "./sidebarTree";
 import {
   createServiceEditorDraft,
@@ -479,6 +481,10 @@ export function OperationsConsole() {
   const selectedConfig = selection.site ? data.configs[selection.site] : undefined;
   const selectedVm = selection.vm ? selectedConfig?.vms[selection.vm] : undefined;
   const selectedRemoteAccess = Boolean(user && selectedConfig && canRemoteAccess(user, selectedConfig.site));
+  const siteTags = useMemo(
+    () => Object.fromEntries(Object.values(data.configs).map((config) => [config.site, config.tag])),
+    [data.configs],
+  );
 
   async function openVm(site: string, vm: string, tab: VmTab = "overview") {
     const sameTarget =
@@ -644,6 +650,24 @@ export function OperationsConsole() {
     await saveSiteRequest(() => saveConfig(nextConfig));
   }
 
+  async function editSiteTag(site: string) {
+    const config = data.configs[site];
+    if (!config) return;
+    const nextTag = await showUiPrompt("站点分类（TAG）", config.tag, {
+      context: resourceContext(config),
+      placeholder: "留空表示未分类",
+    });
+    if (nextTag === null || nextTag.trim() === config.tag) return;
+    const saved = await saveSiteRequest(() => updateSiteTag(site, nextTag.trim()));
+    if (saved) {
+      setExpandedSites((current) => ({
+        ...current,
+        [`tag:${saved.tag || UNTAGGED_SIDEBAR_GROUP}`]: true,
+        [`site:${saved.site}`]: true,
+      }));
+    }
+  }
+
   async function createVm(site: string, vmName: string, vm: VMConfig) {
     await saveSiteRequest(() => createVmConfig(site, vmName, vm));
   }
@@ -657,6 +681,21 @@ export function OperationsConsole() {
       () => renameVmConfig(site, vmName, newVmName, vm),
       () => {
         setActionValues((current) => renameVmActionValueKeys(current, site, vmName, newVmName));
+        setData((current) => ({
+          ...current,
+          configs: Object.fromEntries(Object.entries(current.configs).map(([ownerSite, config]) => [
+            ownerSite,
+            {
+              ...config,
+              vms: Object.fromEntries(Object.entries(config.vms).map(([name, candidate]) => [
+                name,
+                candidate.jump_vm === vmName && (candidate.jump_site || ownerSite) === site
+                  ? { ...candidate, jump_vm: newVmName }
+                  : candidate,
+              ])),
+            },
+          ])),
+        }));
       },
       { site, oldName: vmName, newName: newVmName },
     );
@@ -719,7 +758,9 @@ export function OperationsConsole() {
   }
 
   async function createSite() {
-    const site = await showUiPrompt("新站点名称");
+    const site = await showUiPrompt("新站点名称", "", {
+      context: fixedContext("资源管理", "资源：新站点"),
+    });
     if (!site?.trim()) return;
     setError("");
     try {
@@ -736,16 +777,33 @@ export function OperationsConsole() {
   }
 
   async function renameSite(site: string) {
-    const newSite = await showUiPrompt("新的站点名称", site);
+    const context = data.configs[site]
+      ? resourceContext(data.configs[site])
+      : fixedContext("资源管理", `站点：${site}`);
+    const newSite = await showUiPrompt("新的站点名称", site, { context });
     if (!newSite?.trim() || newSite.trim() === site) return;
-    if (!(await showUiConfirm(`确认将站点 ${site} 重命名为 ${newSite.trim()}？\n\n权限组和动作变量中的站点引用也会同步更新。`))) return;
+    if (!(await showUiConfirm(`确认将站点 ${site} 重命名为 ${newSite.trim()}？\n\n权限组和动作变量中的站点引用也会同步更新。`, { context }))) return;
     setSaving(true);
     setError("");
     try {
       const renamed = await renameConfig(site, newSite.trim());
       setData((current) => {
         const { [site]: _removed, ...configs } = current.configs;
-        return { ...current, configs: { ...configs, [renamed.site]: renamed } };
+        return {
+          ...current,
+          configs: Object.fromEntries(Object.entries({ ...configs, [renamed.site]: renamed }).map(
+            ([configSite, config]) => [
+              configSite,
+              {
+                ...config,
+                vms: Object.fromEntries(Object.entries(config.vms).map(([vmName, vm]) => [
+                  vmName,
+                  vm.jump_site === site ? { ...vm, jump_site: renamed.site } : vm,
+                ])),
+              },
+            ],
+          )),
+        };
       });
       setUser((current) => current ? {
         ...current,
@@ -782,7 +840,14 @@ export function OperationsConsole() {
   }
 
   async function removeSite(site: string) {
-    if (!(await showUiConfirm(`确认删除站点 ${site} 及其配置？`, { danger: true, confirmLabel: "删除站点" }))) return;
+    const context = data.configs[site]
+      ? resourceContext(data.configs[site])
+      : fixedContext("资源管理", `站点：${site}`);
+    if (!(await showUiConfirm(`确认删除站点 ${site} 及其配置？`, {
+      danger: true,
+      confirmLabel: "删除站点",
+      context,
+    }))) return;
     setSaving(true);
     setError("");
     try {
@@ -841,7 +906,22 @@ export function OperationsConsole() {
     return !editorDirty || showUiConfirm("当前页面有未保存修改，确定放弃这些修改吗？", {
       danger: true,
       confirmLabel: "放弃修改",
+      context: currentWorkspaceContext(),
     });
+  }
+
+  function currentWorkspaceContext() {
+    if (workspace === "scripts") return fixedContext("开发配置", "工作区：共享脚本");
+    if (workspace === "users") return fixedContext("系统管理", "工作区：用户与权限");
+    if (workspace === "debug") return fixedContext("连接调试", "工作区：连接调试");
+    if (selectedConfig) {
+      return resourceContext(selectedConfig, {
+        vm: selection.vm,
+        service: selectedAction?.service || (shellTarget === "vm" ? undefined : shellTarget),
+        action: selectedAction?.action,
+      });
+    }
+    return fixedContext("资源管理", "工作区：资源总览");
   }
 
   async function changeWorkspace(nextWorkspace: Workspace) {
@@ -1015,13 +1095,14 @@ export function OperationsConsole() {
           )}
           {workspace === "debug" && user.is_dev && (
             <Suspense fallback={<div className="panel empty-state">正在加载连接信息...</div>}>
-              <LazyConnectionDebug />
+              <LazyConnectionDebug siteTags={siteTags} />
             </Suspense>
           )}
           {workspace === "site" && selectedConfig && (
             <SiteWorkspace
               user={user}
               config={selectedConfig}
+              configs={data.configs}
               rows={vmRows.filter((row) => row.site === selectedConfig.site)}
               checking={checking}
               saving={saving}
@@ -1033,6 +1114,7 @@ export function OperationsConsole() {
               onRenameVm={(vmName, newVmName, vm) => renameVm(selectedConfig.site, vmName, newVmName, vm)}
               onDeleteVm={(vmName) => removeVm(selectedConfig.site, vmName)}
               onRename={() => renameSite(selectedConfig.site)}
+              onUpdateTag={() => editSiteTag(selectedConfig.site)}
               onDelete={() => removeSite(selectedConfig.site)}
             />
           )}
@@ -1118,6 +1200,7 @@ export function OperationsConsole() {
 interface SiteWorkspaceProps {
   user: AuthUser;
   config: SiteConfig;
+  configs: Record<string, SiteConfig>;
   rows: VmRow[];
   checking: string;
   saving: boolean;
@@ -1129,6 +1212,7 @@ interface SiteWorkspaceProps {
   onRenameVm: (vmName: string, newVmName: string, vm: VMConfig) => Promise<void>;
   onDeleteVm: (vmName: string) => Promise<void>;
   onRename: () => Promise<void>;
+  onUpdateTag: () => Promise<void>;
   onDelete: () => Promise<void>;
 }
 
@@ -1141,6 +1225,7 @@ interface VmEditorSession {
 function SiteWorkspace({
   user,
   config,
+  configs,
   rows,
   checking,
   saving,
@@ -1152,6 +1237,7 @@ function SiteWorkspace({
   onRenameVm,
   onDeleteVm,
   onRename,
+  onUpdateTag,
   onDelete,
 }: SiteWorkspaceProps) {
   const [selectedVms, setSelectedVms] = useState<string[]>([]);
@@ -1197,7 +1283,7 @@ function SiteWorkspace({
     if (!vmEditor) return;
     try {
       const vmName = vmEditor.draft.name.trim();
-      const nextConfig = saveVmDraft(config, vmEditor.originalName, vmEditor.draft);
+      const nextConfig = saveVmDraft(config, vmEditor.originalName, vmEditor.draft, configs);
       if (vmEditor.originalName === null) {
         await onCreateVm(vmName, nextConfig.vms[vmName]);
       } else if (vmName !== vmEditor.originalName) {
@@ -1212,7 +1298,10 @@ function SiteWorkspace({
   }
 
   async function removeVm(vmName: string) {
-    if (!(await showUiConfirm(`确认删除 VM ${vmName}？\n\n该 VM 下的服务和动作配置也会一并删除。`, { danger: true }))) return;
+    if (!(await showUiConfirm(`确认删除 VM ${vmName}？\n\n该 VM 下的服务和动作配置也会一并删除。`, {
+      danger: true,
+      context: resourceContext(config, { vm: vmName }),
+    }))) return;
     try {
       await onDeleteVm(vmName);
     } catch {
@@ -1236,6 +1325,7 @@ function SiteWorkspace({
             {checking === `batch:${config.site}` ? "批量检查中..." : `检查已选 (${selectedVms.length})`}
           </button>
           {user.is_dev && <button className="button primary" type="button" disabled={saving || checkingSite} onClick={() => setVmEditor({ originalName: null, draft: createVmEditorDraft(), error: "" })}>新建 VM</button>}
+          {user.is_dev && <button className="button" type="button" disabled={saving || checkingSite} onClick={() => void onUpdateTag()}>修改分类</button>}
           {user.is_dev && <button className="button" type="button" disabled={saving || checkingSite} onClick={() => void onRename()}>修改站点名</button>}
           {user.is_dev && <button className="button danger-text" type="button" disabled={saving || checkingSite} onClick={() => void onDelete()}>删除站点</button>}
         </div>
@@ -1271,7 +1361,7 @@ function SiteWorkspace({
                   <td><div className="row-actions">
                     <button className="text-button" type="button" onClick={() => onOpenVm(config.site, row.name)}>详情</button>
                     <button className="text-button" type="button" onClick={() => onOpenVm(config.site, row.name, "services")}>服务</button>
-                    {user.is_dev && <button className="text-button" type="button" disabled={saving || checkingSite} onClick={() => setVmEditor({ originalName: row.name, draft: createVmEditorDraft(row.name, row.vm), error: "" })}>编辑</button>}
+                    {user.is_dev && <button className="text-button" type="button" disabled={saving || checkingSite} onClick={() => setVmEditor({ originalName: row.name, draft: createVmEditorDraft(row.name, row.vm, config.site), error: "" })}>编辑</button>}
                     {user.is_dev && <button className="text-button danger-text" type="button" disabled={saving || checkingSite} onClick={() => void removeVm(row.name)}>删除</button>}
                   </div></td>
                 </tr>
@@ -1288,8 +1378,16 @@ function SiteWorkspace({
             <div className="vm-editor-heading">
               <div>
                 <span className="eyebrow">{vmEditor.originalName === null ? "创建资源" : "管理资源"}</span>
-                <h2 id="vm-editor-title">{vmEditor.originalName === null ? "新建 VM" : `编辑 ${vmEditor.originalName}`}</h2>
-                <p>配置 SSH 连接信息。已有服务、动作和健康检查不会因编辑连接信息而改变。</p>
+                <h2 id="vm-editor-title">
+                  {vmEditor.originalName === null ? "新建 VM" : `编辑 ${vmEditor.originalName}`} · {resourceContext(
+                    config,
+                    { vm: vmEditor.draft.name.trim() || "新建 VM" },
+                  )}
+                </h2>
+                <p>
+                  操作对象：{resourceContext(config, { vm: vmEditor.draft.name.trim() || "新建 VM" })}。
+                  配置 SSH 连接信息。已有服务、动作和健康检查不会因编辑连接信息而改变。
+                </p>
               </div>
               <button className="icon-close" type="button" aria-label="关闭" disabled={saving} onClick={() => setVmEditor(null)}>×</button>
             </div>
@@ -1299,7 +1397,8 @@ function SiteWorkspace({
               <label>IP 或主机名<input required value={vmEditor.draft.ip} disabled={saving} onChange={(event) => updateVmDraft({ ip: event.target.value })} placeholder="192.0.2.10 或 host.example.com" /></label>
               <label>SSH 用户<input required value={vmEditor.draft.user} disabled={saving} onChange={(event) => updateVmDraft({ user: event.target.value })} placeholder="root" /></label>
               <label>SSH 端口<input required type="number" min="1" max="65535" value={vmEditor.draft.port} disabled={saving} onChange={(event) => updateVmDraft({ port: event.target.value })} /></label>
-              <label className="full-width">SSH 跳板 VM<select value={vmEditor.draft.jumpVm} disabled={saving} onChange={(event) => updateVmDraft({ jumpVm: event.target.value })}><option value="">不使用跳板，直接连接</option>{Object.keys(config.vms).filter((name) => name !== vmEditor.originalName && !config.vms[name].jump_vm).sort((left, right) => left.localeCompare(right)).map((name) => <option value={name} key={name}>{name} · {config.vms[name].ip}</option>)}</select></label>
+              <label>SSH 跳板站点<select value={vmEditor.draft.jumpSite || config.site} disabled={saving} onChange={(event) => updateVmDraft({ jumpSite: event.target.value, jumpVm: "" })}>{!configs[vmEditor.draft.jumpSite || config.site] && <option value={vmEditor.draft.jumpSite}>{vmEditor.draft.jumpSite}（当前不可访问）</option>}{Object.values(configs).sort((left, right) => `${left.tag}/${left.site}`.localeCompare(`${right.tag}/${right.site}`)).map((siteConfig) => <option value={siteConfig.site} key={siteConfig.site}>{siteCategory(siteConfig)} / {siteConfig.site}</option>)}</select></label>
+              <label>SSH 跳板 VM<select value={vmEditor.draft.jumpVm} disabled={saving} onChange={(event) => updateVmDraft({ jumpVm: event.target.value })}><option value="">不使用跳板，直接连接</option>{!configs[vmEditor.draft.jumpSite || config.site] && vmEditor.draft.jumpVm && <option value={vmEditor.draft.jumpVm}>{vmEditor.draft.jumpVm}（当前不可访问）</option>}{Object.entries(configs[vmEditor.draft.jumpSite || config.site]?.vms ?? {}).filter(([name, candidate]) => !((vmEditor.draft.jumpSite || config.site) === config.site && name === vmEditor.originalName) && !candidate.jump_vm).sort(([left], [right]) => left.localeCompare(right)).map(([name, candidate]) => <option value={name} key={name}>{name} · {candidate.ip}</option>)}</select></label>
               <label className="full-width">密码<input type="password" autoComplete="new-password" value={vmEditor.draft.password} disabled={saving} onChange={(event) => updateVmDraft({ password: event.target.value })} placeholder={vmEditor.originalName === null ? "可选" : "留空将清除密码"} /></label>
               <label className="full-width">OpenSSH 私钥<textarea rows={5} value={vmEditor.draft.key} disabled={saving} onChange={(event) => updateVmDraft({ key: event.target.value })} placeholder="可选：私钥正文或现有后端支持的编码内容" /></label>
               <label className="full-width">PuTTY 私钥<textarea rows={5} value={vmEditor.draft.puttyKey} disabled={saving} onChange={(event) => updateVmDraft({ puttyKey: event.target.value })} placeholder="可选：PPK 内容" /></label>
@@ -1419,6 +1518,7 @@ interface VmWorkspaceProps {
 interface ActionExecutionDialogProps {
   action: string;
   target: string;
+  context: string;
   useSudo: boolean;
   onCancel: () => void;
   onConfirm: () => void;
@@ -1430,7 +1530,7 @@ interface ServiceEditorSession {
   error: string;
 }
 
-function ActionExecutionDialog({ action, target, useSudo, onCancel, onConfirm }: ActionExecutionDialogProps) {
+function ActionExecutionDialog({ action, target, context, useSudo, onCancel, onConfirm }: ActionExecutionDialogProps) {
   const [remainingSeconds, setRemainingSeconds] = useState(ACTION_RUN_CONFIRM_DELAY_SECONDS);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
   const ready = remainingSeconds === 0;
@@ -1466,8 +1566,8 @@ function ActionExecutionDialog({ action, target, useSudo, onCancel, onConfirm }:
         <div className="action-confirm-icon" aria-hidden>!</div>
         <div className="action-confirm-copy">
           <span className="eyebrow danger-copy">高风险操作</span>
-          <h2 id="action-confirm-title">确定执行动作？</h2>
-          <p id="action-confirm-description">远程命令可能改变服务状态，请核对目标后再继续。</p>
+          <h2 id="action-confirm-title">确定执行动作？ · {context}</h2>
+          <p id="action-confirm-description">操作对象：{context}。远程命令可能改变服务状态，请核对目标后再继续。</p>
         </div>
         <dl className="action-confirm-target">
           <div><dt>目标</dt><dd>{target}</dd></div>
@@ -1504,6 +1604,13 @@ function VmWorkspace(props: VmWorkspaceProps) {
   const [actionDraft, setActionDraft] = useState<ActionValue | undefined>(action);
   const [actionDraftDirty, setActionDraftDirty] = useState(false);
   const effectiveAction = actionDraft ?? action;
+  const selectedActionContext = selectedAction
+    ? resourceContext(config, {
+        vm: vmName,
+        service: selectedAction.service,
+        action: selectedAction.action,
+      })
+    : resourceContext(config, { vm: vmName });
   const resolvedValues = resolveActionVariableValues(effectiveAction, actionValues[actionValueKey]);
   const defaultFilePath = shellTarget !== "vm" ? vm.services[shellTarget]?.location || "." : ".";
   const fileService = shellTarget !== "vm" ? vm.services[shellTarget] : undefined;
@@ -1553,7 +1660,10 @@ function VmWorkspace(props: VmWorkspaceProps) {
     if (isSameAction) return;
     if (
       actionDraftDirty &&
-      !(await showUiConfirm("当前动作内容有未保存修改，确定放弃吗？", { danger: true }))
+      !(await showUiConfirm("当前动作内容有未保存修改，确定放弃吗？", {
+        danger: true,
+        context: selectedActionContext,
+      }))
     ) {
       return;
     }
@@ -1581,7 +1691,10 @@ function VmWorkspace(props: VmWorkspaceProps) {
         && prepared.name !== serviceEditor.originalName
         && selectedAction?.service === serviceEditor.originalName
         && actionDraftDirty
-        && !(await showUiConfirm("当前服务动作有未保存修改，重命名服务会放弃这些修改，确定继续吗？", { danger: true }))
+        && !(await showUiConfirm("当前服务动作有未保存修改，重命名服务会放弃这些修改，确定继续吗？", {
+          danger: true,
+          context: selectedActionContext,
+        }))
       ) {
         return;
       }
@@ -1604,11 +1717,17 @@ function VmWorkspace(props: VmWorkspaceProps) {
     if (
       selectedAction?.service === serviceName
       && actionDraftDirty
-      && !(await showUiConfirm("当前服务动作有未保存修改，删除服务会放弃这些修改，确定继续吗？", { danger: true }))
+      && !(await showUiConfirm("当前服务动作有未保存修改，删除服务会放弃这些修改，确定继续吗？", {
+        danger: true,
+        context: selectedActionContext,
+      }))
     ) {
       return;
     }
-    if (!(await showUiConfirm(`确认删除服务 ${serviceName}？\n\n该服务下的全部动作配置也会一并删除。`, { danger: true }))) return;
+    if (!(await showUiConfirm(`确认删除服务 ${serviceName}？\n\n该服务下的全部动作配置也会一并删除。`, {
+      danger: true,
+      context: resourceContext(config, { vm: vmName, service: serviceName }),
+    }))) return;
     try {
       await onDeleteService(serviceName);
       if (selectedAction?.service === serviceName) {
@@ -1623,7 +1742,10 @@ function VmWorkspace(props: VmWorkspaceProps) {
   }
 
   async function createActionForService(serviceName: string) {
-    const actionName = (await showUiPrompt("新动作名称", "", { placeholder: "请输入动作名称" }))?.trim();
+    const actionName = (await showUiPrompt("新动作名称", "", {
+      placeholder: "请输入动作名称",
+      context: resourceContext(config, { vm: vmName, service: serviceName }),
+    }))?.trim();
     if (!actionName) return;
     if (actionName.includes("/") || actionName === "." || actionName === "..") {
       setActionNotice("动作名称不能包含 /，也不能是 . 或 ..。");
@@ -1644,7 +1766,9 @@ function VmWorkspace(props: VmWorkspaceProps) {
 
   async function renameSelectedAction() {
     if (!selectedAction || effectiveAction === undefined) return;
-    const newActionName = (await showUiPrompt("新的动作名称", selectedAction.action))?.trim();
+    const newActionName = (await showUiPrompt("新的动作名称", selectedAction.action, {
+      context: selectedActionContext,
+    }))?.trim();
     if (!newActionName || newActionName === selectedAction.action) return;
     if (newActionName.includes("/") || newActionName === "." || newActionName === "..") {
       setActionNotice("动作名称不能包含 /，也不能是 . 或 ..。");
@@ -1666,7 +1790,10 @@ function VmWorkspace(props: VmWorkspaceProps) {
 
   async function removeSelectedAction() {
     if (!selectedAction) return;
-    if (!(await showUiConfirm(`确认删除动作 ${selectedAction.action}？`, { danger: true }))) return;
+    if (!(await showUiConfirm(`确认删除动作 ${selectedAction.action}？`, {
+      danger: true,
+      context: selectedActionContext,
+    }))) return;
     try {
       await onDeleteAction(selectedAction.service, selectedAction.action);
       setActionDraftDirty(false);
@@ -1700,8 +1827,8 @@ function VmWorkspace(props: VmWorkspaceProps) {
 
     const session = openConsoleSession({
       key: consoleKey,
-      title: `${selectedAction.service} / ${selectedAction.action}`,
-      context: `${config.site} / ${vmName} · Action execution`,
+      title: `${siteCategory(config)} / ${config.site} / ${vmName} / ${selectedAction.service} / ${selectedAction.action}`,
+      context: selectedActionContext,
     });
     if (!session) {
       setActionNotice("浏览器阻止了终端标签页，请允许本站打开新标签页后重试。");
@@ -1730,14 +1857,19 @@ function VmWorkspace(props: VmWorkspaceProps) {
 
   async function openShellConsole() {
     const serviceName = shellTarget === "vm" ? undefined : shellTarget;
+    const shellContext = resourceContext(config, { vm: vmName, service: serviceName });
     const session = openConsoleSession({
       key: `shell:${config.site}/${vmName}/${shellTarget}`,
       reconnectable: true,
-      title: serviceName ? `${vmName} / ${serviceName}` : `${vmName} / VM Shell`,
-      context: `${config.site} · ${vm.ip} · ${serviceName ? "Service directory shell" : "VM shell"}`,
+      title: serviceName
+        ? `${siteCategory(config)} / ${config.site} / ${vmName} / ${serviceName}`
+        : `${siteCategory(config)} / ${config.site} / ${vmName} / VM Shell`,
+      context: shellContext,
     });
     if (!session) {
-      await showUiAlert("浏览器阻止了终端标签页，请允许本站打开新标签页后重试。");
+      await showUiAlert("浏览器阻止了终端标签页，请允许本站打开新标签页后重试。", {
+        context: shellContext,
+      });
       return;
     }
     session.connect(() =>
@@ -1811,6 +1943,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
                 <Suspense fallback={<div className="empty-state">正在加载动作编辑器...</div>}>
                   <LazyActionEditor
                     action={actionDraft}
+                    resourceContext={selectedActionContext}
                     scripts={scripts}
                     theme={theme}
                     saving={saving}
@@ -1856,6 +1989,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
       {tab === "files" && canRemote && (
         <Suspense fallback={<div className="panel empty-state">正在加载文件管理器...</div>}>
           <LazyFileManager
+            tag={config.tag}
             site={config.site}
             vm={vmName}
             initialPath={defaultFilePath}
@@ -1880,8 +2014,18 @@ function VmWorkspace(props: VmWorkspaceProps) {
             <div className="vm-editor-heading">
               <div>
                 <span className="eyebrow">{serviceEditor.originalName === null ? "创建资源" : "管理资源"}</span>
-                <h2 id="service-editor-title">{serviceEditor.originalName === null ? "新建服务" : `编辑 ${serviceEditor.originalName}`}</h2>
-                <p>配置服务目录、sudo 策略和健康检查；已有动作会被保留。</p>
+                <h2 id="service-editor-title">
+                  {serviceEditor.originalName === null ? "新建服务" : `编辑 ${serviceEditor.originalName}`} · {resourceContext(
+                    config,
+                    { vm: vmName, service: serviceEditor.draft.name.trim() || "新建服务" },
+                  )}
+                </h2>
+                <p>
+                  操作对象：{resourceContext(config, {
+                    vm: vmName,
+                    service: serviceEditor.draft.name.trim() || "新建服务",
+                  })}。配置服务目录、sudo 策略和健康检查；已有动作会被保留。
+                </p>
               </div>
               <button className="icon-close" type="button" aria-label="关闭" disabled={saving} onClick={() => setServiceEditor(null)}>×</button>
             </div>
@@ -1909,7 +2053,8 @@ function VmWorkspace(props: VmWorkspaceProps) {
       {actionConfirmOpen && selectedAction && (
         <ActionExecutionDialog
           action={selectedAction.action}
-          target={`${config.site} / ${vmName} / ${selectedAction.service}`}
+          target={`${siteCategory(config)} / ${config.site} / ${vmName} / ${selectedAction.service}`}
+          context={selectedActionContext}
           useSudo={Boolean(selectedService?.use_sudo)}
           onCancel={() => setActionConfirmOpen(false)}
           onConfirm={() => void runSelectedAction()}
@@ -1946,7 +2091,7 @@ function VmOverview({ config, vmName, vm, healthByVm, healthByService }: {
       <section className="panel info-panel">
         <div className="panel-heading"><div><h3>VM 基本信息</h3><p>仅展示当前 API 实际返回的字段。</p></div></div>
         <dl>
-          <div><dt>VM 名称</dt><dd>{vmName}</dd></div><div><dt>站点 / 分组</dt><dd>{config.site}</dd></div><div><dt>标签</dt><dd>{config.tag || "—"}</dd></div><div><dt>IP</dt><dd>{vm.ip || "无远程详情权限"}</dd></div><div><dt>SSH 用户</dt><dd>{vm.user || "—"}</dd></div><div><dt>SSH 端口</dt><dd>{vm.port || "—"}</dd></div><div><dt>SSH 跳板</dt><dd>{vm.jump_vm || "直接连接"}</dd></div><div><dt>密码凭据</dt><dd>{vm.password ? "已配置" : "未配置或不可见"}</dd></div><div><dt>密钥凭据</dt><dd>{vm.key || vm.putty_key ? "已配置" : "未配置或不可见"}</dd></div>
+          <div><dt>VM 名称</dt><dd>{vmName}</dd></div><div><dt>站点 / 分组</dt><dd>{config.site}</dd></div><div><dt>标签</dt><dd>{config.tag || "—"}</dd></div><div><dt>IP</dt><dd>{vm.ip || "无远程详情权限"}</dd></div><div><dt>SSH 用户</dt><dd>{vm.user || "—"}</dd></div><div><dt>SSH 端口</dt><dd>{vm.port || "—"}</dd></div><div><dt>SSH 跳板</dt><dd>{vm.jump_vm ? `${vm.jump_site || config.site} / ${vm.jump_vm}` : "直接连接"}</dd></div><div><dt>密码凭据</dt><dd>{vm.password ? "已配置" : "未配置或不可见"}</dd></div><div><dt>密钥凭据</dt><dd>{vm.key || vm.putty_key ? "已配置" : "未配置或不可见"}</dd></div>
         </dl>
       </section>
       <section className="panel service-health-list">

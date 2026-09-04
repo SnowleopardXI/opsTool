@@ -136,6 +136,7 @@ export interface VMConfig {
   password?: string;
   key?: string;
   putty_key?: string;
+  jump_site?: string | null;
   jump_vm?: string | null;
   health_check?: HealthCheckConfig | null;
   services: Record<string, ServiceConfig>;
