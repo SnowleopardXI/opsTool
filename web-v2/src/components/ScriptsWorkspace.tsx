@@ -96,7 +96,7 @@ export function ScriptsWorkspace({ scriptsConfig, onChange, onDirtyChange, theme
   return (
     <div className="scripts-workspace">
       <div className="page-heading">
-        <div><span className="eyebrow">开发配置</span><h1>共享脚本</h1><p>维护现有动作可引用的共享 Shell 脚本。</p></div>
+        <div><span className="eyebrow">Developer Configuration</span><h1>共享脚本</h1><p>维护现有动作可引用的共享 Shell 脚本。</p></div>
         <div className="button-row"><button className="button" type="button" onClick={() => void create()} disabled={saving}>新建脚本</button><button className="button primary" type="button" onClick={() => void save()} disabled={saving || !dirty}>{saving ? "保存中..." : "保存全部"}</button></div>
       </div>
       {message && <div className="notice">{message}</div>}

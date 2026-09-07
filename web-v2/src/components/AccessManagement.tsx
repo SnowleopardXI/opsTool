@@ -205,7 +205,7 @@ export function AccessManagement({ sites }: AccessManagementProps) {
     <div className="admin-workspace">
       <div className="page-heading">
         <div>
-          <span className="eyebrow">系统管理</span>
+          <span className="eyebrow">System Management</span>
           <h1>用户与权限</h1>
           <p>沿用现有权限模型：开发权限、站点访问范围，以及文件浏览和独立 SSH 权限。</p>
         </div>

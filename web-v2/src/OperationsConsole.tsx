@@ -292,7 +292,7 @@ function LoginScreen({ theme, onToggleTheme }: { theme: ThemeMode; onToggleTheme
     <main className="login-page">
       <section className="login-card">
         <div className="login-brand"><span className="brand-mark">OC</span><div><strong>Operations Console</strong><small>基础设施运维工作台</small></div><button className="theme-toggle login-theme-toggle" type="button" onClick={onToggleTheme}>{theme === "dark" ? "亮色" : "暗色"}</button></div>
-        <div className="login-copy"><span className="eyebrow">安全访问</span><h1>登录运维控制台</h1><p>使用现有本地管理员或 Active Directory 凭据登录。</p></div>
+        <div className="login-copy"><span className="eyebrow">Secure Access</span><h1>登录运维控制台</h1><p>使用现有本地管理员或 Active Directory 凭据登录。</p></div>
         <form onSubmit={submit}>
           <label>域<input value={dc} onChange={(event) => setDc(event.target.value)} autoComplete="organization" /></label>
           <label>用户名<input value={name} onChange={(event) => setName(event.target.value)} autoComplete="username" autoFocus={!initialIdentity.name} /></label>
@@ -1316,7 +1316,7 @@ function SiteWorkspace({
     <div className="site-workspace">
       <div className="page-heading">
         <div>
-          <span className="eyebrow">站点管理</span>
+          <span className="eyebrow">Site Management</span>
           <h1>{config.site}</h1>
           <p>{config.tag || "未设置 TAG"} · 可查看站点资源并批量执行已配置的健康检查。</p>
         </div>
@@ -1362,10 +1362,10 @@ function SiteWorkspace({
                   <td><span className={`status-pill ${row.status}`} title={row.statusTitle}><i className={`status-dot ${row.status}`} />{statusText[row.status]}</span></td>
                   <td>{Object.keys(row.vm.services).length}</td>
                   <td><div className="row-actions">
-                    <button className="text-button" type="button" onClick={() => onOpenVm(config.site, row.name)}>详情</button>
-                    <button className="text-button" type="button" onClick={() => onOpenVm(config.site, row.name, "services")}>服务</button>
-                    {user.is_dev && <button className="text-button" type="button" disabled={saving || checkingSite} onClick={() => setVmEditor({ originalName: row.name, draft: createVmEditorDraft(row.name, row.vm, config.site), error: "" })}>编辑</button>}
-                    {user.is_dev && <button className="text-button danger-text" type="button" disabled={saving || checkingSite} onClick={() => void removeVm(row.name)}>删除</button>}
+                    <button className="button table-action-button" type="button" onClick={() => onOpenVm(config.site, row.name)}>详情</button>
+                    <button className="button table-action-button" type="button" onClick={() => onOpenVm(config.site, row.name, "services")}>服务</button>
+                    {user.is_dev && <button className="button table-action-button" type="button" disabled={saving || checkingSite} onClick={() => setVmEditor({ originalName: row.name, draft: createVmEditorDraft(row.name, row.vm, config.site), error: "" })}>编辑</button>}
+                    {user.is_dev && <button className="button table-action-button danger-text" type="button" disabled={saving || checkingSite} onClick={() => void removeVm(row.name)}>删除</button>}
                   </div></td>
                 </tr>
               ))}
@@ -1380,7 +1380,7 @@ function SiteWorkspace({
           <form className="vm-editor-dialog" role="dialog" aria-modal="true" aria-labelledby="vm-editor-title" onSubmit={(event) => void submitVm(event)}>
             <div className="vm-editor-heading">
               <div>
-                <span className="eyebrow">{vmEditor.originalName === null ? "创建资源" : "管理资源"}</span>
+                <span className="eyebrow">{vmEditor.originalName === null ? "Create Resource" : "Manage Resource"}</span>
                 <h2 id="vm-editor-title">
                   {vmEditor.originalName === null ? "新建 VM" : `编辑 ${vmEditor.originalName}`} · {resourceContext(
                     config,
@@ -1444,7 +1444,7 @@ function Dashboard({ rows, allRows, search, statusFilter, checking, onSearch, on
   const problems = allRows.filter((row) => row.status === "unhealthy" || row.status === "warning").length;
   return (
     <>
-      <div className="page-heading"><div><span className="eyebrow">基础设施总览</span><h1>运维工作台</h1><p>按现有站点配置、健康检查和服务动作组织资源。</p></div></div>
+      <div className="page-heading"><div><span className="eyebrow">Infrastructure Overview</span><h1>运维工作台</h1><p>按现有站点配置、健康检查和服务动作组织资源。</p></div></div>
       <div className="summary-strip">
         <div><span>VM</span><strong>{allRows.length}</strong><small>{siteCount} 个站点</small></div>
         <div><span>健康</span><strong className="success-text">{healthy}</strong><small>来自健康检查结果</small></div>
@@ -1473,7 +1473,7 @@ function Dashboard({ rows, allRows, search, statusFilter, checking, onSearch, on
                   <td><span className={`status-pill ${row.status}`} title={row.statusTitle}><i className={`status-dot ${row.status}`} />{statusText[row.status]}</span></td>
                   <td>{Object.keys(row.vm.services).length}</td>
                   <td>{row.vm.user || "—"}</td>
-                  <td><div className="row-actions"><button className="text-button" type="button" onClick={() => onOpenVm(row.site, row.name)}>详情</button><button className="text-button" type="button" onClick={() => onOpenVm(row.site, row.name, "services")}>服务</button><button className="text-button" type="button" onClick={() => void onCheckSite(row.site)} disabled={checking === row.site}>检查分组</button></div></td>
+                  <td><div className="row-actions"><button className="button table-action-button" type="button" onClick={() => onOpenVm(row.site, row.name)}>详情</button><button className="button table-action-button" type="button" onClick={() => onOpenVm(row.site, row.name, "services")}>服务</button><button className="button table-action-button" type="button" onClick={() => void onCheckSite(row.site)} disabled={checking === row.site}>检查分组</button></div></td>
                 </tr>
               ))}
             </tbody>
@@ -1881,10 +1881,10 @@ function VmWorkspace(props: VmWorkspaceProps) {
                       <td><span className={service.use_sudo ? "permission-badge sudo" : "permission-badge"}>{service.use_sudo ? "sudo" : "普通"}</span></td>
                       <td className="monospace">{service.location || "无远程详情权限"}</td>
                       <td><div className="action-buttons">{Object.keys(service.actions).map((actionName) => <button className={selectedAction?.service === serviceName && selectedAction.action === actionName ? "action-chip active" : "action-chip"} type="button" key={actionName} onClick={() => void selectActionForDrawer({ site: config.site, vm: vmName, service: serviceName, action: actionName })}>{actionName}</button>)}{Object.keys(service.actions).length === 0 && <span className="muted-text">无动作</span>}{user.is_dev && <button className="action-chip" type="button" disabled={saving} onClick={() => void createActionForService(serviceName)}>＋ 新建</button>}</div></td>
-                      <td>{canRemote && <button className="text-button" type="button" onClick={() => { onShellTarget(serviceName); onTab("shell"); }}>进入服务目录</button>}</td>
+                      <td>{canRemote && <button className="button table-action-button" type="button" onClick={() => { onShellTarget(serviceName); onTab("shell"); }}>进入服务目录</button>}</td>
                       {user.is_dev && <td><div className="row-actions">
-                        <button className="text-button" type="button" disabled={saving} onClick={() => setServiceEditor({ originalName: serviceName, draft: createServiceEditorDraft(serviceName, service), error: "" })}>编辑</button>
-                        <button className="text-button danger-text" type="button" disabled={saving} onClick={() => void removeServiceConfig(serviceName)}>删除</button>
+                        <button className="button table-action-button" type="button" disabled={saving} onClick={() => setServiceEditor({ originalName: serviceName, draft: createServiceEditorDraft(serviceName, service), error: "" })}>编辑</button>
+                        <button className="button table-action-button danger-text" type="button" disabled={saving} onClick={() => void removeServiceConfig(serviceName)}>删除</button>
                       </div></td>}
                     </tr>;
                   })}
@@ -1895,10 +1895,10 @@ function VmWorkspace(props: VmWorkspaceProps) {
           {selectedAction && selectedService && action !== undefined && (
             <section className="action-drawer">
               <div className="drawer-heading">
-                <div><span className="eyebrow">动作执行</span><h3>{selectedAction.action} {selectedService.use_sudo && <span className="permission-badge sudo">sudo</span>}</h3><p>{config.site} / {vmName} / {selectedAction.service}</p></div>
+                <div><span className="eyebrow">Action Execution</span><h3>{selectedAction.action} {selectedService.use_sudo && <span className="permission-badge sudo">sudo</span>}</h3><p>{config.site} / {vmName} / {selectedAction.service}</p></div>
                 <div className="button-row">
-                  {user.is_dev && <button className="text-button" type="button" disabled={saving} onClick={() => void renameSelectedAction()}>重命名</button>}
-                  {user.is_dev && <button className="text-button danger-text" type="button" disabled={saving} onClick={() => void removeSelectedAction()}>删除</button>}
+                  {user.is_dev && <button className="button table-action-button" type="button" disabled={saving} onClick={() => void renameSelectedAction()}>重命名</button>}
+                  {user.is_dev && <button className="button table-action-button danger-text" type="button" disabled={saving} onClick={() => void removeSelectedAction()}>删除</button>}
                   <button className="icon-close" type="button" onClick={() => void selectActionForDrawer(null)}>×</button>
                 </div>
               </div>
@@ -1934,7 +1934,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
       {tab === "shell" && canRemote && (
         <section className="panel shell-launcher">
           <div className="shell-context-bar">
-            <div><span className="eyebrow">安全上下文</span><strong>{config.site} / {vmName}</strong><small>{vm.ip} · {config.tag || "未设置标签"}</small></div>
+            <div><span className="eyebrow">SSH</span><strong>{config.site} / {vmName}</strong><small>{vm.ip} · {config.tag || "未设置标签"}</small></div>
             <label>Shell 目标<select value={shellTarget} onChange={(event) => onShellTarget(event.target.value)}><option value="vm">VM 根目录</option>{services.map(([serviceName]) => <option value={serviceName} key={serviceName}>{serviceName} 服务目录</option>)}</select></label>
           </div>
           <div className="shell-launcher-body">
@@ -1976,7 +1976,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
           <form className="vm-editor-dialog service-editor-dialog" role="dialog" aria-modal="true" aria-labelledby="service-editor-title" onSubmit={(event) => void submitService(event)}>
             <div className="vm-editor-heading">
               <div>
-                <span className="eyebrow">{serviceEditor.originalName === null ? "创建资源" : "管理资源"}</span>
+                <span className="eyebrow">{serviceEditor.originalName === null ? "Create Resource" : "Manage Resource"}</span>
                 <h2 id="service-editor-title">
                   {serviceEditor.originalName === null ? "新建服务" : `编辑 ${serviceEditor.originalName}`} · {resourceContext(
                     config,
