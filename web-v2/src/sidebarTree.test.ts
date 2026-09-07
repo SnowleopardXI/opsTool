@@ -49,4 +49,16 @@ describe("sidebar resource tree", () => {
       actions: ["restart"],
     });
   });
+
+  it("fuzzy-matches tokens across tag and resource fields", () => {
+    const groups = buildSidebarTree(configs, "prd ap2 rstrt");
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0].sites[0].config.site).toBe("beta");
+    expect(groups[0].sites[0].vms[0].name).toBe("api-02");
+    expect(groups[0].sites[0].vms[0].services[0]).toMatchObject({
+      name: "worker",
+      actions: ["restart"],
+    });
+  });
 });

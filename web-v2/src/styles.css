@@ -878,7 +878,7 @@ select {
   white-space: nowrap;
 }
 
-.service-filter-control select {
+.service-filter-control input {
   min-width: 130px;
 }
 

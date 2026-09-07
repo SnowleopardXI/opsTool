@@ -1,4 +1,5 @@
 import type { ServiceConfig, SiteConfig, VMConfig } from "./shared/types";
+import { matchesFuzzySearch } from "./fuzzySearch";
 
 export const UNTAGGED_SIDEBAR_GROUP = "未分类";
 
@@ -24,28 +25,27 @@ export interface SidebarTagGroup {
   sites: SidebarSiteNode[];
 }
 
-function includesKeyword(values: Array<string | undefined>, keyword: string) {
-  return values.some((value) => value?.toLocaleLowerCase().includes(keyword));
-}
-
 export function buildSidebarTree(configs: Record<string, SiteConfig>, search = ""): SidebarTagGroup[] {
-  const keyword = search.trim().toLocaleLowerCase();
+  const query = search.trim();
   const groups = new Map<string, SidebarSiteNode[]>();
 
   Object.values(configs).forEach((config) => {
     const tag = config.tag.trim() || UNTAGGED_SIDEBAR_GROUP;
-    const siteMatches = !keyword || includesKeyword([config.site, tag], keyword);
+    const siteValues = [tag, config.site];
+    const siteMatches = !query || matchesFuzzySearch(siteValues, query);
     const vms = Object.entries(config.vms)
       .sort(([left], [right]) => left.localeCompare(right))
       .flatMap(([vmName, vm]) => {
-        const vmMatches = siteMatches || includesKeyword([vmName, vm.ip], keyword);
+        const vmValues = [...siteValues, vmName, vm.ip];
+        const vmMatches = siteMatches || matchesFuzzySearch(vmValues, query);
         const services = Object.entries(vm.services)
           .sort(([left], [right]) => left.localeCompare(right))
           .flatMap(([serviceName, service]) => {
-            const serviceMatches = vmMatches || includesKeyword([serviceName, service.location], keyword);
+            const serviceValues = [...vmValues, serviceName, service.location];
+            const serviceMatches = vmMatches || matchesFuzzySearch(serviceValues, query);
             const actions = Object.keys(service.actions)
               .sort((left, right) => left.localeCompare(right))
-              .filter((actionName) => serviceMatches || includesKeyword([actionName], keyword));
+              .filter((actionName) => serviceMatches || matchesFuzzySearch([...serviceValues, actionName], query));
             return serviceMatches || actions.length > 0 ? [{ name: serviceName, service, actions }] : [];
           });
         return vmMatches || services.length > 0 ? [{ name: vmName, vm, services }] : [];
