@@ -135,9 +135,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
       unregister();
       window.removeEventListener("pagehide", releaseOnPageHide);
       window.removeEventListener("pageshow", restoreAfterPageCache);
-      void releaseConnection().catch((error) => {
-        console.warn("Failed to release the SFTP connection while closing the file manager.", error);
-      });
+      // Navigation keeps pooled connections warm until the server idle timeout.
     };
   }, [site, vm]);
 

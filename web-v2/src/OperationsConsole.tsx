@@ -17,6 +17,7 @@ import {
   getVersion,
   login,
   logout,
+  closeCurrentUserSftpConnections,
   renameActionConfig,
   renameConfig,
   renameServiceConfig,
@@ -875,6 +876,7 @@ export function OperationsConsole() {
     try {
       closeLoadedConsoleWorkspace();
       await releaseActiveConnections();
+      await closeCurrentUserSftpConnections();
       await logout();
       resetSessionState(null);
     } catch (reason) {

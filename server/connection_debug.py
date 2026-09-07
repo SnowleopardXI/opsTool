@@ -67,6 +67,7 @@ class DebugConnection:
             "service": self.service,
             "action": self.action,
             "user": self.user,
+            "owner_user_id": self.owner_user_id,
             "host": self.host,
             "port": self.port,
             "state": self.state,

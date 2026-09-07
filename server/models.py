@@ -58,7 +58,7 @@ class SshRuntimeConfig(BaseModel):
     channel_io_timeout_seconds: float = Field(default=60.0, gt=0)
     sftp_channel_open_timeout_seconds: float = Field(default=30.0, gt=0)
     sftp_channel_timeout_seconds: float = Field(default=60.0, gt=0)
-    sftp_pool_idle_seconds: int = Field(default=60, ge=5)
+    sftp_pool_idle_seconds: int = Field(default=60, ge=5, description="Legacy compatibility setting; SFTP uses ssh_page_idle_timeout_seconds.")
     ssh_page_idle_timeout_seconds: int = Field(default=600, ge=1)
     ssh_page_idle_prompt_timeout_seconds: int = Field(default=60, ge=1)
     remote_command_timeout_seconds: float = Field(default=60.0, gt=0)

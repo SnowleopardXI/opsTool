@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import base64
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from server import connection_debug, connection_exports, sftp_pool
 from server.models import VMConfig
@@ -286,12 +286,67 @@ class SftpPoolTests(unittest.TestCase):
 
         with (
             patch("server.sftp_pool.monotonic", return_value=100),
-            patch("server.sftp_pool.load_ssh_config", return_value=Mock(sftp_pool_idle_seconds=60)),
+            patch("server.sftp_pool.load_ssh_config", return_value=Mock(ssh_page_idle_timeout_seconds=60)),
         ):
             self.assertEqual(sftp_pool.close_idle_sftp_pool_connections(), 1)
 
         self.assertNotIn(expired_key, sftp_pool._connections)
         self.assertIn(recent_key, sftp_pool._connections)
+
+    def test_idle_reaper_does_not_interrupt_an_active_transfer(self) -> None:
+        key = sftp_pool._connection_key("user:7:session", "lab", "vm1")
+        lock, connection = sftp_pool._acquire_connection(key, sftp_pool._vm_signature(make_vm()))
+        connection.client = Mock()
+        connection.last_used = 1
+        with patch("server.sftp_pool.monotonic", return_value=100), patch(
+            "server.sftp_pool.load_ssh_config", return_value=Mock(ssh_page_idle_timeout_seconds=60)
+        ):
+            self.assertEqual(sftp_pool.close_idle_sftp_pool_connections(), 0)
+            self.assertFalse(connection.close_requested)
+            sftp_pool._release_connection(key, lock, connection)
+            self.assertEqual(sftp_pool.close_idle_sftp_pool_connections(), 0)
+            connection.client.close.assert_not_called()
+
+    def test_debug_pool_exposes_owner_and_real_connection_timestamps(self) -> None:
+        vm = make_vm()
+        client = Mock()
+        client.get_transport.return_value.is_active.return_value = True
+        key = sftp_pool._connection_key("user:7:private-session-hash", "lab", "vm1")
+        lock, connection = sftp_pool._acquire_connection(key, sftp_pool._vm_signature(vm))
+        with patch("server.sftp_pool.open_ssh_client", return_value=client) as opened:
+            connection.ensure_open(vm)
+            started = connection.started_at
+            connection.ensure_open(vm)
+            opened.assert_called_once()
+            self.assertEqual(connection.started_at, started)
+        sftp_pool._release_connection(key, lock, connection)
+        row = sftp_pool.list_sftp_pool_connections()[0]
+        self.assertEqual(row["owner_user_id"], 7)
+        self.assertIsNotNone(row["started_at"])
+        self.assertIsNotNone(row["updated_at"])
+        self.assertNotIn("private-session-hash", str(row))
+
+
+class ConnectionOwnerApiTests(unittest.IsolatedAsyncioTestCase):
+    async def test_debug_enriches_visible_owners_without_exposing_user_profiles(self) -> None:
+        from server.api.routers import connections
+        viewer = Mock(id=7, username="alice", ad_domain="LAB", display_name="Alice")
+        viewer.can_remote_access.side_effect = lambda site: site == "lab"
+        with patch.object(connections, "require_dev_user", return_value=viewer), patch.object(
+            connections, "list_connections", return_value=[
+                {"id": "ssh", "site": "lab", "owner_user_id": 7},
+                {"id": "hidden", "site": "secret", "owner_user_id": 99},
+            ]
+        ), patch.object(connections, "list_sftp_pool_connections", return_value=[
+            {"id": "sftp", "site": "lab", "owner_user_id": 8}
+        ]), patch.object(connections.audit, "get_user", new_callable=AsyncMock) as lookup:
+            lookup.return_value = {"name": "bob", "dc": "LAB", "display_name": "Bob", "mail": "private"}
+            result = await connections.debug_connections(Mock())
+        self.assertEqual(len(result["ssh"]), 1)
+        self.assertEqual(result["ssh"][0]["owner_username"], "LAB/alice")
+        self.assertEqual(result["sftp"][0]["owner_display_name"], "Bob")
+        self.assertNotIn("private", str(result))
+        lookup.assert_awaited_once_with(8)
 
 
 if __name__ == "__main__":

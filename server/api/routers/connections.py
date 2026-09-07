@@ -5,7 +5,7 @@ from typing_extensions import Annotated
 from fastapi import APIRouter, HTTPException, Path as ApiPath, Query, Request
 from fastapi.responses import Response
 
-from ... import config_store
+from ... import audit, config_store
 from ...connection_debug import close_connection, close_connections_for_owner, list_connections
 from ...connection_exports import (
     ConnectionExportError,
@@ -47,9 +47,9 @@ def close_current_user_sftp_connections(request: Request) -> dict[str, int]:
 
 
 @router.get("/api/debug/connections", summary="List active SSH and pooled SFTP connections")
-def debug_connections(request: Request) -> dict[str, list[dict[str, object]]]:
+async def debug_connections(request: Request) -> dict[str, list[dict[str, object]]]:
     user = require_dev_user(request)
-    return {
+    result = {
         "ssh": [connection for connection in list_connections() if user.can_remote_access(str(connection.get("site") or ""))],
         "sftp": [
             connection
@@ -57,6 +57,18 @@ def debug_connections(request: Request) -> dict[str, list[dict[str, object]]]:
             if user.can_remote_access(str(connection.get("site") or ""))
         ],
     }
+    owners = {}
+    for connection in result["ssh"] + result["sftp"]:
+        owner_id = connection.get("owner_user_id")
+        if isinstance(owner_id, int) and owner_id not in owners:
+            if owner_id == user.id:
+                owners[owner_id] = {"name": user.username, "dc": user.ad_domain, "display_name": user.display_name}
+            else:
+                owners[owner_id] = await audit.get_user(owner_id) or {}
+        owner = owners.get(owner_id, {})
+        connection["owner_username"] = "/".join(filter(None, [owner.get("dc"), owner.get("name")]))
+        connection["owner_display_name"] = owner.get("display_name", "")
+    return result
 
 
 @router.post("/api/debug/connections/ssh/{connection_id}/close", summary="Close one active SSH/action connection")

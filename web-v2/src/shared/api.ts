@@ -70,6 +70,9 @@ export interface RemoteFileDiffResult {
 }
 
 export interface DebugConnection {
+  owner_user_id?: number | null;
+  owner_username?: string;
+  owner_display_name?: string;
   id: string;
   kind: string;
   site: string;

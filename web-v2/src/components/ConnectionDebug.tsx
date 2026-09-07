@@ -22,6 +22,14 @@ function formatDate(value?: string | null) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
+function duration(value?: string | null) {
+  if (!value) return "—";
+  const start = new Date(value).getTime();
+  if (!Number.isFinite(start)) return "—";
+  const seconds = Math.max(0, Math.floor((Date.now() - start) / 1000));
+  return `${Math.floor(seconds / 3600)}小时 ${Math.floor(seconds % 3600 / 60)}分 ${seconds % 60}秒`;
+}
+
 function targetLabel(connection: DebugConnection, siteTags: Record<string, string>) {
   if (!connection.site) return "—";
   return resourceContext(
@@ -74,7 +82,9 @@ function ConnectionTable({
               <th>状态</th>
               <th>类型</th>
               <th>目标</th>
+              <th>登录用户</th>
               <th>远端</th>
+              <th>连接开始 / 持续时长</th>
               <th>连接信息</th>
               <th>更新时间</th>
               <th>操作</th>
@@ -82,13 +92,15 @@ function ConnectionTable({
           </thead>
           <tbody>
             {connections.length === 0 ? (
-              <tr><td colSpan={7} className="empty-cell">当前没有 {source.toUpperCase()} 连接</td></tr>
+              <tr><td colSpan={9} className="empty-cell">当前没有 {source.toUpperCase()} 连接</td></tr>
             ) : connections.map((connection) => (
               <tr key={connection.id}>
                 <td><span className={`debug-state state-${connection.state}`}>{connection.state}</span></td>
                 <td>{connection.kind || "—"}</td>
                 <td><strong>{targetLabel(connection, siteTags)}</strong><small className="monospace">{connection.id}</small></td>
+                <td><strong>{connection.owner_display_name || connection.owner_username || "—"}</strong><small>{connection.owner_username || (connection.owner_user_id != null ? `用户 #${connection.owner_user_id}` : "系统连接")}</small></td>
                 <td className="monospace">{connection.user}@{connection.host}:{connection.port}</td>
+                <td>{formatDate(connection.started_at)}<small>{duration(connection.started_at)}</small></td>
                 <td>{connection.message || "—"}</td>
                 <td>{formatDate(connection.updated_at || connection.started_at)}</td>
                 <td>

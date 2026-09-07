@@ -26,6 +26,7 @@ import socket
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from time import monotonic
 from typing import Iterator, Optional
 from uuid import uuid4
@@ -56,6 +57,8 @@ class PooledSftpConnection:
     client: Optional[paramiko.SSHClient] = None
     last_used: float = 0
     close_requested: bool = False
+    started_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
 
     def close(self) -> None:
         if self.client is not None:
@@ -73,8 +76,10 @@ class PooledSftpConnection:
 
         if self.client is None:
             self.client = open_ssh_client(vm, jump_vm=jump_vm)
+            self.started_at = datetime.now(timezone.utc)
 
         self.last_used = monotonic()
+        self.updated_at = datetime.now(timezone.utc)
         return self.client
 
     def open_sftp(
@@ -163,6 +168,7 @@ def _release_connection(
     should_close = False
     try:
         connection.last_used = monotonic()
+        connection.updated_at = datetime.now(timezone.utc)
         with _pool_lock:
             if connection.close_requested and _connections.get(key) is connection:
                 _connections.pop(key, None)
@@ -246,15 +252,28 @@ def close_sftp_pool() -> None:
 
 
 def close_idle_sftp_pool_connections() -> int:
-    now = monotonic()
-    max_idle_seconds = load_ssh_config().sftp_pool_idle_seconds
+    max_idle_seconds = load_ssh_config().ssh_page_idle_timeout_seconds
+    closed = 0
     with _pool_lock:
-        keys = [
-            key
-            for key, connection in _connections.items()
-            if connection.last_used and now - connection.last_used >= max_idle_seconds
-        ]
-    return sum(1 for key in keys if _close_sftp_pool_key(key))
+        items = list(_connections.items())
+    for key, connection in items:
+        with _pool_lock:
+            connection_lock = _connection_locks.get(key)
+        if connection_lock is None or not connection_lock.acquire(blocking=False):
+            continue
+        try:
+            with _pool_lock:
+                if (_connections.get(key) is not connection
+                    or not connection.last_used
+                    or monotonic() - connection.last_used < max_idle_seconds):
+                    continue
+                _connections.pop(key, None)
+                _connection_locks.pop(key, None)
+            connection.close()
+            closed += 1
+        finally:
+            connection_lock.release()
+    return closed
 
 
 def list_sftp_pool_connections() -> list[dict[str, object]]:
@@ -286,8 +305,9 @@ def list_sftp_pool_connections() -> list[dict[str, object]]:
                 "port": port,
                 "state": "connected" if connected else "idle",
                 "message": f"last used {max(0, int(now - connection.last_used))}s ago" if connection.last_used else "not used yet",
-                "started_at": None,
-                "updated_at": None,
+                "owner_user_id": int(parts[0].split(":")[1]) if parts[0].startswith("user:") and parts[0].split(":")[1].isdigit() else None,
+                "started_at": connection.started_at.isoformat() if connection.started_at else None,
+                "updated_at": connection.updated_at.isoformat() if connection.updated_at else None,
             }
         )
     return result
