@@ -765,9 +765,6 @@ select {
 }
 
 .table-action-button {
-  font-size: 9px;
-  min-height: 26px;
-  padding: 4px 8px;
   white-space: nowrap;
 }
 
@@ -866,6 +863,23 @@ select {
 .table-toolbar span {
   color: var(--muted);
   font-size: 9px;
+}
+
+.service-filter-control {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+}
+
+.service-filter-control > span {
+  color: var(--muted);
+  font-size: inherit;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.service-filter-control select {
+  min-width: 130px;
 }
 
 .table-toolbar {

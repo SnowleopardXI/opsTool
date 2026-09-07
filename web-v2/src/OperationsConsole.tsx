@@ -720,6 +720,9 @@ export function OperationsConsole() {
       () => renameServiceConfig(site, vmName, serviceName, newServiceName, service),
       () => {
         setActionValues((current) => renameServiceActionValueKeys(current, site, vmName, serviceName, newServiceName));
+        setSelection((current) => current.site === site && current.vm === vmName && current.service === serviceName
+          ? { ...current, service: newServiceName }
+          : current);
         setSelectedAction((current) => current?.site === site && current.vm === vmName && current.service === serviceName
           ? { ...current, service: newServiceName }
           : current);
@@ -730,6 +733,9 @@ export function OperationsConsole() {
 
   async function removeService(site: string, vmName: string, serviceName: string) {
     await saveSiteRequest(() => deleteServiceConfig(site, vmName, serviceName));
+    setSelection((current) => current.site === site && current.vm === vmName && current.service === serviceName
+      ? { site, vm: vmName }
+      : current);
   }
 
   async function updateAction(site: string, vmName: string, serviceName: string, actionName: string, action: ActionValue) {
@@ -1133,6 +1139,7 @@ export function OperationsConsole() {
               checking={checking === vmKey(selectedConfig.site, selection.vm as string)}
               canRemote={selectedRemoteAccess}
               selectedAction={selectedAction}
+              serviceFilter={selection.service}
               actionValues={actionValues}
               scripts={data.scripts.scripts}
               shellTarget={shellTarget}
@@ -1140,6 +1147,11 @@ export function OperationsConsole() {
               onTab={changeVmTab}
               onCheck={() => void checkVm(selectedConfig.site, selection.vm as string)}
               onSelectAction={setSelectedAction}
+              onServiceFilter={(serviceName) => setSelection({
+                site: selectedConfig.site,
+                vm: selection.vm as string,
+                ...(serviceName ? { service: serviceName } : {}),
+              })}
               onActionValue={(key, values) => setActionValues((current) => ({ ...current, [key]: values }))}
               onShellTarget={setShellTarget}
               onSaveConfig={saveSite}
@@ -1495,6 +1507,7 @@ interface VmWorkspaceProps {
   checking: boolean;
   canRemote: boolean;
   selectedAction: Required<Pick<Selection, "site" | "vm" | "service" | "action">> | null;
+  serviceFilter?: string;
   actionValues: Record<string, Record<string, string>>;
   scripts: SharedScript[];
   shellTarget: string;
@@ -1502,6 +1515,7 @@ interface VmWorkspaceProps {
   onTab: (tab: VmTab) => void;
   onCheck: () => void;
   onSelectAction: (selection: Required<Pick<Selection, "site" | "vm" | "service" | "action">> | null) => void;
+  onServiceFilter: (service?: string) => void;
   onActionValue: (key: string, values: Record<string, string>) => void;
   onShellTarget: (target: string) => void;
   onSaveConfig: (config: SiteConfig) => Promise<void>;
@@ -1531,12 +1545,17 @@ function VmWorkspace(props: VmWorkspaceProps) {
   const [serviceEditor, setServiceEditor] = useState<ServiceEditorSession | null>(null);
   const {
     user, config, vmName, vm, tab, healthByVm, healthByService, checking, canRemote, selectedAction,
-    actionValues, scripts, shellTarget, saving, onTab, onCheck, onSelectAction, onActionValue, onShellTarget,
+    serviceFilter, actionValues, scripts, shellTarget, saving, onTab, onCheck, onSelectAction, onServiceFilter,
+    onActionValue, onShellTarget,
     onSaveConfig, onSaveAction, onCreateAction, onRenameAction, onDeleteAction,
     onCreateService, onUpdateService, onRenameService, onDeleteService, onDeleteSite, onEditorDirty, theme,
   } = props;
   const summary = summarizeVmHealth(config.site, vmName, vm, healthByVm[vmKey(config.site, vmName)], healthByService);
   const services = Object.entries(vm.services);
+  const activeServiceFilter = serviceFilter && vm.services[serviceFilter] ? serviceFilter : "";
+  const visibleServices = activeServiceFilter
+    ? services.filter(([serviceName]) => serviceName === activeServiceFilter)
+    : services;
   const selectedService = selectedAction ? vm.services[selectedAction.service] : undefined;
   const action = selectedAction && selectedService ? selectedService.actions[selectedAction.action] : undefined;
   const actionValueKey = selectedAction ? actionVariableValuesKey(config.site, vmName, selectedAction.service, selectedAction.action) : "";
@@ -1596,7 +1615,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
     const isSameAction =
       nextSelection?.service === selectedAction?.service &&
       nextSelection?.action === selectedAction?.action;
-    if (isSameAction) return;
+    if (isSameAction) return true;
     if (
       actionDraftDirty &&
       !(await showUiConfirm("当前动作内容有未保存修改，确定放弃吗？", {
@@ -1604,11 +1623,24 @@ function VmWorkspace(props: VmWorkspaceProps) {
         context: selectedActionContext,
       }))
     ) {
-      return;
+      return false;
     }
     setActionDraftDirty(false);
     onEditorDirty(false);
     onSelectAction(nextSelection);
+    return true;
+  }
+
+  async function changeServiceFilter(nextService: string) {
+    if (
+      nextService
+      && selectedAction
+      && selectedAction.service !== nextService
+      && !(await selectActionForDrawer(null))
+    ) {
+      return;
+    }
+    onServiceFilter(nextService || undefined);
   }
 
   function updateServiceDraft(values: Partial<ServiceEditorDraft>) {
@@ -1866,13 +1898,23 @@ function VmWorkspace(props: VmWorkspaceProps) {
           <section className="panel">
             <div className="panel-heading">
               <div><h3>服务</h3><p>服务状态只来自已配置的健康检查；操作只来自服务 actions。</p></div>
-              <div className="button-row"><span>{services.length} 个服务</span>{user.is_dev && <button className="button primary-soft" type="button" disabled={saving} onClick={() => setServiceEditor({ originalName: null, draft: createServiceEditorDraft(), error: "" })}>新建服务</button>}</div>
+              <div className="button-row">
+                <label className="service-filter-control">
+                  <span>服务筛选</span>
+                  <select value={activeServiceFilter} onChange={(event) => void changeServiceFilter(event.target.value)}>
+                    <option value="">全部服务</option>
+                    {services.map(([serviceName]) => <option value={serviceName} key={serviceName}>{serviceName}</option>)}
+                  </select>
+                </label>
+                <span>显示 {visibleServices.length} / {services.length}</span>
+                {user.is_dev && <button className="button primary-soft" type="button" disabled={saving} onClick={() => setServiceEditor({ originalName: null, draft: createServiceEditorDraft(), error: "" })}>新建服务</button>}
+              </div>
             </div>
             <div className="table-wrap">
               <table>
                 <thead><tr><th>服务</th><th>状态</th><th>权限</th><th>工作目录</th><th>动作</th><th>Shell</th>{user.is_dev && <th>管理</th>}</tr></thead>
                 <tbody>
-                  {services.length === 0 ? <tr><td colSpan={user.is_dev ? 7 : 6} className="empty-cell">该 VM 未配置服务</td></tr> : services.map(([serviceName, service]) => {
+                  {services.length === 0 ? <tr><td colSpan={user.is_dev ? 7 : 6} className="empty-cell">该 VM 未配置服务</td></tr> : visibleServices.map(([serviceName, service]) => {
                     const health = healthByService[serviceKey(config.site, vmName, serviceName)];
                     const status = service.health_check ? health?.status ?? "unknown" : "unknown";
                     return <tr key={serviceName}>
