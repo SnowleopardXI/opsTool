@@ -1,0 +1,16 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>完整页面超长文本布局回归</title></head><body><div id="root"></div><script type="module">
+// Local-only fixture: exercise the real app without a remote host or credentials.
+let seed=39;
+function randomText(length) { let result=''; for(let i=0;i<length;i++){seed=(Math.imul(seed,1664525)+1013904223)>>>0;result+=String.fromCharCode(33+seed%90);}return result; }
+const text=Array.from({length:30000},(_,i)=>`${i}: ${randomText(i===100 ? 120000 : 200)}`).join('\n');
+window.fetch=async(url)=>{
+const path=new URL(url,location.href).pathname;
+let data={};
+if(path==='/api/auth/me') data={id:1,dc:'Demo',name:'demo',display_name:'Demo',is_dev:true,is_local_admin:true,all_sites:true,remote_access_all_sites:true,sites:[],remote_access_sites:[]};
+if(path==='/api/configs/console-state') data={combined:{configs:{Demo:{site:'Demo',tag:'Test',vms:{'Demo VM':{ip:'127.0.0.1',user:'demo',port:22,services:{demo:{location:'/demo',use_sudo:true,actions:{}}}}}}},scripts:{scripts:[]}},action_variable_values:[]};
+if(path==='/api/sftp/list') data=Array.from({length:1000},(_,i)=>({name:`random-${i}.txt`,path:`/demo/random-${i}.txt`,is_dir:false,size:text.length,modified_at:0}));
+if(path==='/api/remote-file/read') data={path:'/demo/random-0.txt',content:text};
+return new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
+};
+await import('/web-v2/src/main.tsx');
+</script></body></html>
