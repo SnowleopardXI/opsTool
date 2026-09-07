@@ -3350,9 +3350,6 @@ table,
 .files-workspace > .vm-header p {
   font-size: 8px;
 }
-.files-workspace > .vm-header .eyebrow {
-  font-size: 6px;
-}
 .files-workspace > .vm-header .button {
   font-size: 9px;
   min-height: 27px;

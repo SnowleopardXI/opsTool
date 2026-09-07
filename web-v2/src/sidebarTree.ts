@@ -44,9 +44,8 @@ export function buildSidebarTree(configs: Record<string, SiteConfig>, search = "
             const serviceValues = [...vmValues, serviceName, service.location];
             const serviceMatches = vmMatches || matchesFuzzySearch(serviceValues, query);
             const actions = Object.keys(service.actions)
-              .sort((left, right) => left.localeCompare(right))
-              .filter((actionName) => serviceMatches || matchesFuzzySearch([...serviceValues, actionName], query));
-            return serviceMatches || actions.length > 0 ? [{ name: serviceName, service, actions }] : [];
+              .sort((left, right) => left.localeCompare(right));
+            return serviceMatches ? [{ name: serviceName, service, actions }] : [];
           });
         return vmMatches || services.length > 0 ? [{ name: vmName, vm, services }] : [];
       });
