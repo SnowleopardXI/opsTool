@@ -8,7 +8,6 @@ import {
   type SshSessionPolicy,
 } from "./shared/api";
 import { showUiConfirm } from "./dialogs";
-import { fixedContext } from "./resourceContext";
 
 type SessionState = "preparing" | "connecting" | "connected" | "disconnected" | "failed";
 
@@ -32,6 +31,7 @@ interface ConsoleSession {
   socketFactory?: () => WebSocket;
   resizeObserver: ResizeObserver;
   reconnectable: boolean;
+  unfocusedSince: number | null;
 }
 
 export interface ConsoleSessionController {
@@ -44,7 +44,6 @@ let consoleWindow: Window | null = null;
 let activeSessionId = "";
 let idleTimer: number | null = null;
 let idlePromptOpen = false;
-let unfocusedSince: number | null = null;
 let sshSessionPolicy: SshSessionPolicy = {
   idle_timeout_seconds: 600,
   prompt_timeout_seconds: 60,
@@ -62,11 +61,9 @@ function sessionId(key: string, unique: boolean) {
   return unique ? `${key}::${Date.now()}::${Math.random().toString(36).slice(2, 7)}` : key;
 }
 
-function hasActiveConnections() {
-  return [...sessions.values()].some((session) =>
-    session.socket?.readyState === WebSocket.OPEN
-    || session.socket?.readyState === WebSocket.CONNECTING,
-  );
+function isConnectionActive(session: ConsoleSession) {
+  return session.socket?.readyState === WebSocket.OPEN
+    || session.socket?.readyState === WebSocket.CONNECTING;
 }
 
 function clearIdleTimer() {
@@ -78,53 +75,45 @@ function clearIdleTimer() {
 function scheduleIdleCheck() {
   clearIdleTimer();
   const popup = consoleWindow;
-  if (
-    idlePromptOpen
-    || !popup
-    || popup.closed
-    || !hasActiveConnections()
-  ) return;
-  if (popup.document.hasFocus()) {
-    unfocusedSince = null;
-    return;
+  if (idlePromptOpen || !popup || popup.closed) return;
+  const deadlines = [...sessions.values()]
+    .filter((session) => isConnectionActive(session) && session.unfocusedSince !== null)
+    .map((session) => session.unfocusedSince! + sshSessionPolicy.idle_timeout_seconds * 1000);
+  if (!deadlines.length) return;
+  idleTimer = window.setTimeout(() => void promptForIdleConnections(),
+    Math.max(0, Math.min(...deadlines) - Date.now()));
+}
+
+function updateSessionFocus(focused: boolean) {
+  // A dialog gaining window focus must not reset any session's idle clock.
+  if (idlePromptOpen) return;
+  for (const session of sessions.values()) {
+    if (focused && session.id === activeSessionId) session.unfocusedSince = null;
+    else session.unfocusedSince ??= Date.now();
   }
-  unfocusedSince ??= Date.now();
-  const idleMilliseconds = sshSessionPolicy.idle_timeout_seconds * 1000;
-  const remaining = Math.max(0, idleMilliseconds - (Date.now() - unfocusedSince));
-  idleTimer = window.setTimeout(() => void promptForIdleConnections(), remaining);
-}
-
-function handleConsoleFocus() {
-  if (idlePromptOpen) return;
-  unfocusedSince = null;
-  clearIdleTimer();
-}
-
-function handleConsoleBlur() {
-  if (idlePromptOpen) return;
-  unfocusedSince = Date.now();
   scheduleIdleCheck();
 }
 
-function disconnectLocalSessionsForIdle() {
-  for (const session of sessions.values()) {
-    const socket = session.socket;
-    if (
-      socket?.readyState !== WebSocket.OPEN
-      && socket?.readyState !== WebSocket.CONNECTING
-    ) continue;
-    if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: "force_stop" }));
-    }
-    if (socket?.readyState === WebSocket.OPEN || socket?.readyState === WebSocket.CONNECTING) {
-      socket.close();
-    }
-    session.terminal.writeln("\r\n\x1b[33m[system] disconnected because the terminal workspace was idle\x1b[0m");
-    session.state = "disconnected";
-    updateSessionChrome(session);
+function handleConsoleFocus() {
+  updateSessionFocus(true);
+}
+
+function handleConsoleBlur() {
+  updateSessionFocus(false);
+}
+
+function disconnectSessionForIdle(session: ConsoleSession) {
+  const socket = session.socket;
+  if (!isConnectionActive(session)) return;
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: "force_stop" }));
   }
+  socket?.close();
+  session.socket = null;
+  session.terminal.writeln("\r\n\x1b[33m[system] disconnected because this SSH session was idle\x1b[0m");
+  session.state = "disconnected";
+  updateSessionChrome(session);
   renderTabs();
-  clearIdleTimer();
 }
 
 function requestAllUserSshConnectionsClose() {
@@ -139,69 +128,47 @@ function requestAllUserSshConnectionsClose() {
   return closeCurrentUserSshConnections();
 }
 
-async function terminateIdleConnections() {
-  try {
-    await requestAllUserSshConnectionsClose();
-  } catch (error) {
-    console.warn("Failed to close every SSH connection for the current user.", error);
-    for (const session of sessions.values()) {
-      if (
-        session.socket?.readyState === WebSocket.OPEN
-        || session.socket?.readyState === WebSocket.CONNECTING
-      ) {
-        session.terminal.writeln(
-          "\r\n\x1b[31m[warning] server-wide SSH cleanup could not be confirmed; local connections will be closed\x1b[0m",
-        );
-      }
-    }
-  } finally {
-    disconnectLocalSessionsForIdle();
-  }
-}
-
 async function promptForIdleConnections() {
   const popup = consoleWindow;
-  if (idlePromptOpen || !popup || popup.closed || !hasActiveConnections()) return;
+  if (idlePromptOpen || !popup || popup.closed) return;
+  const session = [...sessions.values()]
+    .filter((candidate) => isConnectionActive(candidate) && candidate.unfocusedSince !== null
+      && Date.now() - candidate.unfocusedSince >= sshSessionPolicy.idle_timeout_seconds * 1000)
+    .sort((a, b) => a.unfocusedSince! - b.unfocusedSince!)[0];
+  if (!session) { scheduleIdleCheck(); return; }
+  const socket = session.socket;
   clearIdleTimer();
   idlePromptOpen = true;
   let shouldContinue = false;
-  const activeSessions = [...sessions.values()].filter((session) =>
-    session.socket?.readyState === WebSocket.OPEN
-    || session.socket?.readyState === WebSocket.CONNECTING,
-  );
-  const activeContexts = [...new Set(activeSessions.map((session) => session.context))];
-  const selectedContext = sessions.get(activeSessionId)?.context || activeContexts[0]
-    || fixedContext("SSH 终端", "连接：当前用户全部连接");
-  const connectionList = activeContexts.length > 0
-    ? `\n\nActive connection paths:\n${activeContexts.map((context) => `- ${context}`).join("\n")}`
-    : "";
   try {
     shouldContinue = await showUiConfirm(
-      `The SSH terminal window has not been focused for ${sshSessionPolicy.idle_timeout_seconds} seconds.${connectionList}\n\nDo you want to keep using your SSH connections?`,
+      `SSH 会话「${session.title}」已连续 ${sshSessionPolicy.idle_timeout_seconds} 秒未获得焦点。是否继续使用此连接？`,
       {
-        title: "SSH session idle",
-        context: selectedContext,
-        confirmLabel: "Continue using SSH",
+        title: `SSH 会话空闲：${session.title}`,
+        context: session.context,
+        confirmLabel: "继续使用此 SSH",
         responseTimeoutSeconds: sshSessionPolicy.prompt_timeout_seconds,
-        responseTimeoutLabel: "Click “Continue using SSH” to keep the connections. Automatic disconnect in",
+        responseTimeoutLabel: "未确认将仅断开此 SSH 连接，剩余",
         requireExplicitConfirmation: true,
         targetWindow: popup,
       },
     );
   } catch (error) {
     console.warn("Failed to show the SSH idle confirmation.", error);
-    await terminateIdleConnections();
-    return;
   } finally {
-    idlePromptOpen = false;
+    if (consoleWindow === popup) idlePromptOpen = false;
   }
   if (popup.closed || consoleWindow !== popup) return;
-  if (shouldContinue) {
-    unfocusedSince = popup.document.hasFocus() ? null : Date.now();
-    scheduleIdleCheck();
-    return;
+  // An old prompt must never disconnect a replacement connection.
+  if (sessions.get(session.id) === session && session.socket === socket) {
+    if (shouldContinue) {
+      session.unfocusedSince = session.id === activeSessionId && popup.document.hasFocus()
+        ? null : Date.now();
+    } else {
+      disconnectSessionForIdle(session);
+    }
   }
-  await terminateIdleConnections();
+  scheduleIdleCheck();
 }
 
 async function refreshSshSessionPolicy() {
@@ -338,7 +305,6 @@ function resetClosedWindow() {
   sessions.clear();
   consoleWindow = null;
   activeSessionId = "";
-  unfocusedSince = null;
 }
 
 function ensureConsoleWindow(reservedWindow?: Window) {
@@ -378,7 +344,6 @@ function ensureConsoleWindow(reservedWindow?: Window) {
   </body>
 </html>`);
   popup.document.close();
-  unfocusedSince = popup.document.hasFocus() ? null : Date.now();
   installFocusTracking(popup);
   let closing = false;
   const closeWorkspaceConnections = () => {
@@ -474,6 +439,7 @@ function activateSession(id: string) {
   session.fitAddon.fit();
   session.terminal.focus();
   consoleWindow.focus();
+  updateSessionFocus(consoleWindow.document.hasFocus());
 }
 
 function closeSession(id: string) {
@@ -568,6 +534,8 @@ function connectSession(session: ConsoleSession) {
   }
 
   session.socket = socket;
+  session.unfocusedSince = session.id === activeSessionId && consoleWindow?.document.hasFocus()
+    ? null : Date.now();
   scheduleIdleCheck();
   socket.onopen = () => {
     session.state = "connected";
@@ -578,7 +546,7 @@ function connectSession(session: ConsoleSession) {
       rows: session.terminal.rows,
     }));
     session.terminal.writeln("\x1b[32m[system] connected\x1b[0m");
-    session.terminal.focus();
+    if (session.id === activeSessionId) session.terminal.focus();
     updateSessionChrome(session);
     renderTabs();
   };
@@ -690,6 +658,7 @@ export function openConsoleSession(
     socket: null,
     resizeObserver,
     reconnectable: Boolean(options.reconnectable),
+    unfocusedSince: Date.now(),
   };
   sessions.set(id, session);
   activeSessionId = id;
@@ -748,7 +717,6 @@ export function closeConsoleWorkspace() {
   activeSessionId = "";
   clearIdleTimer();
   idlePromptOpen = false;
-  unfocusedSince = null;
   for (const session of sessions.values()) {
     if (session.socket?.readyState === WebSocket.OPEN) {
       session.socket.send(JSON.stringify({ type: "force_stop" }));

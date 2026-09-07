@@ -5,8 +5,8 @@
 - 通过 Python 后端建立 SSH/SFTP 连接并执行动作。
 - 在浏览器里实时查看执行输出、编辑远程文本文件、上传/下载文件。
 
-面向系统使用者的设计理念、对象与权限层级、页面关系和典型操作流程，请参阅
-[《Ops Tool 系统介绍与用户操作指南》](docs/系统介绍与用户操作指南.md)。
+从登录开始，按编号框选截图认识页面元素和操作流程，请参阅
+[《Ops Tool 图解使用手册》](docs/系统介绍与用户操作指南.md)，或打开可放大图片的[网页版手册](docs/使用手册.html)。设计理念和权限说明保留在手册附录。
 
 数据模型、Inline/Shared Script、变量渲染、执行链路和扩展检查项，请参阅
 [《Ops Tool 二次开发指南》](docs/二次开发指南.md)。
@@ -200,8 +200,8 @@ SSH 与 SFTP 的连接、认证、通道和 I/O 时长由 `configs/ssh.json` 控
 ```
 
 所有 timeout 字段单位均为秒；`keepalive_seconds` 设为 `0` 可关闭 SSH keepalive。
-终端页面连续 `ssh_page_idle_timeout_seconds` 秒没有键盘、点击或滚轮操作时，会显示继续使用确认；
-在 `ssh_page_idle_prompt_timeout_seconds` 秒内未确认继续，将终止该登录用户的全部动作和 Shell SSH 连接。
+每个 SSH 会话独立按焦点计时：切换到其他终端标签或离开终端窗口，连续 `ssh_page_idle_timeout_seconds` 秒未获得焦点时，会显示该会话的继续使用确认；
+在 `ssh_page_idle_prompt_timeout_seconds` 秒内未确认继续，将仅终止提示对应的 SSH 连接，其他会话不受影响。多个会话超时会依次提示。
 离开或关闭文件管理页面时，会关闭该登录用户在所有浏览器会话中持有的全部 SFTP 池连接。
 
 ## 5.4 启动服务

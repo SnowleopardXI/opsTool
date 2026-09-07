@@ -8,6 +8,49 @@ from server import audit
 from tests.factories import make_user
 
 
+class AsyncContext:
+    def __init__(self, value, events: list[str], label: str) -> None:
+        self.value = value
+        self.events = events
+        self.label = label
+
+    async def __aenter__(self):
+        self.events.append(f"{self.label}:enter")
+        return self.value
+
+    async def __aexit__(self, exc_type, exc, traceback) -> bool:
+        self.events.append(f"{self.label}:exit")
+        return False
+
+
+class FakeConnection:
+    def __init__(self) -> None:
+        self.events: list[str] = []
+        self.calls: list[tuple[str, tuple[object, ...]]] = []
+
+    def transaction(self) -> AsyncContext:
+        return AsyncContext(self, self.events, "transaction")
+
+    async def execute(self, query: str, *args: object) -> None:
+        self.calls.append((" ".join(query.split()), args))
+
+    async def executemany(self, query: str, args: list[tuple[object, ...]]) -> None:
+        self.calls.append((" ".join(query.split()), tuple(args)))
+
+
+class FakePool:
+    def __init__(self) -> None:
+        self.connection = FakeConnection()
+        self.events: list[str] = []
+        self.direct_calls: list[tuple[str, tuple[object, ...]]] = []
+
+    def acquire(self) -> AsyncContext:
+        return AsyncContext(self.connection, self.events, "acquire")
+
+    async def execute(self, query: str, *args: object) -> None:
+        self.direct_calls.append((" ".join(query.split()), args))
+
+
 class AuditTests(unittest.TestCase):
     def test_site_and_remote_access_are_case_insensitive(self) -> None:
         user = make_user(
@@ -59,6 +102,43 @@ class AuditTests(unittest.TestCase):
         first = audit._token_hash("token")
         self.assertEqual(first, audit._token_hash("token"))
         self.assertNotEqual(first, "token")
+
+
+class AuditResourceReferenceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_whole_config_cleanup_uses_one_transaction_and_casefolded_site(self) -> None:
+        pool = FakePool()
+        with patch.object(audit, "_pool", pool):
+            await audit.delete_config_resource_references(
+                "Lab",
+                ["vm-old"],
+                [("vm1", "service-old")],
+                [("vm1", "api", "action-old")],
+            )
+
+        self.assertEqual(pool.events, ["acquire:enter", "acquire:exit"])
+        self.assertEqual(pool.connection.events, ["transaction:enter", "transaction:exit"])
+        self.assertEqual(len(pool.connection.calls), 3)
+        self.assertEqual(pool.connection.calls[0][1], ("lab", ["vm-old"]))
+        self.assertEqual(pool.connection.calls[1][1], (("lab", "vm1", "service-old"),))
+        self.assertEqual(pool.connection.calls[2][1], (("lab", "vm1", "api", "action-old"),))
+
+    async def test_empty_whole_config_cleanup_does_not_require_database(self) -> None:
+        with patch.object(audit, "_require_pool", side_effect=AssertionError("database should not be used")):
+            await audit.delete_config_resource_references("lab", [], [], [])
+
+    async def test_action_rename_removes_collision_before_update_in_one_transaction(self) -> None:
+        pool = FakePool()
+        with patch.object(audit, "_pool", pool):
+            await audit.rename_action_references("Lab", "vm1", "api", "start", "restart")
+
+        self.assertEqual(pool.connection.events, ["transaction:enter", "transaction:exit"])
+        self.assertEqual(len(pool.connection.calls), 2)
+        delete_query, delete_args = pool.connection.calls[0]
+        update_query, update_args = pool.connection.calls[1]
+        self.assertTrue(delete_query.startswith("DELETE FROM maintain_tool_user_action_variable_values"))
+        self.assertEqual(delete_args, ("lab", "vm1", "api", "restart"))
+        self.assertTrue(update_query.startswith("UPDATE maintain_tool_user_action_variable_values"))
+        self.assertEqual(update_args, ("lab", "vm1", "api", "start", "restart"))
 
 
 if __name__ == "__main__":

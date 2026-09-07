@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
@@ -42,6 +43,30 @@ class ResourceConfigApiTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(error.exception.status_code, 409)
         self.assertEqual(config_store.load_config("lab"), original)
+
+    async def test_concurrent_vm_creates_keep_both_updates(self) -> None:
+        await asyncio.gather(
+            main.create_vm_config("lab", "vm2", make_vm(ip="10.0.0.2"), make_request()),
+            main.create_vm_config("lab", "vm3", make_vm(ip="10.0.0.3"), make_request()),
+        )
+
+        saved = config_store.load_config("lab")
+        self.assertEqual(saved.vms["vm2"].ip, "10.0.0.2")
+        self.assertEqual(saved.vms["vm3"].ip, "10.0.0.3")
+
+    async def test_concurrent_duplicate_vm_create_has_one_winner(self) -> None:
+        results = await asyncio.gather(
+            main.create_vm_config("lab", "vm2", make_vm(ip="10.0.0.2"), make_request()),
+            main.create_vm_config("lab", "vm2", make_vm(ip="10.0.0.3"), make_request()),
+            return_exceptions=True,
+        )
+
+        failures = [result for result in results if isinstance(result, HTTPException)]
+        successes = [result for result in results if isinstance(result, SiteConfig)]
+        self.assertEqual(len(successes), 1)
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(failures[0].status_code, 409)
+        self.assertIn(config_store.load_config("lab").vms["vm2"].ip, {"10.0.0.2", "10.0.0.3"})
 
     async def test_site_tag_can_be_updated_without_replacing_resources(self) -> None:
         saved = await main.update_site_tag("lab", SiteTagUpdateRequest(tag=" Production "), make_request())
