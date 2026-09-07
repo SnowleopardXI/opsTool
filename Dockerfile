@@ -3,12 +3,12 @@ FROM node:20-bookworm-slim AS frontend-builder
 WORKDIR /app
 
 # Install frontend dependencies and build static assets.
-COPY package.json ./
+COPY package.json package-lock.json ./
 COPY tsconfig.json ./
 COPY vite.config.ts ./
 COPY index.html ./
-COPY web ./web
-RUN npm install && npm run build:web
+COPY web-v2 ./web-v2
+RUN npm ci && npm run build:web
 
 FROM python:3.13-slim AS runtime
 

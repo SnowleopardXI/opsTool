@@ -1556,7 +1556,8 @@ label {
 
 .file-browser,
 .file-editor-panel {
-  height: max(320px, calc(100dvh - 210px));
+  height: 100%;
+  min-height: 0;
   min-width: 0;
 }
 
@@ -3281,4 +3282,50 @@ table,
     gap: 5px;
     grid-template-columns: 1fr;
   }
+}
+
+/* Allocate the file panes from the actual space below the header and tabs. */
+.workspace-content.files-workspace {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-width: 0;
+  max-width: none;
+  padding-bottom: 16px;
+}
+.files-workspace > .vm-header,
+.files-workspace > .vm-tabs {
+  flex: 0 0 auto;
+}
+.files-workspace > .file-manager {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+  grid-template-rows: minmax(0, 1fr);
+}
+.file-browser > :not(.file-tree-scroll),
+.file-editor-panel > :not(.file-editor) {
+  flex-shrink: 0;
+}
+@media (max-width: 900px) {
+  body { overflow: hidden; }
+  .console-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 25dvh) minmax(0, 1fr);
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .sidebar { height: 100%; min-height: 0; overflow: auto; }
+  .main-area { display: flex; min-height: 0; overflow: hidden; }
+  .workspace-content { min-width: 0; overflow: auto; }
+  .files-workspace > .file-manager {
+    grid-template-rows: minmax(0, 1fr) minmax(0, 2fr);
+  }
+  .files-workspace > .file-manager.tree-collapsed {
+    grid-template-rows: 46px minmax(0, 1fr);
+  }
+  .file-browser, .file-editor-panel { height: 100%; min-height: 0; }
+  .file-browser { overflow: auto; }
 }

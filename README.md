@@ -36,7 +36,7 @@ HTTP、WebSocket、远程退出码和常见故障原因，请参阅
 - **SFTP 文件管理**：目录浏览、上传、下载、重命名、删除（空目录或文件）
 - **连接调试**：查看并手动关闭 SSH/SFTP 连接（Debug 面板）
 - **版本信息**：显示前后端 hash 与构建时间
-- **AD 登录与审计**：通过外部 AD API 校验账号，使用 PostgreSQL 保存用户、会话摘要和操作日志
+- **AD 登录与审计**：通过外部 AD API 校验账号，使用 PostgreSQL 或 SQLite 保存用户、会话摘要和操作日志
 
 ---
 
@@ -45,7 +45,7 @@ HTTP、WebSocket、远程退出码和常见故障原因，请参阅
 ### 后端
 - Python + FastAPI
 - Paramiko（SSH/SFTP）
-- PostgreSQL + asyncpg（用户、会话和审计日志）
+- PostgreSQL + asyncpg，或 SQLite（用户、会话和审计日志）
 - HTTPX（调用外部 AD 认证 API）
 - Uvicorn（服务运行）
 
@@ -111,7 +111,12 @@ npm install
 npm run build:web
 ```
 
-## 5.3 配置认证与 PostgreSQL
+## 5.3 配置认证与数据库
+
+默认使用 PostgreSQL，原部署配置保持兼容。单机也可选择 SQLite，详见 [数据库切换部署](docs/数据库切换部署.md)。
+通过 `MAINTAIN_TOOL_DB_BACKEND=postgres|sqlite` 选择后重启服务；数据不会自动跨库迁移。
+
+### PostgreSQL 配置
 
 服务启动时会自动创建用户、用户组、组站点、会话和操作日志相关表。运行数据库账号需要当前
 schema 的建表和读写权限。
@@ -168,9 +173,9 @@ export MAINTAIN_TOOL_SESSION_COOKIE_SECURE='true'
 export MAINTAIN_TOOL_ALLOWED_ORIGINS='https://ops.example.com'
 ```
 
-`local` 域由 PostgreSQL 中的密码哈希完成认证。其他域登录时，后端向 AD API 发送
+`local` 域由所选数据库中的密码哈希完成认证。其他域登录时，后端向 AD API 发送
 表单字段 `dc`、`name`、`pwd` 和固定值 `action=auth`；只有已由 local 管理员添加且
-启用的 AD 用户才能登录。PostgreSQL 不保存 AD 密码或 AD API 返回的令牌。
+启用的 AD 用户才能登录。数据库不保存 AD 密码或 AD API 返回的令牌。
 
 ### SSH/SFTP 时长配置
 

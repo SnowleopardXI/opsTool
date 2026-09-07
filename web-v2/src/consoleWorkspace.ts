@@ -216,10 +216,10 @@ function popupStyles() {
     body { background: #0d1017; overflow: hidden; }
     button { color: inherit; font: inherit; }
     button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-    .console-app { display: grid; grid-template-rows: 54px 42px minmax(0, 1fr); height: 100%; }
+    .console-app { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 42px minmax(0, 1fr); height: 100dvh; min-width: 0; overflow: hidden; }
     .console-header {
       align-items: center; background: #171b25; border-bottom: 1px solid var(--border);
-      display: flex; justify-content: space-between; padding: 0 16px;
+      display: flex; justify-content: space-between; padding: 8px 16px; min-height: 54px; gap: 8px; flex-wrap: wrap;
     }
     .console-brand { align-items: center; display: flex; gap: 10px; }
     .console-mark {
@@ -251,17 +251,17 @@ function popupStyles() {
       background: transparent; border: 0; color: #7f8796; cursor: pointer; font-size: 16px; padding: 6px 8px;
     }
     .console-tab-close:hover { color: var(--danger); }
-    .console-stack { min-height: 0; position: relative; }
-    .session-panel { display: grid; grid-template-rows: 48px minmax(0, 1fr); height: 100%; }
+    .console-stack { min-height: 0; min-width: 0; overflow: hidden; position: relative; }
+    .session-panel { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
     .session-panel[hidden] { display: none; }
     .session-toolbar {
       align-items: center; background: var(--panel); border-bottom: 1px solid var(--border);
-      display: flex; justify-content: space-between; padding: 7px 12px;
+      display: flex; justify-content: space-between; padding: 7px 12px; min-height: 48px; gap: 8px; flex-wrap: wrap;
     }
     .session-context { display: grid; gap: 2px; min-width: 0; }
     .session-context strong { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .session-context small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .session-actions { align-items: center; display: flex; gap: 6px; }
+    .session-actions { align-items: center; display: flex; flex-wrap: wrap; gap: 6px; }
     .state {
       border: 1px solid #4a5160; border-radius: 999px; color: #aeb6c4; font-size: 11px;
       font-weight: 700; padding: 3px 7px;
@@ -277,7 +277,7 @@ function popupStyles() {
     .tool-button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
     .tool-button.danger { color: var(--danger); }
     .tool-button:disabled { cursor: not-allowed; opacity: .45; }
-    .terminal-host { min-height: 0; padding: 9px; }
+    .terminal-host { min-height: 0; min-width: 0; overflow: hidden; padding: 9px; }
     .terminal-host .xterm { height: 100%; }
     .empty-console {
       align-items: center; color: var(--muted); display: flex; font-size: 12px;

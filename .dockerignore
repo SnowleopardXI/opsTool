@@ -20,3 +20,5 @@ README.md
 grafana
 skills
 scripts
+configs/sqlite.json
+data

@@ -30,7 +30,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, List
 
-from .models import AdApiConfig, ConfigSummary, PostgresConfig, ScriptsConfig, SiteConfig, SshRuntimeConfig
+from .models import SQLiteConfig, AdApiConfig, ConfigSummary, PostgresConfig, ScriptsConfig, SiteConfig, SshRuntimeConfig
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -310,3 +310,10 @@ def delete_config(site: str) -> None:
     if not path.exists():
         raise FileNotFoundError(f"config for site '{site}' does not exist")
     path.unlink()
+
+
+def load_sqlite_config() -> SQLiteConfig:
+    path = CONFIG_DIR / "sqlite.json"
+    if not path.exists():
+        raise FileNotFoundError(f"SQLite config does not exist: {path}. Copy sqlite.example.json to sqlite.json.")
+    return SQLiteConfig.model_validate_json(path.read_text(encoding="utf-8"))

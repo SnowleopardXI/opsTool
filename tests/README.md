@@ -6,6 +6,7 @@ The suite keeps external PostgreSQL, Active Directory, SSH, and SFTP systems at 
 | --- | --- | --- |
 | Data models and validation | `server/models.py` | `test_models.py` |
 | Site, script, AD, SSH, and PostgreSQL configuration storage | `server/config_store.py` | `test_config_store.py` |
+| Real SQLite persistence, sessions, permissions, rollback and concurrent writes | `server/sqlite_storage.py`, `server/audit.py` | `test_sqlite_storage.py` |
 | Authentication, sessions, groups, access rules, and audit helpers | `server/audit.py` | `test_audit.py` |
 | API authentication, authorization, redaction, cookies, site canonicalization, and middleware | `server/api/**` | `test_api.py` |
 | Application health, OpenAPI security, and WebSocket origin checks | `server/main.py` | `test_main.py` |

@@ -68,6 +68,13 @@ class SshRuntimeConfig(BaseModel):
     allow_private_key_export: bool = False
 
 
+class SQLiteConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(default="data/maintain-tool.sqlite3", min_length=1)
+    local_admin: LocalAdminConfig
+
+
 class PostgresConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

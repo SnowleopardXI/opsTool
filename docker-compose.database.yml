@@ -1,0 +1,14 @@
+# Build the current source; choose postgres (default) or sqlite at startup.
+services:
+  maintain-tool:
+    build: .
+    image: maintain-tool:local
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      MAINTAIN_TOOL_DB_BACKEND: ${MAINTAIN_TOOL_DB_BACKEND:-postgres}
+    volumes:
+      - ./configs:/app/configs
+      - ./logs:/app/logs
+      - ./data:/app/data

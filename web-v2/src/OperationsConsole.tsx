@@ -1080,7 +1080,7 @@ export function OperationsConsole() {
           </div>
         </header>
         {error && <div className="global-error"><span>{error}</span><button type="button" onClick={() => setError("")}>×</button></div>}
-        <div className="workspace-content">
+        <div className={`workspace-content${workspace === "vm" && vmTab === "files" ? " files-workspace" : ""}`}>
           {workspace === "dashboard" && (
             <Dashboard
               rows={filteredRows}

@@ -8,12 +8,13 @@ import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 import asyncpg
 import httpx
 
 from . import config_store
+from .sqlite_storage import SQLitePool
 from .operation_logging import log_operation
 
 AD_AUTH_URL_ENV = "MAINTAIN_TOOL_AD_AUTH_URL"
@@ -93,7 +94,7 @@ class AuditTarget:
     ssh_port: Optional[int] = None
 
 
-_pool: Optional[asyncpg.Pool] = None
+_pool: Optional[Union[asyncpg.Pool, SQLitePool]] = None
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -146,9 +147,9 @@ def session_ttl_seconds() -> int:
     return _env_int(SESSION_TTL_ENV, 12, 1) * 60 * 60
 
 
-def _require_pool() -> asyncpg.Pool:
+def _require_pool() -> Union[asyncpg.Pool, SQLitePool]:
     if _pool is None:
-        raise RuntimeError("PostgreSQL audit storage is not initialized.")
+        raise RuntimeError("Audit storage is not initialized.")
     return _pool
 
 
@@ -184,7 +185,7 @@ def _verify_password(password: str, stored_hash: str) -> bool:
 def _validate_bootstrap_password(password: str) -> None:
     if len(password) < 8 or password in {"change-me", "replace-with-a-strong-password"}:
         raise RuntimeError(
-            "PostgreSQL local_admin.password must be replaced with a password of at least 8 characters "
+            "local_admin.password must be replaced with a password of at least 8 characters "
             "before the first startup."
         )
 
@@ -199,24 +200,39 @@ def _load_sql(filename: str) -> str:
 
 async def _execute_sql_files(connection: asyncpg.Connection, *filenames: str) -> None:
     for filename in filenames:
-        await connection.execute(_load_sql(filename))
+        if isinstance(connection, SQLitePool):
+            await connection.migrate(filename)
+        else:
+            await connection.execute(_load_sql(filename))
 
 
 async def initialize() -> None:
     global _pool
 
-    postgres = config_store.load_postgres_config()
-    pool = await asyncpg.create_pool(
-        host=postgres.host,
-        port=postgres.port,
-        database=postgres.database,
-        user=postgres.user,
-        password=postgres.password,
-        ssl=postgres.ssl,
-        min_size=postgres.min_pool_size,
-        max_size=postgres.max_pool_size,
-        command_timeout=postgres.command_timeout_seconds,
-    )
+    backend = os.getenv("MAINTAIN_TOOL_DB_BACKEND", "postgres").strip().lower()
+    if backend not in {"postgres", "sqlite"}:
+        raise RuntimeError("MAINTAIN_TOOL_DB_BACKEND must be postgres or sqlite.")
+    if backend == "sqlite":
+        sqlite = config_store.load_sqlite_config()
+        local_admin = sqlite.local_admin
+        path = Path(sqlite.path)
+        if not path.is_absolute():
+            path = config_store.ROOT_DIR / path
+        pool = await SQLitePool.open(path)
+    else:
+        postgres = config_store.load_postgres_config()
+        local_admin = postgres.local_admin
+        pool = await asyncpg.create_pool(
+            host=postgres.host,
+            port=postgres.port,
+            database=postgres.database,
+            user=postgres.user,
+            password=postgres.password,
+            ssl=postgres.ssl,
+            min_size=postgres.min_pool_size,
+            max_size=postgres.max_pool_size,
+            command_timeout=postgres.command_timeout_seconds,
+        )
     try:
         async with pool.acquire() as connection:
             async with connection.transaction():
@@ -236,8 +252,8 @@ async def initialize() -> None:
                     """
                 )
                 if existing_admin is None:
-                    _validate_bootstrap_password(postgres.local_admin.password)
-                    password_hash = await asyncio.to_thread(_hash_password, postgres.local_admin.password)
+                    _validate_bootstrap_password(local_admin.password)
+                    password_hash = await asyncio.to_thread(_hash_password, local_admin.password)
                     bootstrap_admin_id = await connection.fetchval(
                         """
                         INSERT INTO maintain_tool_users (
@@ -269,10 +285,10 @@ async def initialize() -> None:
                         RETURNING id
                         """,
                         LOCAL_DOMAIN,
-                        postgres.local_admin.username,
+                        local_admin.username,
                         LOCAL_DOMAIN,
-                        postgres.local_admin.username.casefold(),
-                        postgres.local_admin.display_name,
+                        local_admin.username.casefold(),
+                        local_admin.display_name,
                         password_hash,
                     )
                     await connection.execute(
@@ -287,8 +303,8 @@ async def initialize() -> None:
                 else:
                     password_hash = existing_admin["password_hash"]
                     if not isinstance(password_hash, str) or not password_hash:
-                        _validate_bootstrap_password(postgres.local_admin.password)
-                        password_hash = await asyncio.to_thread(_hash_password, postgres.local_admin.password)
+                        _validate_bootstrap_password(local_admin.password)
+                        password_hash = await asyncio.to_thread(_hash_password, local_admin.password)
                     await connection.execute(
                         """
                         UPDATE maintain_tool_users
