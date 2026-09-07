@@ -468,6 +468,7 @@ function closeSession(id: string) {
 }
 
 function writeMessage(session: ConsoleSession, raw: string) {
+  let chromeChanged = false;
   try {
     const message = JSON.parse(raw) as {
       type?: string;
@@ -490,6 +491,7 @@ function writeMessage(session: ConsoleSession, raw: string) {
     } else if (message.type === "error") {
       session.terminal.writeln(`\r\n\x1b[31m[error] ${message.message ?? ""}\x1b[0m`);
       session.state = "failed";
+      chromeChanged = true;
     } else if (message.type === "exit") {
       const success = Number(message.code) === 0;
       session.terminal.writeln(
@@ -499,8 +501,10 @@ function writeMessage(session: ConsoleSession, raw: string) {
   } catch {
     session.terminal.write(raw);
   }
-  updateSessionChrome(session);
-  renderTabs();
+  if (chromeChanged) {
+    updateSessionChrome(session);
+    renderTabs();
+  }
 }
 
 function connectSession(session: ConsoleSession) {

@@ -58,6 +58,8 @@ DEFAULT_PTY_WIDTH = 160
 DEFAULT_PTY_HEIGHT = 48
 REMOTE_ERROR_OUTPUT_LIMIT = 1600
 REMOTE_OUTPUT_BUFFER_LIMIT = REMOTE_ERROR_OUTPUT_LIMIT * 2
+INTERACTIVE_POLL_INTERVAL_SECONDS = 0.01
+INTERACTIVE_RESPONSE_WINDOW_SECONDS = 0.15
 
 
 @dataclass
@@ -67,6 +69,12 @@ class StreamResult:
     error: str = ""
     client_disconnected: bool = False
     user_cancelled: bool = False
+
+
+def _interactive_poll_delay(configured_interval: float, responsive_until: float, now: float) -> float:
+    if now < responsive_until:
+        return min(configured_interval, INTERACTIVE_POLL_INTERVAL_SECONDS)
+    return configured_interval
 
 
 def _shared_script_body(script_id: str) -> str:
@@ -174,6 +182,7 @@ async def stream_action(
     input_queue: thread_queue.Queue[str] = thread_queue.Queue()
     resize_queue: thread_queue.Queue[tuple[int, int]] = thread_queue.Queue()
     interrupt_event = threading.Event()
+    io_wakeup_event = threading.Event()
     user_cancelled_event = threading.Event()
     force_stop_event = stop_event or threading.Event()
     client_disconnected_event = threading.Event()
@@ -181,6 +190,7 @@ async def stream_action(
 
     def close_debug_connection() -> None:
         force_stop_event.set()
+        io_wakeup_event.set()
         channel = channel_ref.get("channel")
         client = channel_ref.get("client")
         if channel is not None:
@@ -249,6 +259,7 @@ async def stream_action(
             recent_output = ""
             remote_output = ""
             sudo_prompt_count = 0
+            responsive_until = 0.0
 
             while True:
                 emitted = False
@@ -256,12 +267,15 @@ async def stream_action(
                     publish({"type": "meta", "message": "force stopping SSH channel"})
                     channel.close()
                     return StreamResult(success=False, error="Action was stopped before completion.")
+                pending_input: list[str] = []
                 while True:
                     try:
-                        data = input_queue.get_nowait()
+                        pending_input.append(input_queue.get_nowait())
                     except thread_queue.Empty:
                         break
-                    channel.send(data)
+                if pending_input:
+                    channel.sendall("".join(pending_input))
+                    responsive_until = time.monotonic() + INTERACTIVE_RESPONSE_WINDOW_SECONDS
                 while True:
                     try:
                         cols, rows = resize_queue.get_nowait()
@@ -299,7 +313,12 @@ async def stream_action(
                     publish({"type": "exit", "code": exit_code})
                     break
                 if not emitted:
-                    time.sleep(ssh_settings.poll_interval_seconds)
+                    io_wakeup_event.wait(_interactive_poll_delay(
+                        ssh_settings.poll_interval_seconds,
+                        responsive_until,
+                        time.monotonic(),
+                    ))
+                    io_wakeup_event.clear()
             return StreamResult(
                 success=exit_code == 0,
                 exit_code=exit_code,
@@ -327,8 +346,10 @@ async def stream_action(
                 if message.get("type") == "interrupt":
                     user_cancelled_event.set()
                     interrupt_event.set()
+                    io_wakeup_event.set()
                 elif message.get("type") == "force_stop":
                     force_stop_event.set()
+                    io_wakeup_event.set()
                 elif message.get("type") == "terminate_user_connections" and owner_user_id is not None:
                     close_connections_for_owner(owner_user_id)
                 elif message.get("type") == "input":
@@ -337,14 +358,17 @@ async def stream_action(
                         if "\x03" in data:
                             user_cancelled_event.set()
                         input_queue.put(data)
+                        io_wakeup_event.set()
                 elif message.get("type") == "resize":
                     cols = message.get("cols")
                     rows = message.get("rows")
                     if isinstance(cols, int) and isinstance(rows, int) and cols > 0 and rows > 0:
                         resize_queue.put((cols, rows))
+                        io_wakeup_event.set()
         except (WebSocketDisconnect, RuntimeError):
             client_disconnected_event.set()
             force_stop_event.set()
+            io_wakeup_event.set()
 
     receiver_task = asyncio.create_task(receive_control_messages())
     try:
@@ -428,12 +452,14 @@ async def _stream_shell(
     input_queue: thread_queue.Queue[str] = thread_queue.Queue()
     resize_queue: thread_queue.Queue[tuple[int, int]] = thread_queue.Queue()
     interrupt_event = threading.Event()
+    io_wakeup_event = threading.Event()
     force_stop_event = stop_event or threading.Event()
     client_disconnected_event = threading.Event()
     channel_ref: dict[str, Any] = {"channel": None, "client": None}
 
     def close_debug_connection() -> None:
         force_stop_event.set()
+        io_wakeup_event.set()
         channel = channel_ref.get("channel")
         client = channel_ref.get("client")
         if channel is not None:
@@ -498,18 +524,22 @@ async def _stream_shell(
             else:
                 publish({"type": "meta", "message": "connected VM shell"})
 
+            responsive_until = 0.0
             while True:
                 emitted = False
                 if force_stop_event.is_set():
                     publish({"type": "meta", "message": "force stopping SSH shell"})
                     channel.close()
                     break
+                pending_input: list[str] = []
                 while True:
                     try:
-                        data = input_queue.get_nowait()
+                        pending_input.append(input_queue.get_nowait())
                     except thread_queue.Empty:
                         break
-                    channel.send(data)
+                if pending_input:
+                    channel.sendall("".join(pending_input))
+                    responsive_until = time.monotonic() + INTERACTIVE_RESPONSE_WINDOW_SECONDS
                 while True:
                     try:
                         cols, rows = resize_queue.get_nowait()
@@ -533,7 +563,12 @@ async def _stream_shell(
                         publish({"type": "stderr", "data": channel.recv_stderr(4096).decode(errors="replace")})
                     break
                 if not emitted:
-                    time.sleep(ssh_settings.poll_interval_seconds)
+                    io_wakeup_event.wait(_interactive_poll_delay(
+                        ssh_settings.poll_interval_seconds,
+                        responsive_until,
+                        time.monotonic(),
+                    ))
+                    io_wakeup_event.clear()
             return StreamResult(
                 success=shell_started,
                 error="" if shell_started else "Shell ended before it was ready.",
@@ -559,22 +594,27 @@ async def _stream_shell(
                 message = await websocket.receive_json()
                 if message.get("type") == "interrupt":
                     interrupt_event.set()
+                    io_wakeup_event.set()
                 elif message.get("type") == "force_stop":
                     force_stop_event.set()
+                    io_wakeup_event.set()
                 elif message.get("type") == "terminate_user_connections" and owner_user_id is not None:
                     close_connections_for_owner(owner_user_id)
                 elif message.get("type") == "input":
                     data = message.get("data")
                     if isinstance(data, str):
                         input_queue.put(data)
+                        io_wakeup_event.set()
                 elif message.get("type") == "resize":
                     cols = message.get("cols")
                     rows = message.get("rows")
                     if isinstance(cols, int) and isinstance(rows, int) and cols > 0 and rows > 0:
                         resize_queue.put((cols, rows))
+                        io_wakeup_event.set()
         except (WebSocketDisconnect, RuntimeError):
             client_disconnected_event.set()
             force_stop_event.set()
+            io_wakeup_event.set()
 
     receiver_task = asyncio.create_task(receive_control_messages())
     try:

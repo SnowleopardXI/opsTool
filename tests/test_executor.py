@@ -60,5 +60,11 @@ class ExecutorTests(unittest.TestCase):
         self.assertIn("not configured", publish.call_args.args[0]["message"])
 
 
+    def test_interactive_poll_delay_uses_short_window_after_input(self) -> None:
+        self.assertEqual(executor._interactive_poll_delay(0.2, responsive_until=10.0, now=9.9), 0.01)
+        self.assertEqual(executor._interactive_poll_delay(0.005, responsive_until=10.0, now=9.9), 0.005)
+        self.assertEqual(executor._interactive_poll_delay(0.2, responsive_until=10.0, now=10.0), 0.2)
+
+
 if __name__ == "__main__":
     unittest.main()

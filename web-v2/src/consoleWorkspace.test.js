@@ -33,6 +33,22 @@ function harness() {
     api.setup({ closed: false, document: { hasFocus: () => true } }, "vm1");
     return { api, one, two, confirm };
 }
+
+function messageHarness() {
+    const source = readFileSync(new URL("./consoleWorkspace.ts", import.meta.url), "utf8");
+    const messageCode = source.slice(source.indexOf("function writeMessage"), source.indexOf("function connectSession"));
+    const sandbox = {
+        console,
+        updateSessionChrome: vi.fn(),
+        renderTabs: vi.fn(),
+    };
+    const context = vm.createContext(sandbox);
+    vm.runInContext(ts.transpile(messageCode + `
+    globalThis.api = { writeMessage };
+  `, { target: ts.ScriptTarget.ES2022 }), context);
+    return { api: context.api, ...sandbox };
+}
+
 afterEach(() => vi.useRealTimers());
 it("prompts and disconnects vm1 while vm2 stays focused", async () => {
     vi.useFakeTimers();
@@ -66,4 +82,28 @@ it("continuing vm1 grants it another interval without changing vm2", async () =>
     expect(two.unfocusedSince).toBeNull();
     await vi.advanceTimersByTimeAsync(120_000);
     expect(confirm).toHaveBeenCalledTimes(2);
+});
+
+it("writes terminal output without rebuilding session chrome", () => {
+    const { api, updateSessionChrome, renderTabs } = messageHarness();
+    const session = {
+        state: "connected",
+        terminal: { write: vi.fn(), writeln: vi.fn() },
+    };
+    api.writeMessage(session, JSON.stringify({ type: "stdout", data: "a" }));
+    expect(session.terminal.write).toHaveBeenCalledWith("a");
+    expect(updateSessionChrome).not.toHaveBeenCalled();
+    expect(renderTabs).not.toHaveBeenCalled();
+});
+
+it("updates session chrome when an error changes state", () => {
+    const { api, updateSessionChrome, renderTabs } = messageHarness();
+    const session = {
+        state: "connected",
+        terminal: { write: vi.fn(), writeln: vi.fn() },
+    };
+    api.writeMessage(session, JSON.stringify({ type: "error", message: "failed" }));
+    expect(session.state).toBe("failed");
+    expect(updateSessionChrome).toHaveBeenCalledOnce();
+    expect(renderTabs).toHaveBeenCalledOnce();
 });
