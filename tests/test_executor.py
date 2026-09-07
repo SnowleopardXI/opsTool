@@ -65,6 +65,11 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(executor._interactive_poll_delay(0.005, responsive_until=10.0, now=9.9), 0.005)
         self.assertEqual(executor._interactive_poll_delay(0.2, responsive_until=10.0, now=10.0), 0.2)
 
+    def test_only_abnormal_websocket_closes_are_disconnects(self) -> None:
+        self.assertFalse(executor._is_abnormal_websocket_disconnect(executor.WebSocketDisconnect(code=1000)))
+        self.assertFalse(executor._is_abnormal_websocket_disconnect(executor.WebSocketDisconnect(code=1001)))
+        self.assertTrue(executor._is_abnormal_websocket_disconnect(executor.WebSocketDisconnect(code=1006)))
+
 
 if __name__ == "__main__":
     unittest.main()

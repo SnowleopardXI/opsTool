@@ -5,7 +5,9 @@ import { afterEach, expect, it, vi } from "vitest";
 function harness() {
     const source = readFileSync(new URL("./consoleWorkspace.ts", import.meta.url), "utf8");
     // Exercise the actual workspace timing and prompt code without an xterm DOM.
-    const policyCode = source.slice(source.indexOf("const sessions ="), source.indexOf("async function refreshSshSessionPolicy"));
+    const policyCode = source
+        .slice(source.indexOf("const sessions ="), source.indexOf("async function refreshSshSessionPolicy"))
+        .replaceAll("export function ", "function ");
     const confirm = vi.fn().mockResolvedValue(false);
     const sandbox = {
         Date, console, WebSocket: { OPEN: 1, CONNECTING: 0 },
@@ -15,7 +17,9 @@ function harness() {
     const context = vm.createContext(sandbox);
     vm.runInContext(ts.transpile(policyCode + `
     globalThis.api = { sessions, updateSessionFocus, promptForIdleConnections,
+      hasActiveConsoleSessions, closeSocketFromClient, confirmConsoleWorkspaceClose,
       setup(popup, id) { consoleWindow = popup; activeSessionId = id;
+        suppressConsoleClosePrompt = false;
         sshSessionPolicy = { idle_timeout_seconds: 120, prompt_timeout_seconds: 60 }; },
       select(id) { activeSessionId = id; updateSessionFocus(true); }
     };
@@ -57,8 +61,8 @@ it("prompts and disconnects vm1 while vm2 stays focused", async () => {
     api.select("vm2");
     await vi.advanceTimersByTimeAsync(120_000);
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining("vm1"), expect.objectContaining({ context: "site / vm1" }));
-    expect(socket.send).toHaveBeenCalledWith(JSON.stringify({ type: "force_stop" }));
-    expect(socket.close).toHaveBeenCalledOnce();
+    expect(socket.send).toHaveBeenCalledWith(JSON.stringify({ type: "client_close" }));
+    expect(socket.close).toHaveBeenCalledWith(1000, "idle_timeout");
     expect(two.socket.close).not.toHaveBeenCalled();
 });
 it("returning to vm1 resets only vm1 and starts vm2's timer", async () => {
@@ -106,4 +110,19 @@ it("updates session chrome when an error changes state", () => {
     expect(session.state).toBe("failed");
     expect(updateSessionChrome).toHaveBeenCalledOnce();
     expect(renderTabs).toHaveBeenCalledOnce();
+});
+
+it("closes a session with an explicit graceful client signal", () => {
+    const { api, one } = harness();
+    api.closeSocketFromClient(one.socket, "session_closed");
+    expect(one.socket.send).toHaveBeenCalledWith(JSON.stringify({ type: "client_close" }));
+    expect(one.socket.close).toHaveBeenCalledWith(1000, "session_closed");
+});
+
+it("requests browser confirmation while an SSH session is active", () => {
+    const { api } = harness();
+    const event = { preventDefault: vi.fn(), returnValue: undefined };
+    api.confirmConsoleWorkspaceClose(event);
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(event.returnValue).toBe(true);
 });

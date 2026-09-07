@@ -44,6 +44,7 @@ let consoleWindow: Window | null = null;
 let activeSessionId = "";
 let idleTimer: number | null = null;
 let idlePromptOpen = false;
+let suppressConsoleClosePrompt = false;
 let sshSessionPolicy: SshSessionPolicy = {
   idle_timeout_seconds: 600,
   prompt_timeout_seconds: 60,
@@ -64,6 +65,26 @@ function sessionId(key: string, unique: boolean) {
 function isConnectionActive(session: ConsoleSession) {
   return session.socket?.readyState === WebSocket.OPEN
     || session.socket?.readyState === WebSocket.CONNECTING;
+}
+
+export function hasActiveConsoleSessions() {
+  return [...sessions.values()].some(isConnectionActive);
+}
+
+function closeSocketFromClient(socket: WebSocket | null, reason: string) {
+  if (!socket) return;
+  if (socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: "client_close" }));
+  }
+  if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
+    socket.close(1000, reason);
+  }
+}
+
+function confirmConsoleWorkspaceClose(event: BeforeUnloadEvent) {
+  if (suppressConsoleClosePrompt || !hasActiveConsoleSessions()) return;
+  event.preventDefault();
+  event.returnValue = true;
 }
 
 function clearIdleTimer() {
@@ -105,10 +126,7 @@ function handleConsoleBlur() {
 function disconnectSessionForIdle(session: ConsoleSession) {
   const socket = session.socket;
   if (!isConnectionActive(session)) return;
-  if (socket?.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({ type: "force_stop" }));
-  }
-  socket?.close();
+  closeSocketFromClient(socket, "idle_timeout");
   session.socket = null;
   session.terminal.writeln("\r\n\x1b[33m[system] disconnected because this SSH session was idle\x1b[0m");
   session.state = "disconnected";
@@ -305,6 +323,7 @@ function resetClosedWindow() {
   sessions.clear();
   consoleWindow = null;
   activeSessionId = "";
+  suppressConsoleClosePrompt = false;
 }
 
 function ensureConsoleWindow(reservedWindow?: Window) {
@@ -317,6 +336,7 @@ function ensureConsoleWindow(reservedWindow?: Window) {
   const popup = reservedWindow ?? window.open("", "maintain-tool-console-workspace");
   if (!popup) return null;
   consoleWindow = popup;
+  suppressConsoleClosePrompt = false;
   popup.document.open();
   popup.document.write(`<!doctype html>
 <html lang="zh-CN">
@@ -351,27 +371,24 @@ function ensureConsoleWindow(reservedWindow?: Window) {
     closing = true;
     clearIdleTimer();
     idlePromptOpen = false;
-    void requestAllUserSshConnectionsClose().catch((error) => {
-      console.warn("Failed to close every SSH connection while closing the terminal workspace.", error);
-    });
     for (const session of sessions.values()) {
-      if (session.socket?.readyState === WebSocket.OPEN) {
-        session.socket.send(JSON.stringify({ type: "force_stop" }));
-      }
+      closeSocketFromClient(session.socket, "workspace_closed");
       if (session.socket) {
         session.socket.onopen = null;
         session.socket.onmessage = null;
         session.socket.onerror = null;
         session.socket.onclose = null;
       }
-      session.socket?.close();
       session.resizeObserver.disconnect();
       session.terminal.dispose();
     }
+    void requestAllUserSshConnectionsClose().catch((error) => {
+      console.warn("Failed to close every SSH connection while closing the terminal workspace.", error);
+    });
     sessions.clear();
     activeSessionId = "";
   };
-  popup.addEventListener("beforeunload", closeWorkspaceConnections);
+  popup.addEventListener("beforeunload", confirmConsoleWorkspaceClose);
   popup.addEventListener("pagehide", closeWorkspaceConnections);
   return popup;
 }
@@ -445,16 +462,13 @@ function activateSession(id: string) {
 function closeSession(id: string) {
   const session = sessions.get(id);
   if (!session) return;
-  if (session.socket?.readyState === WebSocket.OPEN) {
-    session.socket.send(JSON.stringify({ type: "force_stop" }));
-  }
+  closeSocketFromClient(session.socket, "session_closed");
   if (session.socket) {
     session.socket.onopen = null;
     session.socket.onmessage = null;
     session.socket.onerror = null;
     session.socket.onclose = null;
   }
-  session.socket?.close();
   session.resizeObserver.disconnect();
   session.terminal.dispose();
   session.panel.remove();
@@ -685,12 +699,7 @@ export function openConsoleSession(
   });
   connectedButtons[1]?.addEventListener("click", () => {
     const socket = session.socket;
-    if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: "force_stop" }));
-    }
-    if (socket?.readyState === WebSocket.OPEN || socket?.readyState === WebSocket.CONNECTING) {
-      socket.close();
-    }
+    closeSocketFromClient(socket, "user_disconnect");
   });
   panel.querySelector<HTMLButtonElement>("[data-session-clear]")?.addEventListener("click", () => {
     terminal.clear();
@@ -721,16 +730,14 @@ export function closeConsoleWorkspace() {
   activeSessionId = "";
   clearIdleTimer();
   idlePromptOpen = false;
+  suppressConsoleClosePrompt = true;
   for (const session of sessions.values()) {
-    if (session.socket?.readyState === WebSocket.OPEN) {
-      session.socket.send(JSON.stringify({ type: "force_stop" }));
-    }
+    closeSocketFromClient(session.socket, "application_closed");
     if (session.socket) {
       session.socket.onopen = null;
       session.socket.onmessage = null;
       session.socket.onerror = null;
       session.socket.onclose = null;
-      session.socket.close();
     }
     session.resizeObserver.disconnect();
     session.terminal.dispose();

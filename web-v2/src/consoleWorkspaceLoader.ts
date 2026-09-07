@@ -25,6 +25,10 @@ export function isLoadedConsoleSessionActive(key: string): boolean {
   return loadedWorkspace?.isConsoleSessionActive(key) ?? false;
 }
 
+export function hasLoadedActiveConsoleSessions(): boolean {
+  return loadedWorkspace?.hasActiveConsoleSessions() ?? false;
+}
+
 export function closeLoadedConsoleWorkspace(): void {
   loadedWorkspace?.closeConsoleWorkspace();
 }

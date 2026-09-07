@@ -49,6 +49,7 @@ import type {
 import {
   closeLoadedConsoleWorkspace,
   createConsoleSession,
+  hasLoadedActiveConsoleSessions,
   isLoadedConsoleSessionActive,
   reserveConsoleWorkspaceWindow,
 } from "./consoleWorkspaceLoader";
@@ -346,12 +347,19 @@ export function OperationsConsole() {
     }
     window.addEventListener(AUTH_REQUIRED_EVENT, authenticationRequired);
     window.addEventListener("operations-console:login", loginCompleted);
+    const confirmPageClose = (event: BeforeUnloadEvent) => {
+      if (!hasLoadedActiveConsoleSessions()) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
     const closePageConnections = () => closeLoadedConsoleWorkspace();
+    window.addEventListener("beforeunload", confirmPageClose);
     window.addEventListener("pagehide", closePageConnections);
     void initialize();
     return () => {
       window.removeEventListener(AUTH_REQUIRED_EVENT, authenticationRequired);
       window.removeEventListener("operations-console:login", loginCompleted);
+      window.removeEventListener("beforeunload", confirmPageClose);
       window.removeEventListener("pagehide", closePageConnections);
       closeLoadedConsoleWorkspace();
     };

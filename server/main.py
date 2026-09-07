@@ -1514,6 +1514,24 @@ def _websocket_origin_allowed(websocket: WebSocket) -> bool:
     return origin == f"{scheme}://{host}".rstrip("/")
 
 
+def _is_abnormal_websocket_close(error: WebSocketDisconnect) -> bool:
+    return error.code not in {1000, 1001}
+
+
+def _stream_result_status(
+    result: StreamResult,
+    failure_message: str,
+    disconnect_message: str,
+) -> tuple[int, bool, Union[str, None]]:
+    if result.client_closed or result.user_cancelled:
+        return 200, True, None
+    if result.client_disconnected:
+        return 499, False, disconnect_message
+    if not result.success:
+        return 500, False, result.error or failure_message
+    return 200, True, None
+
+
 async def _authenticate_websocket(
     websocket: WebSocket,
     action: str,
@@ -1720,22 +1738,20 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
                 )
         audit_target.exit_code = result.exit_code
         audit_target.client_disconnected = result.client_disconnected
-        if result.client_disconnected or result.user_cancelled:
-            status_code = 200
-            success = True
-            error_message = None
-        elif not result.success:
-            status_code = 500
-            success = False
-            error_message = result.error or "Remote action failed."
+        status_code, success, error_message = _stream_result_status(
+            result,
+            "Remote action failed.",
+            "Client disconnected from the remote action.",
+        )
     except WebSocketSessionEnded as exc:
         status_code = 401
         success = False
         error_message = str(exc)
-    except WebSocketDisconnect:
-        status_code = 200
-        success = True
-        error_message = None
+    except WebSocketDisconnect as exc:
+        if _is_abnormal_websocket_close(exc):
+            status_code = 499
+            success = False
+            error_message = "Client disconnected."
     except json.JSONDecodeError as exc:
         status_code = 400
         success = False
@@ -1812,22 +1828,20 @@ async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> No
             ),
         )
         audit_target.client_disconnected = result.client_disconnected
-        if result.client_disconnected:
-            status_code = 499
-            success = False
-            error_message = "Client disconnected from the remote shell."
-        elif not result.success:
-            status_code = 500
-            success = False
-            error_message = result.error or "Remote shell failed."
+        status_code, success, error_message = _stream_result_status(
+            result,
+            "Remote shell failed.",
+            "Client disconnected from the remote shell.",
+        )
     except WebSocketSessionEnded as exc:
         status_code = 401
         success = False
         error_message = str(exc)
-    except WebSocketDisconnect:
-        status_code = 499
-        success = False
-        error_message = "Client disconnected."
+    except WebSocketDisconnect as exc:
+        if _is_abnormal_websocket_close(exc):
+            status_code = 499
+            success = False
+            error_message = "Client disconnected."
     except (FileNotFoundError, KeyError) as exc:
         status_code = 404
         success = False
@@ -1892,22 +1906,20 @@ async def vm_shell_ws(websocket: WebSocket, site: str, vm: str) -> None:
             stream_vm_shell(websocket, site, vm, stop_event=stop_event, owner_user_id=user.id),
         )
         audit_target.client_disconnected = result.client_disconnected
-        if result.client_disconnected:
-            status_code = 499
-            success = False
-            error_message = "Client disconnected from the remote shell."
-        elif not result.success:
-            status_code = 500
-            success = False
-            error_message = result.error or "Remote shell failed."
+        status_code, success, error_message = _stream_result_status(
+            result,
+            "Remote shell failed.",
+            "Client disconnected from the remote shell.",
+        )
     except WebSocketSessionEnded as exc:
         status_code = 401
         success = False
         error_message = str(exc)
-    except WebSocketDisconnect:
-        status_code = 499
-        success = False
-        error_message = "Client disconnected."
+    except WebSocketDisconnect as exc:
+        if _is_abnormal_websocket_close(exc):
+            status_code = 499
+            success = False
+            error_message = "Client disconnected."
     except (FileNotFoundError, KeyError) as exc:
         status_code = 404
         success = False

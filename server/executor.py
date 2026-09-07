@@ -68,6 +68,7 @@ class StreamResult:
     exit_code: Optional[int] = None
     error: str = ""
     client_disconnected: bool = False
+    client_closed: bool = False
     user_cancelled: bool = False
 
 
@@ -75,6 +76,10 @@ def _interactive_poll_delay(configured_interval: float, responsive_until: float,
     if now < responsive_until:
         return min(configured_interval, INTERACTIVE_POLL_INTERVAL_SECONDS)
     return configured_interval
+
+
+def _is_abnormal_websocket_disconnect(error: WebSocketDisconnect) -> bool:
+    return error.code not in {1000, 1001}
 
 
 def _shared_script_body(script_id: str) -> str:
@@ -184,6 +189,7 @@ async def stream_action(
     interrupt_event = threading.Event()
     io_wakeup_event = threading.Event()
     user_cancelled_event = threading.Event()
+    client_closed_event = threading.Event()
     force_stop_event = stop_event or threading.Event()
     client_disconnected_event = threading.Event()
     channel_ref: dict[str, Any] = {"channel": None, "client": None}
@@ -348,6 +354,11 @@ async def stream_action(
                     interrupt_event.set()
                     io_wakeup_event.set()
                 elif message.get("type") == "force_stop":
+                    client_closed_event.set()
+                    force_stop_event.set()
+                    io_wakeup_event.set()
+                elif message.get("type") == "client_close":
+                    client_closed_event.set()
                     force_stop_event.set()
                     io_wakeup_event.set()
                 elif message.get("type") == "terminate_user_connections" and owner_user_id is not None:
@@ -365,8 +376,17 @@ async def stream_action(
                     if isinstance(cols, int) and isinstance(rows, int) and cols > 0 and rows > 0:
                         resize_queue.put((cols, rows))
                         io_wakeup_event.set()
-        except (WebSocketDisconnect, RuntimeError):
-            client_disconnected_event.set()
+        except WebSocketDisconnect as error:
+            if not client_closed_event.is_set():
+                if _is_abnormal_websocket_disconnect(error):
+                    client_disconnected_event.set()
+                else:
+                    client_closed_event.set()
+            force_stop_event.set()
+            io_wakeup_event.set()
+        except RuntimeError:
+            if not client_closed_event.is_set():
+                client_disconnected_event.set()
             force_stop_event.set()
             io_wakeup_event.set()
 
@@ -376,8 +396,17 @@ async def stream_action(
             message = await queue.get()
             try:
                 await websocket.send_json(message)
-            except (WebSocketDisconnect, RuntimeError):
-                client_disconnected_event.set()
+            except WebSocketDisconnect as error:
+                if not client_closed_event.is_set():
+                    if _is_abnormal_websocket_disconnect(error):
+                        client_disconnected_event.set()
+                    else:
+                        client_closed_event.set()
+                force_stop_event.set()
+                break
+            except RuntimeError:
+                if not client_closed_event.is_set():
+                    client_disconnected_event.set()
                 force_stop_event.set()
                 break
             if message.get("type") == "done":
@@ -387,7 +416,8 @@ async def stream_action(
         with contextlib.suppress(asyncio.CancelledError):
             await receiver_task
         result = await task
-    result.client_disconnected = client_disconnected_event.is_set()
+    result.client_closed = client_closed_event.is_set()
+    result.client_disconnected = client_disconnected_event.is_set() and not result.client_closed
     result.user_cancelled = user_cancelled_event.is_set()
     return result
 
@@ -453,6 +483,7 @@ async def _stream_shell(
     resize_queue: thread_queue.Queue[tuple[int, int]] = thread_queue.Queue()
     interrupt_event = threading.Event()
     io_wakeup_event = threading.Event()
+    client_closed_event = threading.Event()
     force_stop_event = stop_event or threading.Event()
     client_disconnected_event = threading.Event()
     channel_ref: dict[str, Any] = {"channel": None, "client": None}
@@ -596,6 +627,11 @@ async def _stream_shell(
                     interrupt_event.set()
                     io_wakeup_event.set()
                 elif message.get("type") == "force_stop":
+                    client_closed_event.set()
+                    force_stop_event.set()
+                    io_wakeup_event.set()
+                elif message.get("type") == "client_close":
+                    client_closed_event.set()
                     force_stop_event.set()
                     io_wakeup_event.set()
                 elif message.get("type") == "terminate_user_connections" and owner_user_id is not None:
@@ -611,8 +647,17 @@ async def _stream_shell(
                     if isinstance(cols, int) and isinstance(rows, int) and cols > 0 and rows > 0:
                         resize_queue.put((cols, rows))
                         io_wakeup_event.set()
-        except (WebSocketDisconnect, RuntimeError):
-            client_disconnected_event.set()
+        except WebSocketDisconnect as error:
+            if not client_closed_event.is_set():
+                if _is_abnormal_websocket_disconnect(error):
+                    client_disconnected_event.set()
+                else:
+                    client_closed_event.set()
+            force_stop_event.set()
+            io_wakeup_event.set()
+        except RuntimeError:
+            if not client_closed_event.is_set():
+                client_disconnected_event.set()
             force_stop_event.set()
             io_wakeup_event.set()
 
@@ -622,8 +667,17 @@ async def _stream_shell(
             message = await queue.get()
             try:
                 await websocket.send_json(message)
-            except (WebSocketDisconnect, RuntimeError):
-                client_disconnected_event.set()
+            except WebSocketDisconnect as error:
+                if not client_closed_event.is_set():
+                    if _is_abnormal_websocket_disconnect(error):
+                        client_disconnected_event.set()
+                    else:
+                        client_closed_event.set()
+                force_stop_event.set()
+                break
+            except RuntimeError:
+                if not client_closed_event.is_set():
+                    client_disconnected_event.set()
                 force_stop_event.set()
                 break
             if message.get("type") == "done":
@@ -633,5 +687,6 @@ async def _stream_shell(
         with contextlib.suppress(asyncio.CancelledError):
             await receiver_task
         result = await task
-    result.client_disconnected = client_disconnected_event.is_set()
+    result.client_closed = client_closed_event.is_set()
+    result.client_disconnected = client_disconnected_event.is_set() and not result.client_closed
     return result
