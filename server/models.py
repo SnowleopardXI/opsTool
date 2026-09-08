@@ -242,6 +242,7 @@ class ScriptsConfig(BaseModel):
 
 class HealthCheckConfig(BaseModel):
     script: str = ""
+    script_id: Optional[str] = None
     variables: Dict[str, str] = Field(default_factory=dict)
     timeout_seconds: int = Field(default=10, ge=1, le=300)
 

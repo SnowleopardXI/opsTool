@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from server import health_checks
 from server.health_checks import ParsedHealthCheck
-from server.models import HealthCheckConfig, ServiceConfig
+from server.models import HealthCheckConfig, ScriptsConfig, ServiceConfig, SharedScript
 from tests.factories import make_vm
 
 
@@ -23,6 +23,35 @@ class HealthCheckTests(unittest.TestCase):
         self.assertIn("'/srv/my app'", command)
         self.assertIn("base64", command)
         self.assertIn(" 7 ", command)
+
+    def test_shared_health_check_uses_saved_script_and_renders_variables(self) -> None:
+        vm = make_vm(
+            health_check=None,
+            services={
+                "api": ServiceConfig(
+                    health_check=HealthCheckConfig(
+                        script="ignored",
+                        script_id="2",
+                        variables={"service": "api service"},
+                    ),
+                    actions={},
+                )
+            },
+        )
+        scripts = ScriptsConfig(scripts=[SharedScript(id="2", name="Health Check", body="check {{service}}")])
+
+        with (
+            patch("server.executor.load_scripts", return_value=scripts),
+            patch("server.health_checks._run_vm_health_checks", return_value={}) as run_checks,
+        ):
+            health_checks._run_named_vm_health_checks("lab", "vm1", vm, "now")
+
+        self.assertEqual(run_checks.call_args.args[1], [("api", ".", "check 'api service'", 10)])
+
+    def test_missing_shared_health_script_does_not_fall_back_to_inline_script(self) -> None:
+        with patch("server.executor.load_scripts", return_value=ScriptsConfig()):
+            with self.assertRaisesRegex(KeyError, "shared script 'missing' not found"):
+                health_checks._health_check_script(HealthCheckConfig(script="true", script_id="missing"))
 
     def test_parser_handles_success_failure_and_malformed_lines(self) -> None:
         healthy_output = base64.b64encode(b"ready").decode()

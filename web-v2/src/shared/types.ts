@@ -118,6 +118,7 @@ export interface ConsoleStateResponse {
 
 export interface HealthCheckConfig {
   script: string;
+  script_id?: string;
   variables: Record<string, string>;
   timeout_seconds: number;
 }

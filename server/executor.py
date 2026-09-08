@@ -47,7 +47,7 @@ from .ssh_client import open_ssh_client
 
 Message = Dict[str, Any]
 SUDO_PROMPT_RE = re.compile(r"(?i)(\[sudo\]\s*)?password(?:\s+for\s+\S+)?\s*:")
-VARIABLE_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+VARIABLE_RE = re.compile(r"\{\{([^{}]+)\}\}")
 ANSI_ESCAPE_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))")
 CONTROL_CHARACTER_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 ERROR_INFO_BLOCK_RE = re.compile(
@@ -126,7 +126,7 @@ def _render_script(script: str, defaults: Dict[str, str], values: Dict[str, str]
     merged = {**defaults, **values}
 
     def replace(match: re.Match[str]) -> str:
-        value = merged.get(match.group(1), "")
+        value = merged.get(match.group(1).strip(), "")
         return shlex.quote(str(value))
 
     return VARIABLE_RE.sub(replace, script)

@@ -6,6 +6,8 @@ export interface ServiceEditorDraft {
   useSudo: boolean;
   healthCheckEnabled: boolean;
   healthCheckScript: string;
+  healthCheckScriptId: string;
+  healthCheckVariables: Record<string, string>;
   healthCheckTimeout: string;
 }
 
@@ -16,6 +18,8 @@ export function createServiceEditorDraft(name = "", service?: ServiceConfig): Se
     useSudo: Boolean(service?.use_sudo),
     healthCheckEnabled: Boolean(service?.health_check),
     healthCheckScript: service?.health_check?.script ?? "",
+    healthCheckScriptId: service?.health_check?.script_id ?? "",
+    healthCheckVariables: { ...(service?.health_check?.variables ?? {}) },
     healthCheckTimeout: String(service?.health_check?.timeout_seconds ?? 10),
   };
 }
@@ -33,8 +37,8 @@ export function saveServiceDraft(
     throw new Error("服务名称不能包含 /，也不能是 . 或 ..。");
   }
   if (!location) throw new Error("工作目录不能为空。");
-  if (draft.healthCheckEnabled && !draft.healthCheckScript.trim()) {
-    throw new Error("启用服务健康检查时必须填写检查脚本。");
+  if (draft.healthCheckEnabled && !draft.healthCheckScript.trim() && !draft.healthCheckScriptId.trim()) {
+    throw new Error("启用服务健康检查时必须填写检查脚本或选择共享脚本。");
   }
   if (
     draft.healthCheckEnabled
@@ -50,7 +54,8 @@ export function saveServiceDraft(
       use_sudo: draft.useSudo,
       health_check: draft.healthCheckEnabled ? {
         script: draft.healthCheckScript,
-        variables: existing?.health_check?.variables ?? {},
+        script_id: draft.healthCheckScriptId.trim() || undefined,
+        variables: { ...draft.healthCheckVariables },
         timeout_seconds: timeout,
       } : null,
       actions: existing?.actions ?? {},

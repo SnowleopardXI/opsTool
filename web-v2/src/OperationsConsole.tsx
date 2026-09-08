@@ -1129,6 +1129,7 @@ export function OperationsConsole() {
               user={user}
               config={selectedConfig}
               configs={data.configs}
+              scripts={data.scripts.scripts}
               rows={vmRows.filter((row) => row.site === selectedConfig.site)}
               checking={checking}
               saving={saving}
@@ -1229,6 +1230,7 @@ interface SiteWorkspaceProps {
   user: AuthUser;
   config: SiteConfig;
   configs: Record<string, SiteConfig>;
+  scripts: SharedScript[];
   rows: VmRow[];
   checking: string;
   saving: boolean;
@@ -1250,10 +1252,86 @@ interface VmEditorSession {
   error: string;
 }
 
+interface HealthCheckVariablesEditorProps {
+  variables: Record<string, string>;
+  saving: boolean;
+  context: string;
+  onChange: (variables: Record<string, string>) => void;
+}
+
+function HealthCheckVariablesEditor({
+  variables,
+  saving,
+  context,
+  onChange,
+}: HealthCheckVariablesEditorProps) {
+  async function addVariable() {
+    const name = (await showUiPrompt("变量名称", "", {
+      placeholder: "请输入共享脚本中的变量名",
+      context,
+    }))?.trim();
+    if (!name) return;
+    if (/[{}]/.test(name)) {
+      await showUiAlert("变量名不能包含 { 或 }。", { context });
+      return;
+    }
+    if (Object.prototype.hasOwnProperty.call(variables, name)) {
+      await showUiAlert(`变量 ${name} 已存在。`, { context });
+      return;
+    }
+    onChange({ ...variables, [name]: "" });
+  }
+
+  async function renameVariable(name: string) {
+    const nextName = (await showUiPrompt("新的变量名称", name, { context }))?.trim();
+    if (!nextName || nextName === name) return;
+    if (/[{}]/.test(nextName)) {
+      await showUiAlert("变量名不能包含 { 或 }。", { context });
+      return;
+    }
+    if (Object.prototype.hasOwnProperty.call(variables, nextName)) {
+      await showUiAlert(`变量 ${nextName} 已存在。`, { context });
+      return;
+    }
+    onChange(Object.fromEntries(
+      Object.entries(variables).map(([currentName, value]) => [
+        currentName === name ? nextName : currentName,
+        value,
+      ]),
+    ));
+  }
+
+  function deleteVariable(name: string) {
+    const { [name]: _removed, ...remaining } = variables;
+    onChange(remaining);
+  }
+
+  return (
+    <div className="action-default-variables full-width">
+      <div className="action-definition-heading compact">
+        <div>
+          <strong>健康检查变量</strong>
+          <small>变量名对应共享脚本中的占位符，可按实际环境自由命名。</small>
+        </div>
+        <button className="button" type="button" disabled={saving} onClick={() => void addVariable()}>添加变量</button>
+      </div>
+      {Object.entries(variables).map(([name, value]) => (
+        <div className="action-variable-edit-row" key={name}>
+          <button className="text-button variable-key" type="button" disabled={saving} onClick={() => void renameVariable(name)}>{name}</button>
+          <textarea rows={name === "checks" ? 6 : 2} value={value} disabled={saving} onChange={(event) => onChange({ ...variables, [name]: event.target.value })} />
+          <button className="text-button danger-text" type="button" disabled={saving} onClick={() => deleteVariable(name)}>删除</button>
+        </div>
+      ))}
+      {Object.keys(variables).length === 0 && <div className="empty-inline">没有健康检查变量</div>}
+    </div>
+  );
+}
+
 function SiteWorkspace({
   user,
   config,
   configs,
+  scripts,
   rows,
   checking,
   saving,
@@ -1432,8 +1510,12 @@ function SiteWorkspace({
               <label className="full-width">PuTTY 私钥<textarea rows={5} value={vmEditor.draft.puttyKey} disabled={saving} onChange={(event) => updateVmDraft({ puttyKey: event.target.value })} placeholder="可选：PPK 内容" /></label>
               <label className="full-width vm-health-toggle"><input type="checkbox" checked={vmEditor.draft.healthCheckEnabled} disabled={saving} onChange={(event) => updateVmDraft({ healthCheckEnabled: event.target.checked })} />启用 VM 健康检查</label>
               {vmEditor.draft.healthCheckEnabled && <>
-                <label className="full-width">健康检查脚本<textarea required rows={4} value={vmEditor.draft.healthCheckScript} disabled={saving} onChange={(event) => updateVmDraft({ healthCheckScript: event.target.value })} placeholder="退出码为 0 表示健康" /></label>
+                <label>脚本来源<select value={vmEditor.draft.healthCheckScriptId ? "shared" : "inline"} disabled={saving} onChange={(event) => updateVmDraft({ healthCheckScriptId: event.target.value === "shared" ? (vmEditor.draft.healthCheckScriptId || scripts[0]?.id || "") : "" })}><option value="inline">内联脚本</option><option value="shared" disabled={scripts.length === 0}>共享脚本</option></select></label>
+                {vmEditor.draft.healthCheckScriptId
+                  ? <label className="full-width">共享脚本<select required value={vmEditor.draft.healthCheckScriptId} disabled={saving} onChange={(event) => updateVmDraft({ healthCheckScriptId: event.target.value })}><option value="">选择共享脚本...</option>{scripts.map((script) => <option value={script.id} key={script.id}>{script.name} ({script.id})</option>)}</select></label>
+                  : <label className="full-width">健康检查脚本<textarea required rows={4} value={vmEditor.draft.healthCheckScript} disabled={saving} onChange={(event) => updateVmDraft({ healthCheckScript: event.target.value })} placeholder="退出码为 0 表示健康" /></label>}
                 <label>检查超时（秒）<input required type="number" min="1" max="300" value={vmEditor.draft.healthCheckTimeout} disabled={saving} onChange={(event) => updateVmDraft({ healthCheckTimeout: event.target.value })} /></label>
+                <HealthCheckVariablesEditor variables={vmEditor.draft.healthCheckVariables} saving={saving} context={resourceContext(config, { vm: vmEditor.draft.name.trim() || "新建 VM" })} onChange={(healthCheckVariables) => updateVmDraft({ healthCheckVariables })} />
               </>}
             </div>
             <div className="vm-editor-actions">
@@ -2039,8 +2121,12 @@ function VmWorkspace(props: VmWorkspaceProps) {
               <label className="full-width vm-health-toggle"><input type="checkbox" checked={serviceEditor.draft.useSudo} disabled={saving} onChange={(event) => updateServiceDraft({ useSudo: event.target.checked })} />文件保存和动作执行使用 sudo</label>
               <label className="full-width vm-health-toggle"><input type="checkbox" checked={serviceEditor.draft.healthCheckEnabled} disabled={saving} onChange={(event) => updateServiceDraft({ healthCheckEnabled: event.target.checked })} />启用服务健康检查</label>
               {serviceEditor.draft.healthCheckEnabled && <>
-                <label className="full-width">健康检查脚本<textarea required rows={5} value={serviceEditor.draft.healthCheckScript} disabled={saving} onChange={(event) => updateServiceDraft({ healthCheckScript: event.target.value })} placeholder="退出码为 0 表示健康" /></label>
+                <label>脚本来源<select value={serviceEditor.draft.healthCheckScriptId ? "shared" : "inline"} disabled={saving} onChange={(event) => updateServiceDraft({ healthCheckScriptId: event.target.value === "shared" ? (serviceEditor.draft.healthCheckScriptId || scripts[0]?.id || "") : "" })}><option value="inline">内联脚本</option><option value="shared" disabled={scripts.length === 0}>共享脚本</option></select></label>
+                {serviceEditor.draft.healthCheckScriptId
+                  ? <label className="full-width">共享脚本<select required value={serviceEditor.draft.healthCheckScriptId} disabled={saving} onChange={(event) => updateServiceDraft({ healthCheckScriptId: event.target.value })}><option value="">选择共享脚本...</option>{scripts.map((script) => <option value={script.id} key={script.id}>{script.name} ({script.id})</option>)}</select></label>
+                  : <label className="full-width">健康检查脚本<textarea required rows={5} value={serviceEditor.draft.healthCheckScript} disabled={saving} onChange={(event) => updateServiceDraft({ healthCheckScript: event.target.value })} placeholder="退出码为 0 表示健康" /></label>}
                 <label>检查超时（秒）<input required type="number" min="1" max="300" value={serviceEditor.draft.healthCheckTimeout} disabled={saving} onChange={(event) => updateServiceDraft({ healthCheckTimeout: event.target.value })} /></label>
+                <HealthCheckVariablesEditor variables={serviceEditor.draft.healthCheckVariables} saving={saving} context={resourceContext(config, { vm: vmName, service: serviceEditor.draft.name.trim() || "新建服务" })} onChange={(healthCheckVariables) => updateServiceDraft({ healthCheckVariables })} />
               </>}
             </div>
             <div className="vm-editor-actions">

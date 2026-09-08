@@ -60,4 +60,19 @@ describe("service configuration", () => {
       healthCheckEnabled: true,
     })).toThrow("检查脚本");
   });
+
+  it("stores a shared health-check script without requiring inline content", () => {
+    const result = saveServiceDraft(existing, {
+      ...createServiceEditorDraft("api", existing),
+      healthCheckScript: "",
+      healthCheckScriptId: "2",
+    });
+
+    expect(result.config.health_check).toEqual({
+      script: "",
+      script_id: "2",
+      variables: { port: "8080" },
+      timeout_seconds: 10,
+    });
+  });
 });

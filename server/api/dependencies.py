@@ -65,6 +65,7 @@ def public_config(config: SiteConfig, include_remote_details: bool = False) -> S
                 jump_vm=vm.jump_vm,
                 health_check=HealthCheckConfig(
                     script="",
+                    script_id=vm.health_check.script_id,
                     variables=dict(vm.health_check.variables),
                     timeout_seconds=vm.health_check.timeout_seconds,
                 )
@@ -76,6 +77,7 @@ def public_config(config: SiteConfig, include_remote_details: bool = False) -> S
                         use_sudo=service.use_sudo if include_remote_details else False,
                         health_check=HealthCheckConfig(
                             script="",
+                            script_id=service.health_check.script_id,
                             variables=dict(service.health_check.variables),
                             timeout_seconds=service.health_check.timeout_seconds,
                         )

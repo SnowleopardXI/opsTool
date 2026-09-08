@@ -29,9 +29,9 @@ import shlex
 from typing import Iterable
 
 from .config_store import load_config
-from .executor import _render_script
+from .executor import _render_script, _shared_script_body
 from .jump_hosts import load_jump_vm
-from .models import HealthChecksResponse, ServiceHealthResult, VMConfig, VMHealthResult
+from .models import HealthCheckConfig, HealthChecksResponse, ServiceHealthResult, VMConfig, VMHealthResult
 from .ssh_client import open_ssh_client
 
 
@@ -57,6 +57,11 @@ def _trim_output(value: str) -> str:
     if len(value) <= MAX_OUTPUT_LENGTH:
         return value
     return value[:MAX_OUTPUT_LENGTH] + "\n... output truncated ..."
+
+
+def _health_check_script(health_check: HealthCheckConfig) -> str:
+    script_id = health_check.script_id.strip() if health_check.script_id else ""
+    return _shared_script_body(script_id) if script_id else health_check.script
 
 
 def _health_result(
@@ -231,18 +236,18 @@ def _run_named_vm_health_checks(
     service_results: list[ServiceHealthResult] = []
 
     vm_health_check = vm.health_check
-    if vm_health_check and vm_health_check.script.strip():
-        script = _render_script(vm_health_check.script, vm_health_check.variables, {})
+    if vm_health_check and (vm_health_check.script.strip() or vm_health_check.script_id):
+        script = _render_script(_health_check_script(vm_health_check), vm_health_check.variables, {})
         checks.append((VM_CHECK_NAME, ".", script, vm_health_check.timeout_seconds))
     else:
         vm_results.append(_vm_health_result(site, vm_name, "unknown", checked_at=checked_at))
 
     for service_name, service in vm.services.items():
         health_check = service.health_check
-        if not health_check or not health_check.script.strip():
+        if not health_check or not (health_check.script.strip() or health_check.script_id):
             service_results.append(_health_result(site, vm_name, service_name, "unknown", checked_at=checked_at))
             continue
-        script = _render_script(health_check.script, health_check.variables, {})
+        script = _render_script(_health_check_script(health_check), health_check.variables, {})
         checks.append((service_name, service.location or ".", script, health_check.timeout_seconds))
 
     parsed = (

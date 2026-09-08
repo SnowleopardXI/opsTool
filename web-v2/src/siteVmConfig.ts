@@ -12,6 +12,8 @@ export interface VmEditorDraft {
   jumpVm: string;
   healthCheckEnabled: boolean;
   healthCheckScript: string;
+  healthCheckScriptId: string;
+  healthCheckVariables: Record<string, string>;
   healthCheckTimeout: string;
 }
 
@@ -28,6 +30,8 @@ export function createVmEditorDraft(name = "", vm?: VMConfig, currentSite = ""):
     jumpVm: vm?.jump_vm ?? "",
     healthCheckEnabled: Boolean(vm?.health_check),
     healthCheckScript: vm?.health_check?.script ?? "",
+    healthCheckScriptId: vm?.health_check?.script_id ?? "",
+    healthCheckVariables: { ...(vm?.health_check?.variables ?? {}) },
     healthCheckTimeout: String(vm?.health_check?.timeout_seconds ?? 10),
   };
 }
@@ -92,8 +96,8 @@ export function saveVmDraft(
   ) {
     throw new Error("当前 VM 已被其他 VM 用作跳板，不能再为它配置上级跳板。");
   }
-  if (draft.healthCheckEnabled && !draft.healthCheckScript.trim()) {
-    throw new Error("启用 VM 健康检查时必须填写检查脚本。");
+  if (draft.healthCheckEnabled && !draft.healthCheckScript.trim() && !draft.healthCheckScriptId.trim()) {
+    throw new Error("启用 VM 健康检查时必须填写检查脚本或选择共享脚本。");
   }
   if (
     draft.healthCheckEnabled
@@ -119,7 +123,8 @@ export function saveVmDraft(
     jump_vm: draft.jumpVm || undefined,
     health_check: draft.healthCheckEnabled ? {
       script: draft.healthCheckScript,
-      variables: existing?.health_check?.variables ?? {},
+      script_id: draft.healthCheckScriptId.trim() || undefined,
+      variables: { ...draft.healthCheckVariables },
       timeout_seconds: healthCheckTimeout,
     } : null,
     services: existing?.services ?? {},

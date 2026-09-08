@@ -126,6 +126,21 @@ describe("site VM configuration", () => {
     });
   });
 
+  it("preserves a shared VM health-check selection", () => {
+    const sharedConfig: SiteConfig = {
+      ...config,
+      vms: {
+        existing: {
+          ...config.vms.existing,
+          health_check: { script: "", script_id: "2", variables: { service: "vm" }, timeout_seconds: 10 },
+        },
+      },
+    };
+    const saved = saveVmDraft(sharedConfig, "existing", createVmEditorDraft("existing", sharedConfig.vms.existing));
+
+    expect(saved.vms.existing.health_check).toEqual(sharedConfig.vms.existing.health_check);
+  });
+
   it("stores a same-site direct jump VM", () => {
     const withJump: SiteConfig = {
       ...config,
