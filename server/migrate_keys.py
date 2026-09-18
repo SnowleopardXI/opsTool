@@ -13,6 +13,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from . import config_store
+from .file_lock import exclusive_file_lock
 from .models import SiteConfig
 
 
@@ -154,9 +155,7 @@ def migrate(config_dir: Path, key_root: Path, *, dry_run=False, ask=input, repor
         report("别名和引用均未变化，无需写入或备份。")
         return None
     # The shared lock serializes key writers; site editors must be stopped.
-    with (config_dir / ".keys.lock").open("a") as lock:
-        import fcntl
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with exclusive_file_lock(config_dir / ".keys.lock"):
         if sorted((config_dir / "sites").glob("*.json")) != list(sites):
             raise MigrationError("询问期间站点列表发生变化，请重新执行")
         for path, original in snapshots.items():

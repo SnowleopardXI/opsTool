@@ -5,6 +5,7 @@ The suite keeps external PostgreSQL, Active Directory, SSH, and SFTP systems at 
 | Functional area | Production modules | Automated test files |
 | --- | --- | --- |
 | Data models and validation | `server/models.py` | `test_models.py` |
+| Cross-platform file locking, Windows contention and migration without fcntl | `server/file_lock.py` | `test_file_lock.py` |
 | Interactive key migration, content grouping, backups, rollback, and concurrent-edit detection | `server/migrate_keys.py` | `test_migrate_keys.py` |
 | Site, script, AD, SSH, and PostgreSQL configuration storage | `server/config_store.py` | `test_config_store.py` |
 | Real SQLite persistence, sessions, permissions, rollback and concurrent writes | `server/sqlite_storage.py`, `server/audit.py` | `test_sqlite_storage.py` |

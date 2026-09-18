@@ -25,14 +25,13 @@ from __future__ import annotations
 
 import json
 import hashlib
-import fcntl
-from contextlib import contextmanager
 import os
 import re
 import tempfile
 from pathlib import Path
 from typing import Any, List
 
+from .file_lock import exclusive_file_lock
 from .models import SQLiteConfig, AdApiConfig, ConfigSummary, PostgresConfig, ScriptsConfig, SiteConfig, SshRuntimeConfig
 
 
@@ -133,15 +132,9 @@ def _write_json_atomically(path: Path, payload: dict[str, Any], *, overwrite: bo
             temporary_path.unlink(missing_ok=True)
 
 
-@contextmanager
 def _key_store_lock():
-    # Serialize read/modify/write across server workers and the migration command.
-    with (CONFIG_DIR / ".keys.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
+    # Use the same cross-platform lock as the one-time migration command.
+    return exclusive_file_lock(CONFIG_DIR / ".keys.lock")
 
 
 def _load_keys() -> dict[str, str]:
