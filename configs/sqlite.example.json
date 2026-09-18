@@ -1,0 +1,8 @@
+{
+  "path": "data/maintain-tool.sqlite3",
+  "local_admin": {
+    "username": "admin",
+    "password": "replace-with-a-strong-password",
+    "display_name": "Local Administrator"
+  }
+}

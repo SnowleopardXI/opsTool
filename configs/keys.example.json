@@ -1,0 +1,6 @@
+{
+  "keys": {
+    "shared-openssh": "<Base64 encoded OpenSSH private key>",
+    "shared-putty": "<Base64 encoded PuTTY private key>"
+  }
+}
