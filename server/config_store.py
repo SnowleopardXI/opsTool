@@ -24,6 +24,9 @@ Miku Guardian in VsCode
 from __future__ import annotations
 
 import json
+import hashlib
+import fcntl
+from contextlib import contextmanager
 import os
 import re
 import tempfile
@@ -97,7 +100,7 @@ def _validate_script_id(script_id: str) -> str:
     return script_id
 
 
-def _write_json_atomically(path: Path, payload: dict[str, Any], *, overwrite: bool = True) -> None:
+def _write_json_atomically(path: Path, payload: dict[str, Any], *, overwrite: bool = True, private: bool = False) -> None:
     """Durably prepare JSON beside its target, then publish it in one filesystem operation."""
     temporary_path: Path | None = None
     try:
@@ -116,7 +119,7 @@ def _write_json_atomically(path: Path, payload: dict[str, Any], *, overwrite: bo
             os.fsync(fp.fileno())
 
         if overwrite:
-            if path.exists():
+            if path.exists() and not private:
                 temporary_path.chmod(path.stat().st_mode)
             os.replace(temporary_path, path)
             temporary_path = None
@@ -128,6 +131,81 @@ def _write_json_atomically(path: Path, payload: dict[str, Any], *, overwrite: bo
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
+
+
+@contextmanager
+def _key_store_lock():
+    # Serialize read/modify/write across server workers and the migration command.
+    with (CONFIG_DIR / ".keys.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _load_keys() -> dict[str, str]:
+    path = CONFIG_DIR / "keys.json"
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8") as fp:
+        data = json.load(fp)
+    keys = data.get("keys") if isinstance(data, dict) else None
+    if not isinstance(keys, dict) or any(
+        not isinstance(name, str) or not name or not isinstance(value, str)
+        for name, value in keys.items()
+    ):
+        raise ConfigStoreError("keys.json must contain a 'keys' object mapping names to strings")
+    return keys
+
+
+def _resolve_site_keys(data: dict[str, Any]) -> None:
+    keys = None
+    for vm in data.get("vms", {}).values():
+        for field in ("key", "putty_key"):
+            reference = vm.get(f"{field}_ref")
+            if reference is None:
+                continue
+            if not isinstance(reference, str) or not reference:
+                raise ConfigStoreError(f"{field}_ref must be a non-empty string")
+            if field in vm:
+                raise ConfigStoreError(f"configure either {field} or {field}_ref, not both")
+            if keys is None:
+                keys = _load_keys()
+            if reference not in keys:
+                raise ConfigStoreError(f"unknown SSH key reference '{reference}'")
+            vm[field] = keys[reference]
+
+
+def _site_payload(config: SiteConfig) -> dict[str, Any]:
+    payload = config.model_dump(mode="json", exclude_none=True)
+    with _key_store_lock():
+        keys = _load_keys()
+        changed = False
+        for vm in payload["vms"].values():
+            for field in ("key", "putty_key"):
+                reference = vm.get(f"{field}_ref")
+                if reference:
+                    if reference not in keys:
+                        raise ConfigStoreError(f"unknown SSH key reference '{reference}'")
+                    vm.pop(field, None)
+                    continue
+                value = vm.pop(field, None)
+                if value is None:
+                    continue
+                reference = next((name for name, stored in keys.items() if stored == value), None)
+                if reference is None:
+                    reference = "key-" + hashlib.sha256(value.encode("utf-8")).hexdigest()
+                    # A human may already have assigned this name to different content.
+                    while reference in keys:
+                        reference += "-new"
+                    keys[reference] = value
+                    changed = True
+                vm[f"{field}_ref"] = reference
+        if changed:
+            # Publish secrets first: failure to save the site can only leave unused keys.
+            _write_json_atomically(CONFIG_DIR / "keys.json", {"keys": keys}, private=True)
+    return payload
 
 
 def list_configs() -> List[ConfigSummary]:
@@ -160,6 +238,7 @@ def load_config(site: str) -> SiteConfig:
         raise FileNotFoundError(f"config for site '{site}' does not exist")
     with path.open("r", encoding="utf-8") as fp:
         data = json.load(fp)
+    _resolve_site_keys(data)
     return SiteConfig.model_validate(data)
 
 
@@ -176,18 +255,18 @@ def save_config(config: SiteConfig) -> SiteConfig:
     ensure_config_dir()
     _validate_site_name(config.site)
     path = _site_path(config.site)
-    payload = config.model_dump(mode="json", exclude_none=True)
+    payload = _site_payload(config)
     _write_json_atomically(path, payload)
-    return config
+    return load_config(config.site)
 
 
 def create_config(config: SiteConfig) -> SiteConfig:
     ensure_config_dir()
     _validate_site_name(config.site)
     path = _site_path(config.site)
-    payload = config.model_dump(mode="json", exclude_none=True)
+    payload = _site_payload(config)
     _write_json_atomically(path, payload, overwrite=False)
-    return config
+    return load_config(config.site)
 
 
 def rename_config(site: str, new_site: str) -> SiteConfig:
@@ -203,7 +282,7 @@ def rename_config(site: str, new_site: str) -> SiteConfig:
 
     config = load_config(site)
     renamed = config.model_copy(update={"site": validated_new_site})
-    payload = renamed.model_dump(mode="json", exclude_none=True)
+    payload = _site_payload(renamed)
     temporary_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(

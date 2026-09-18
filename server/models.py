@@ -25,7 +25,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Dict, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator, model_serializer
 
 
 class LocalAdminConfig(BaseModel):
@@ -261,6 +261,17 @@ class VMConfig(BaseModel):
     password: Optional[str] = None
     key: Optional[str] = None
     putty_key: Optional[str] = None
+    key_ref: Optional[str] = None
+    putty_key_ref: Optional[str] = None
+
+    @model_serializer(mode="wrap")
+    def serialize_key_references(self, handler):
+        data = handler(self)
+        for name in ("key", "putty_key"):
+            if getattr(self, f"{name}_ref"):
+                data.pop(name, None)
+        return data
+
     jump_site: Optional[str] = None
     jump_vm: Optional[str] = None
     health_check: Optional[HealthCheckConfig] = None

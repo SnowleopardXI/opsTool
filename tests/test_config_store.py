@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from server import config_store
@@ -17,6 +19,90 @@ class ConfigStoreTests(unittest.TestCase):
         self.config_patch = patch.object(config_store, "CONFIG_DIR", Path(self.temporary_directory.name))
         self.config_patch.start()
         self.addCleanup(self.config_patch.stop)
+
+    def test_keys_are_centralized_deduplicated_and_resolved(self) -> None:
+        config = make_site()
+        config.vms["vm1"].key = "private test key"
+        config.vms["vm1"].putty_key = "putty test key"
+        config = config_store.save_config(config)
+        config_store.save_config(config.model_copy(update={"site": "other"}))
+        root = Path(self.temporary_directory.name)
+        first = json.loads((root / "sites/lab.json").read_text())["vms"]["vm1"]
+        second = json.loads((root / "sites/other.json").read_text())["vms"]["vm1"]
+        self.assertNotIn("key", first)
+        self.assertNotIn("putty_key", first)
+        self.assertEqual(first["key_ref"], second["key_ref"])
+        self.assertEqual(len(json.loads((root / "keys.json").read_text())["keys"]), 2)
+        self.assertEqual((root / "keys.json").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(config_store.load_config("lab"), config)
+        config_store.rename_config("lab", "renamed")
+        renamed = json.loads((root / "sites/renamed.json").read_text())["vms"]["vm1"]
+        self.assertEqual(renamed["key_ref"], first["key_ref"])
+
+    def test_legacy_keys_migrate_and_shared_rotation_is_loaded(self) -> None:
+        config_store.ensure_config_dir()
+        root = Path(self.temporary_directory.name)
+        config = make_site()
+        config.vms["vm1"].key = "old key"
+        (root / "sites/lab.json").write_text(config.model_dump_json())
+        self.assertEqual(config_store.load_config("lab"), config)
+        config_store.save_config(config_store.load_config("lab"))
+        keys = json.loads((root / "keys.json").read_text())
+        ref = next(iter(keys["keys"]))
+        keys["keys"][ref] = "rotated key"
+        (root / "keys.json").write_text(json.dumps(keys))
+        loaded = config_store.load_config("lab")
+        self.assertEqual(loaded.vms["vm1"].key, "rotated key")
+        config_store.save_config(loaded)
+        self.assertEqual(len(json.loads((root / "keys.json").read_text())["keys"]), 1)
+
+    def test_missing_or_ambiguous_key_reference_fails(self) -> None:
+        config_store.ensure_config_dir()
+        root = Path(self.temporary_directory.name)
+        data = make_site().model_dump(exclude_none=True)
+        data["vms"]["vm1"].pop("key", None)
+        data["vms"]["vm1"]["key_ref"] = "missing"
+        (root / "sites/lab.json").write_text(json.dumps(data))
+        with self.assertRaisesRegex(config_store.ConfigStoreError, "unknown SSH key reference"):
+            config_store.load_config("lab")
+        data["vms"]["vm1"]["key"] = "inline"
+        (root / "sites/lab.json").write_text(json.dumps(data))
+        with self.assertRaisesRegex(config_store.ConfigStoreError, "not both"):
+            config_store.load_config("lab")
+
+    def test_parallel_site_saves_do_not_lose_keys(self) -> None:
+        def save(index):
+            config = make_site(f"site-{index}")
+            config.vms["vm1"].key = f"private-{index}"
+            config_store.save_config(config)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(save, range(16)))
+        for index in range(16):
+            self.assertEqual(config_store.load_config(f"site-{index}").vms["vm1"].key, f"private-{index}")
+
+    def test_key_write_failure_preserves_existing_site(self) -> None:
+        original = make_site()
+        original.vms["vm1"].key = "original"
+        original = config_store.save_config(original)
+        edited = original.model_copy(deep=True)
+        edited.vms["vm1"].key = "replacement"
+        edited.vms["vm1"].key_ref = None
+        with patch.object(config_store.os, "replace", side_effect=OSError("disk failure")):
+            with self.assertRaises(OSError):
+                config_store.save_config(edited)
+        self.assertEqual(config_store.load_config("lab"), original)
+
+    def test_editing_one_vm_does_not_change_shared_key_users(self) -> None:
+        original = make_site()
+        original.vms["vm1"].key = "shared"
+        config_store.save_config(original)
+        config_store.save_config(original.model_copy(update={"site": "other"}))
+        edited = config_store.load_config("lab")
+        edited.vms["vm1"].key = "replacement"
+        edited.vms["vm1"].key_ref = None
+        config_store.save_config(edited)
+        self.assertEqual(config_store.load_config("other").vms["vm1"].key, "shared")
+        self.assertEqual(config_store.load_config("lab").vms["vm1"].key, "replacement")
 
     def test_site_config_round_trip_and_summary(self) -> None:
         config_store.save_config(make_site())

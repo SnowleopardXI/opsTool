@@ -53,7 +53,7 @@ from .api.dependencies import (
     visible_config,
 )
 from .api.middleware import AuthenticationAuditMiddleware
-from .api.routers import auth, connections, files, users
+from .api.routers import auth, connections, files, users, keys
 from .api.tags import AUDIT, CONFIGS, HEALTH, OPENAPI_TAGS, SYSTEM
 from .executor import StreamResult, stream_action, stream_service_shell, stream_vm_shell
 from .health_checks import run_site_health_checks, run_vm_health_checks
@@ -115,6 +115,16 @@ async def _lock_site_configs(*sites: str):
 
 
 def _validate_vm_backend_auth(vm_name: str, vm: VMConfig) -> None:
+    for field in ("key", "putty_key"):
+        if getattr(vm, field) and not getattr(vm, f"{field}_ref"):
+            raise HTTPException(status_code=400, detail="Select an existing global key; inline VM keys are not allowed.")
+    try:
+        values = vm.model_dump(exclude_none=True)
+        config_store._resolve_site_keys({"vms": {vm_name: values}})
+        vm.key = values.get("key")
+        vm.putty_key = values.get("putty_key")
+    except config_store.ConfigStoreError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not (vm.password and vm.password.strip()) and not (vm.key and vm.key.strip()):
         raise HTTPException(
             status_code=400,
@@ -420,6 +430,7 @@ app.include_router(connections.router)
 app.include_router(files.router)
 app.include_router(auth.router)
 app.include_router(users.router)
+app.include_router(keys.router)
 
 
 async def _send_ws_error(websocket: WebSocket, message: str) -> None:
@@ -707,7 +718,7 @@ async def put_config(
                 logger.exception("Failed to restore site config %s after VM reference cleanup failed.", site)
             raise
 
-        connection_fields = ("ip", "user", "port", "password", "key", "putty_key", "jump_site", "jump_vm")
+        connection_fields = ("ip", "user", "port", "password", "key", "putty_key", "key_ref", "putty_key_ref", "jump_site", "jump_vm")
         changed_vms: set[str] = set()
         for vm_name, old_vm in existing.vms.items():
             new_vm = saved.vms.get(vm_name)
@@ -814,7 +825,7 @@ async def update_vm_config(
         configs[site] = candidate
         _validate_vm_jump_hosts(configs, {site})
         saved = config_store.save_config(candidate)
-        connection_fields = ("ip", "user", "port", "password", "key", "putty_key", "jump_site", "jump_vm")
+        connection_fields = ("ip", "user", "port", "password", "key", "putty_key", "key_ref", "putty_key_ref", "jump_site", "jump_vm")
         if any(getattr(old_vm, field) != getattr(updated_vm, field) for field in connection_fields):
             _close_sftp_vm_dependencies(site, {vm}, *configs.values(), config)
         return saved

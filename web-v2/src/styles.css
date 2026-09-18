@@ -3397,3 +3397,22 @@ table,
   min-width: 0;
   max-height: 100%;
 }
+
+.keys-workspace .form-grid {
+  padding: 18px;
+  align-items: start;
+}
+.keys-workspace .form-grid label {
+  align-content: start;
+}
+.keys-workspace .form-grid p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.keys-workspace .form-grid button {
+  justify-self: start;
+}
+.keys-workspace > [role] {
+  margin: 0 18px 18px;
+}

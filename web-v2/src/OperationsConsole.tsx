@@ -2,6 +2,8 @@ import { type FormEvent, lazy, Suspense, useEffect, useMemo, useRef, useState } 
 
 import {
   AUTH_REQUIRED_EVENT,
+  getGlobalKeys,
+  type GlobalKey,
   createActionConfig,
   createConfig,
   createServiceConfig,
@@ -69,6 +71,7 @@ import {
   type VmEditorDraft,
 } from "./siteVmConfig";
 import { ActionExecutionDialog } from "./components/ActionExecutionDialog";
+const LazyKeysWorkspace = lazy(() => import("./components/KeysWorkspace").then((module) => ({ default: module.KeysWorkspace })));
 const LazyAccessManagement = lazy(() =>
   import("./components/AccessManagement").then((module) => ({ default: module.AccessManagement })),
 );
@@ -88,7 +91,7 @@ const LazyActionEditor = lazy(() =>
   import("./components/ActionEditor").then((module) => ({ default: module.ActionEditor })),
 );
 
-type Workspace = "dashboard" | "site" | "vm" | "users" | "scripts" | "debug";
+type Workspace = "keys" | "dashboard" | "site" | "vm" | "users" | "scripts" | "debug";
 type VmTab = "overview" | "services" | "shell" | "files" | "config";
 type StatusFilter = "all" | "problem" | HealthDisplayStatus;
 type ThemeMode = "light" | "dark";
@@ -937,6 +940,7 @@ export function OperationsConsole() {
   }
 
   function currentWorkspaceContext() {
+    if (workspace === "keys") return fixedContext("全局配置", "工作区：密钥管理");
     if (workspace === "scripts") return fixedContext("开发配置", "工作区：共享脚本");
     if (workspace === "users") return fixedContext("系统管理", "工作区：用户与权限");
     if (workspace === "debug") return fixedContext("连接调试", "工作区：连接调试");
@@ -1077,6 +1081,7 @@ export function OperationsConsole() {
         <div className="sidebar-system">
           {user.is_local_admin && <button className={workspace === "users" ? "active" : ""} type="button" onClick={() => void changeWorkspace("users")}>用户与权限</button>}
           {user.is_dev && <button className={workspace === "debug" ? "active" : ""} type="button" onClick={() => void changeWorkspace("debug")}>连接调试</button>}
+          {(user.is_local_admin || user.is_dev) && <button className={workspace === "keys" ? "active" : ""} type="button" onClick={() => void changeWorkspace("keys")}>全局密钥</button>}
           {user.is_dev && <button className={workspace === "scripts" ? "active" : ""} type="button" onClick={() => void changeWorkspace("scripts")}>共享脚本</button>}
         </div>
       </aside>
@@ -1084,7 +1089,7 @@ export function OperationsConsole() {
       <main className="main-area">
         <header className="top-header">
           <div className="header-context">
-            <span>{workspace === "dashboard" ? "全局资源" : workspace === "site" ? selection.site : workspace === "users" ? "系统管理" : workspace === "debug" ? "连接调试" : workspace === "scripts" ? "开发配置" : `${selection.site} / ${selection.vm}`}</span>
+            <span>{workspace === "dashboard" ? "全局资源" : workspace === "site" ? selection.site : workspace === "users" ? "系统管理" : workspace === "debug" ? "连接调试" : workspace === "scripts" ? "开发配置" : workspace === "keys" ? "全局密钥" : `${selection.site} / ${selection.vm}`}</span>
             {user.is_dev && <span className="mode-badge">DEV</span>}
           </div>
           <div className="header-actions">
@@ -1185,6 +1190,11 @@ export function OperationsConsole() {
           {workspace === "users" && user.is_local_admin && (
             <Suspense fallback={<div className="panel empty-state">正在加载用户与权限...</div>}>
               <LazyAccessManagement sites={Object.keys(data.configs)} />
+            </Suspense>
+          )}
+          {workspace === "keys" && (user.is_local_admin || user.is_dev) && (
+            <Suspense fallback={<div className="panel empty-state">正在加载全局密钥...</div>}>
+              <LazyKeysWorkspace onDirtyChange={setEditorDirty} />
             </Suspense>
           )}
           {workspace === "scripts" && user.is_dev && (
@@ -1347,7 +1357,17 @@ function SiteWorkspace({
   onDelete,
 }: SiteWorkspaceProps) {
   const [selectedVms, setSelectedVms] = useState<string[]>([]);
+  const [globalKeys, setGlobalKeys] = useState<GlobalKey[]>([]);
+  const [keyLoadError, setKeyLoadError] = useState("");
   const [vmEditor, setVmEditor] = useState<VmEditorSession | null>(null);
+  useEffect(() => {
+    if (!vmEditor) return;
+    let active = true;
+    setGlobalKeys([]);
+    setKeyLoadError("");
+    getGlobalKeys().then((keys) => { if (active) setGlobalKeys(keys); }).catch((error) => { if (active) setKeyLoadError(String(error)); });
+    return () => { active = false; };
+  }, [Boolean(vmEditor)]);
   const vmNames = useMemo(() => rows.map((row) => row.name), [rows]);
   const vmNamesKey = vmNames.join("\u0000");
   const checkingSite = checking === config.site || checking === `batch:${config.site}`;
@@ -1506,8 +1526,9 @@ function SiteWorkspace({
               <label>SSH 跳板站点<select value={vmEditor.draft.jumpSite || config.site} disabled={saving} onChange={(event) => updateVmDraft({ jumpSite: event.target.value, jumpVm: "" })}>{!configs[vmEditor.draft.jumpSite || config.site] && <option value={vmEditor.draft.jumpSite}>{vmEditor.draft.jumpSite}（当前不可访问）</option>}{Object.values(configs).sort((left, right) => `${left.tag}/${left.site}`.localeCompare(`${right.tag}/${right.site}`)).map((siteConfig) => <option value={siteConfig.site} key={siteConfig.site}>{siteCategory(siteConfig)} / {siteConfig.site}</option>)}</select></label>
               <label>SSH 跳板 VM<select value={vmEditor.draft.jumpVm} disabled={saving} onChange={(event) => updateVmDraft({ jumpVm: event.target.value })}><option value="">不使用跳板，直接连接</option>{!configs[vmEditor.draft.jumpSite || config.site] && vmEditor.draft.jumpVm && <option value={vmEditor.draft.jumpVm}>{vmEditor.draft.jumpVm}（当前不可访问）</option>}{Object.entries(configs[vmEditor.draft.jumpSite || config.site]?.vms ?? {}).filter(([name, candidate]) => !((vmEditor.draft.jumpSite || config.site) === config.site && name === vmEditor.originalName) && !candidate.jump_vm).sort(([left], [right]) => left.localeCompare(right)).map(([name, candidate]) => <option value={name} key={name}>{name} · {candidate.ip}</option>)}</select></label>
               <label className="full-width">密码<input type="password" autoComplete="new-password" value={vmEditor.draft.password} disabled={saving} onChange={(event) => updateVmDraft({ password: event.target.value })} placeholder={vmEditor.originalName === null ? "可选" : "留空将清除密码"} /></label>
-              <label className="full-width">OpenSSH 私钥<textarea rows={5} value={vmEditor.draft.key} disabled={saving} onChange={(event) => updateVmDraft({ key: event.target.value })} placeholder="可选：私钥正文或现有后端支持的编码内容" /></label>
-              <label className="full-width">PuTTY 私钥<textarea rows={5} value={vmEditor.draft.puttyKey} disabled={saving} onChange={(event) => updateVmDraft({ puttyKey: event.target.value })} placeholder="可选：PPK 内容" /></label>
+              <label className="full-width">OpenSSH 密钥<select value={vmEditor.draft.key} disabled={saving || Boolean(keyLoadError)} onChange={(event) => updateVmDraft({ key: event.target.value })}><option value="">不使用密钥</option>{globalKeys.filter((key) => key.format === "openssh").map((key) => <option key={key.alias} value={key.alias}>{key.alias}</option>)}</select></label>
+              <label className="full-width">PuTTY 导出密钥<select value={vmEditor.draft.puttyKey} disabled={saving || Boolean(keyLoadError)} onChange={(event) => updateVmDraft({ puttyKey: event.target.value })}><option value="">不配置</option>{globalKeys.filter((key) => key.format === "putty").map((key) => <option key={key.alias} value={key.alias}>{key.alias}</option>)}</select></label>
+              {keyLoadError && <p role="alert">密钥列表加载失败：{keyLoadError}</p>}
               <label className="full-width vm-health-toggle"><input type="checkbox" checked={vmEditor.draft.healthCheckEnabled} disabled={saving} onChange={(event) => updateVmDraft({ healthCheckEnabled: event.target.checked })} />启用 VM 健康检查</label>
               {vmEditor.draft.healthCheckEnabled && <>
                 <label>脚本来源<select value={vmEditor.draft.healthCheckScriptId ? "shared" : "inline"} disabled={saving} onChange={(event) => updateVmDraft({ healthCheckScriptId: event.target.value === "shared" ? (vmEditor.draft.healthCheckScriptId || scripts[0]?.id || "") : "" })}><option value="inline">内联脚本</option><option value="shared" disabled={scripts.length === 0}>共享脚本</option></select></label>
@@ -1519,7 +1540,7 @@ function SiteWorkspace({
               </>}
             </div>
             <div className="vm-editor-actions">
-              <span>必须配置密码或 OpenSSH 私钥；PuTTY 密钥仅用于客户端导出。</span>
+              <span>必须配置密码或选择已有 OpenSSH 密钥。新密钥请先到“全局密钥”上传；PuTTY 密钥仅用于客户端导出。</span>
               <div className="button-row">
                 <button className="button" type="button" disabled={saving} onClick={() => setVmEditor(null)}>取消</button>
                 <button className="button primary" type="submit" disabled={saving}>{saving ? "保存中..." : "保存 VM"}</button>
@@ -2180,7 +2201,7 @@ function VmOverview({ config, vmName, vm, healthByVm, healthByService }: {
       <section className="panel info-panel">
         <div className="panel-heading"><div><h3>VM 基本信息</h3><p>仅展示当前 API 实际返回的字段。</p></div></div>
         <dl>
-          <div><dt>VM 名称</dt><dd>{vmName}</dd></div><div><dt>站点 / 分组</dt><dd>{config.site}</dd></div><div><dt>标签</dt><dd>{config.tag || "—"}</dd></div><div><dt>IP</dt><dd>{vm.ip || "无远程详情权限"}</dd></div><div><dt>SSH 用户</dt><dd>{vm.user || "—"}</dd></div><div><dt>SSH 端口</dt><dd>{vm.port || "—"}</dd></div><div><dt>SSH 跳板</dt><dd>{vm.jump_vm ? `${vm.jump_site || config.site} / ${vm.jump_vm}` : "直接连接"}</dd></div><div><dt>密码凭据</dt><dd>{vm.password ? "已配置" : "未配置或不可见"}</dd></div><div><dt>密钥凭据</dt><dd>{vm.key || vm.putty_key ? "已配置" : "未配置或不可见"}</dd></div>
+          <div><dt>VM 名称</dt><dd>{vmName}</dd></div><div><dt>站点 / 分组</dt><dd>{config.site}</dd></div><div><dt>标签</dt><dd>{config.tag || "—"}</dd></div><div><dt>IP</dt><dd>{vm.ip || "无远程详情权限"}</dd></div><div><dt>SSH 用户</dt><dd>{vm.user || "—"}</dd></div><div><dt>SSH 端口</dt><dd>{vm.port || "—"}</dd></div><div><dt>SSH 跳板</dt><dd>{vm.jump_vm ? `${vm.jump_site || config.site} / ${vm.jump_vm}` : "直接连接"}</dd></div><div><dt>密码凭据</dt><dd>{vm.password ? "已配置" : "未配置或不可见"}</dd></div><div><dt>密钥凭据</dt><dd>{vm.key_ref || vm.putty_key_ref || vm.key || vm.putty_key ? "已配置" : "未配置或不可见"}</dd></div>
         </dl>
       </section>
       <section className="panel service-health-list">

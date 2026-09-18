@@ -1,6 +1,7 @@
 fastapi
 uvicorn[standard]
 paramiko
+cryptography
 pydantic
 typing_extensions
 asyncpg

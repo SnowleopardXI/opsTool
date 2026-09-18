@@ -137,6 +137,8 @@ export interface VMConfig {
   password?: string;
   key?: string;
   putty_key?: string;
+  key_ref?: string;
+  putty_key_ref?: string;
   jump_site?: string | null;
   jump_vm?: string | null;
   health_check?: HealthCheckConfig | null;

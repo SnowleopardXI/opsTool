@@ -691,3 +691,8 @@ export function vmShellSocket(site: string, vm: string): WebSocket {
   const parts = [site, vm].map(encodeURIComponent).join("/");
   return authenticatedWebSocket(`${WS_BASE}/ws/shell/${parts}`);
 }
+
+export interface GlobalKey { alias: string; format: "openssh" | "putty" }
+export const getGlobalKeys = () => request<GlobalKey[]>("/api/keys");
+export const uploadGlobalKey = (alias: string, content: string, passphrase: string) =>
+  request<GlobalKey>("/api/keys", { method: "POST", body: JSON.stringify({ alias, content, passphrase }) });

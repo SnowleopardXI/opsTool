@@ -11,7 +11,7 @@ const config: SiteConfig = {
       user: "root",
       port: 22,
       password: "old",
-      key: "/keys/lab",
+      key_ref: "lab-key",
       health_check: { script: "true", variables: {}, timeout_seconds: 10 },
       services: {
         api: { location: "/srv/api", actions: {} },
@@ -37,7 +37,9 @@ describe("site VM configuration", () => {
       port: 2222,
       password: "secret",
       key: undefined,
+      key_ref: undefined,
       putty_key: undefined,
+      putty_key_ref: undefined,
       jump_site: undefined,
       jump_vm: undefined,
       health_check: null,
@@ -52,6 +54,8 @@ describe("site VM configuration", () => {
       password: "",
     });
 
+    expect(saved.vms.existing.key_ref).toBe("lab-key");
+    expect(saved.vms.existing.key).toBeUndefined();
     expect(saved.vms.existing.ip).toBe("10.0.0.9");
     expect(saved.vms.existing.password).toBeUndefined();
     expect(saved.vms.existing.services).toEqual(config.vms.existing.services);
