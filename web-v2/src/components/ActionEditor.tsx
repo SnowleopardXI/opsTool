@@ -21,6 +21,7 @@ interface ActionEditorProps {
   theme: "light" | "dark";
   saving: boolean;
   dirty: boolean;
+  isLocalAdmin: boolean;
   onChange: (action: ActionValue) => void;
   onSave: () => void;
 }
@@ -32,6 +33,7 @@ export function ActionEditor({
   theme,
   saving,
   dirty,
+  isLocalAdmin,
   onChange,
   onSave,
 }: ActionEditorProps) {
@@ -85,7 +87,7 @@ export function ActionEditor({
       <div className="action-definition-heading">
         <div>
           <strong>执行内容</strong>
-          <small>修改服务动作实际执行的脚本和默认变量。</small>
+          <small>{isLocalAdmin ? "修改服务动作实际执行的脚本和默认变量。" : "修改服务动作实际执行的脚本。"}</small>
         </div>
         <button className="button primary-soft" type="button" onClick={onSave} disabled={saving || !dirty}>
           {saving ? "保存中..." : "保存动作"}
@@ -139,7 +141,7 @@ export function ActionEditor({
         </div>
       )}
 
-      <div className="action-default-variables">
+      {isLocalAdmin && <div className="action-default-variables">
         <div className="action-definition-heading compact">
           <div>
             <strong>默认变量</strong>
@@ -155,7 +157,7 @@ export function ActionEditor({
           </div>
         ))}
         {Object.keys(variables).length === 0 && <div className="empty-inline">没有默认变量</div>}
-      </div>
+      </div>}
     </section>
   );
 }

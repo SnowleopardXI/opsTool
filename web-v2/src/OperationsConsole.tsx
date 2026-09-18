@@ -2054,6 +2054,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
                     theme={theme}
                     saving={saving}
                     dirty={actionDraftDirty}
+                    isLocalAdmin={user.is_local_admin}
                     onChange={changeActionDraft}
                     onSave={() => void saveActionDraft()}
                   />
