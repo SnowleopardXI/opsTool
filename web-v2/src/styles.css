@@ -3416,3 +3416,25 @@ table,
 .keys-workspace > [role] {
   margin: 0 18px 18px;
 }
+
+.file-editor-panel > .file-versions {
+  flex-shrink: 1;
+  min-height: 100px;
+  max-height: 55%;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.file-versions p { overflow-wrap: anywhere; }
+.file-version-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.file-version-row > div { min-width: 0; }
+.file-version-row small { display: block; overflow-wrap: anywhere; }

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   collectTextMatches,
+  fileVersions,
+  versionDate,
   formatFileSize,
   joinRemotePath,
   nextSort,
@@ -61,5 +63,26 @@ describe("remote file utilities", () => {
       { from: 8, to: 11 },
     ]);
     expect(collectTextMatches("text", "  ")).toEqual([]);
+  });
+});
+
+describe("file version history", () => {
+  it("matches the exact original filename, excludes directories and symlinks, and sorts collision counters numerically", () => {
+    const entry = (name: string, extra = {}) => ({ name, path: `/etc/${name}`, size: 1, is_dir: false, ...extra });
+    const entries = [
+      entry("app.conf.20260920_100000.2.bak"),
+      entry("other.conf.20260920_100000.bak"),
+      entry("app.conf.20260920_100000.10.bak"),
+      entry("app.conf.20260920_100000.bak"),
+      entry("app.conf.20260921_100000.bak", { is_dir: true }),
+      entry("app.conf.20260922_100000.bak", { is_symlink: true }),
+      entry("app.conf.20260919_100000.bak"),
+    ];
+    expect(fileVersions(entries, "app.conf").map((item) => item.name)).toEqual([
+      "app.conf.20260920_100000.10.bak", "app.conf.20260920_100000.2.bak",
+      "app.conf.20260920_100000.bak", "app.conf.20260919_100000.bak",
+    ]);
+    expect(versionDate(entries[0].name)).toBe("2026-09-20 10:00:00 (#2)");
+    expect(fileVersions(entries, "app")).toEqual([]);
   });
 });

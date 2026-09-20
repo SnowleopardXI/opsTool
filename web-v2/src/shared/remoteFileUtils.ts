@@ -128,3 +128,19 @@ export function collectTextMatches(content: string, keyword: string): TextMatchR
 
   return matches;
 }
+
+export function fileVersions(entries: SftpEntry[], baseName: string) {
+  return entries.filter((entry) => !entry.is_dir && !entry.is_symlink &&
+    parseVersionBackupName(entry.name)?.baseName === baseName)
+    .sort((a, b) => {
+      const left = parseVersionBackupName(a.name)!.versionTag.split(".");
+      const right = parseVersionBackupName(b.name)!.versionTag.split(".");
+      return right[0].localeCompare(left[0]) || Number(right[1] || 0) - Number(left[1] || 0);
+    });
+}
+
+export function versionDate(name: string) {
+  const tag = parseVersionBackupName(name)?.versionTag;
+  if (!tag) return "";
+  return `${tag.slice(0, 4)}-${tag.slice(4, 6)}-${tag.slice(6, 8)} ${tag.slice(9, 11)}:${tag.slice(11, 13)}:${tag.slice(13, 15)}${tag.includes(".") ? ` (#${tag.split(".")[1]})` : ""}`;
+}

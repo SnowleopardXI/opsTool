@@ -6,6 +6,7 @@ import {
   createSftpEntry,
   deleteSftp,
   diffRemoteFileWithContent,
+  diffRemoteFiles,
   downloadSftp,
   listSftp,
   openRemoteFile,
@@ -16,10 +17,12 @@ import {
 import type { SftpEntry } from "../shared/types";
 import {
   formatFileSize,
+  fileVersions,
   parentRemotePath,
   sortEntries,
   visibleEntries,
 } from "../shared/remoteFileUtils";
+import { FileVersionsPanel } from "./FileVersionsPanel";
 import { registerConnectionReleaser } from "../connectionCleanup";
 import { showUiConfirm, showUiPrompt } from "../dialogs";
 import { resourceContext } from "../resourceContext";
@@ -73,6 +76,9 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
   const [diff, setDiff] = useState("");
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
+  const [versionFile, setVersionFile] = useState<SftpEntry | null>(null);
+  const [versionDiff, setVersionDiff] = useState("");
+
   const busy = Boolean(busyLabel);
   const dirty = Boolean(openedPath && content !== originalContent);
   const fileContext = (remotePath?: string) => resourceContext(
@@ -101,6 +107,8 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
     setOriginalContent("");
     setDiff("");
     setContextMenu(null);
+    setVersionFile(null);
+    setVersionDiff("");
     onDirtyChange(false);
     void loadDirectory(nextPath, { activate: true, resetTree: true, force: true });
   }, [initialPath, site, vm]);
@@ -258,6 +266,69 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
       if (requestSerial === requestSerialRef.current) setBusyLabel("");
+    }
+  }
+
+  async function showVersions(entry: SftpEntry) {
+    if (busy) return;
+    setContextMenu(null);
+    setVersionFile(entry);
+    setVersionDiff("");
+    const serial = requestSerialRef.current;
+    setBusyLabel("正在读取历史版本...");
+    setMessage("");
+    try {
+      await fetchDirectory(parentRemotePath(entry.path) || ".", serial);
+    } catch (error) {
+      if (serial === requestSerialRef.current) setMessage(String(error));
+    } finally {
+      if (serial === requestSerialRef.current) setBusyLabel("");
+    }
+  }
+
+  async function manageVersion(version: SftpEntry, action: "load" | "diff" | "delete") {
+    if (busy || !versionFile) return;
+    const target = versionFile;
+    const serial = requestSerialRef.current;
+    setBusyLabel("正在处理历史版本...");
+    setMessage("");
+    try {
+      if (action === "delete") {
+        if (!(await showUiConfirm(`确认删除历史版本 ${version.name}？此操作无法撤销。`, {
+          danger: true, context: fileContext(version.path),
+        })) || serial !== requestSerialRef.current) return;
+        await deleteSftp(site, vm, version.path);
+        if (serial !== requestSerialRef.current) return;
+        setVersionDiff("");
+        setMessage(`已删除版本 ${version.name}`);
+        await fetchDirectory(parentRemotePath(target.path) || ".", serial);
+      } else if (action === "diff") {
+        const result = openedPath === target.path
+          ? await diffRemoteFileWithContent(site, vm, version.path, `${target.path}（当前编辑内容）`, content)
+          : await diffRemoteFiles(site, vm, version.path, target.path);
+        if (serial === requestSerialRef.current) setVersionDiff(result.diff || "没有差异");
+      } else {
+        if (dirty && !(await showUiConfirm("加载版本将放弃当前未保存修改，确定继续吗？", {
+          danger: true, context: fileContext(openedPath),
+        }))) return;
+        if (serial !== requestSerialRef.current) return;
+        const current = await openRemoteFile(site, vm, target.path);
+        const historical = await openRemoteFile(site, vm, version.path);
+        if (serial !== requestSerialRef.current) return;
+        if (current.requires_confirmation || historical.requires_confirmation) {
+          throw new Error("该文件或历史版本不是 UTF-8 文本，无法安全加载到编辑器。");
+        }
+        setOpenedPath(target.path);
+        setOriginalContent(current.content);
+        setContent(historical.content);
+        setDiff("");
+        setVersionFile(null);
+        setMessage(`已加载 ${version.name}，点击保存后写回原文件；保存时自动备份当前文件。`);
+      }
+    } catch (error) {
+      if (serial === requestSerialRef.current) setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (serial === requestSerialRef.current) setBusyLabel("");
     }
   }
 
@@ -689,6 +760,16 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
         {serviceName && <div className={useSudo ? "file-permission-note sudo" : "file-permission-note"}>
           当前使用服务 <strong>{serviceName}</strong> 的权限策略：{useSudo ? "保存文件时自动使用 sudo" : "使用 SSH 用户权限保存"}。
         </div>}
+        {versionFile && <FileVersionsPanel
+          file={versionFile}
+          versions={fileVersions(directoryEntries[parentRemotePath(versionFile.path) || "."] ?? [], versionFile.name)}
+          busy={busy}
+          diff={versionDiff}
+          compareLabel={openedPath === versionFile.path ? "当前编辑内容" : "服务器当前文件"}
+          onClose={() => setVersionFile(null)}
+          onRefresh={() => void showVersions(versionFile)}
+          onAction={(version, action) => void manageVersion(version, action)}
+        />}
         <div className="file-editor">
           <CodeMirror
             value={content}
@@ -731,6 +812,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
           {contextMenu.entry?.is_dir && <button type="button" role="menuitem" onClick={() => void enterDirectory(contextMenu.entry as SftpEntry)}>设为当前目录</button>}
           {contextMenu.entry && !contextMenu.entry.is_dir && <button type="button" role="menuitem" onClick={() => void openEntry(contextMenu.entry as SftpEntry)}>打开</button>}
           {contextMenu.entry && !contextMenu.entry.is_dir && <button type="button" role="menuitem" onClick={() => void downloadEntry(contextMenu.entry as SftpEntry)}>下载</button>}
+          {contextMenu.entry && !contextMenu.entry.is_dir && <button type="button" role="menuitem" onClick={() => void showVersions(contextMenu.entry as SftpEntry)}>版本管理</button>}
           <button type="button" role="menuitem" onClick={() => void loadDirectory(contextTargetPath, { activate: contextTargetPath === path })}>刷新</button>
           {(contextMenu.entry?.is_dir || !contextMenu.entry) && <button type="button" role="menuitem" onClick={() => void createEntry("directory", contextTargetPath)}>新建目录</button>}
           {(contextMenu.entry?.is_dir || !contextMenu.entry) && <button type="button" role="menuitem" onClick={() => void createEntry("file", contextTargetPath)}>新建文件</button>}
