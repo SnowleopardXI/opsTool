@@ -208,7 +208,7 @@ SSH 与 SFTP 的连接、认证、通道和 I/O 时长由 `configs/ssh.json` 控
 所有 timeout 字段单位均为秒；`keepalive_seconds` 设为 `0` 可关闭 SSH keepalive。
 每个 SSH 会话独立按焦点计时：切换到其他终端标签或离开终端窗口，连续 `ssh_page_idle_timeout_seconds` 秒未获得焦点时，会显示该会话的继续使用确认；
 在 `ssh_page_idle_prompt_timeout_seconds` 秒内未确认继续，将仅终止提示对应的 SSH 连接，其他会话不受影响。多个会话超时会依次提示。
-SFTP 复用同一个 `ssh_page_idle_timeout_seconds` 空闲时长：从最近一次文件操作结束计时，超时后由后端回收，正在执行的操作不会被空闲回收中断。切换 VM、Service 或离开文件管理页会保留旧连接，返回时可复用。`sftp_pool_idle_seconds` 仅为旧配置兼容字段，不再决定回收时间。关闭浏览器文件管理页或主动退出登录仍执行连接清理。
+SFTP 复用同一个 `ssh_page_idle_timeout_seconds` 空闲时长：从最近一次文件操作结束计时，超时后由后端回收，正在执行的操作不会被空闲回收中断。每次文件操作在同一底层 SSH 连接上配对打开 SFTP 与 SSH 命令子通道；目录元数据扫描、服务器内备份、重命名、创建和删除走 SSH 命令，正文上传、下载和读写走 SFTP。SFTP 租约结束或异常时，配对的命令子通道同时关闭。切换 VM、Service 或离开文件管理页会保留底层连接，返回时可复用。`sftp_pool_idle_seconds` 仅为旧配置兼容字段，不再决定回收时间。关闭浏览器文件管理页或主动退出登录仍执行连接清理。
 连接调试分别显示登录用户、远端账号、连接开始时间、持续时长和最后更新时间。
 
 ## 5.4 启动服务

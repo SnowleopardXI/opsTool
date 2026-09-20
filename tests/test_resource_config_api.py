@@ -161,6 +161,7 @@ class ResourceConfigApiTests(unittest.IsolatedAsyncioTestCase):
         }))
         request = make_request()
         request.state.audit_user = make_user(
+            is_dev=False,
             is_local_admin=False,
             all_sites=False,
             sites=frozenset({"lab"}),

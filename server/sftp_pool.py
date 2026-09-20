@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import socket
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -111,6 +112,72 @@ def _open_timed_sftp(client: paramiko.SSHClient) -> paramiko.SFTPClient:
     except Exception:
         channel.close()
         raise
+
+
+@dataclass(frozen=True)
+class SftpCommandResult:
+    exit_code: int
+    stdout: bytes
+    stderr: bytes
+
+
+class SftpCommandSession:
+    """Open short-lived SSH exec channels tied to one SFTP lease."""
+
+    def __init__(self, client: paramiko.SSHClient, sftp: Optional[paramiko.SFTPClient] = None) -> None:
+        self._client = client
+        self._sftp_channel = sftp.get_channel() if sftp is not None else None
+        self._channel: Optional[paramiko.Channel] = None
+        self._closed = False
+
+    def run(self, command: str) -> SftpCommandResult:
+        if self._closed:
+            raise RuntimeError("SFTP command session is closed")
+        settings = load_ssh_config()
+        transport = self._client.get_transport()
+        if transport is None or not transport.is_active():
+            raise paramiko.SSHException("SSH transport is not active")
+
+        channel = transport.open_session(timeout=settings.channel_open_timeout_seconds)
+        self._channel = channel
+        stdout = bytearray()
+        stderr = bytearray()
+        deadline = monotonic() + settings.remote_command_timeout_seconds
+        try:
+            channel.settimeout(settings.channel_request_timeout_seconds)
+            channel.exec_command(command)
+            channel.settimeout(settings.channel_io_timeout_seconds)
+            while True:
+                while channel.recv_ready():
+                    stdout.extend(channel.recv(65536))
+                while channel.recv_stderr_ready():
+                    stderr.extend(channel.recv_stderr(65536))
+                if channel.exit_status_ready():
+                    while channel.recv_ready():
+                        stdout.extend(channel.recv(65536))
+                    while channel.recv_stderr_ready():
+                        stderr.extend(channel.recv_stderr(65536))
+                    return SftpCommandResult(channel.recv_exit_status(), bytes(stdout), bytes(stderr))
+                if self._closed:
+                    raise paramiko.SSHException("Paired SSH command channel was closed")
+                if self._sftp_channel is not None and self._sftp_channel.closed:
+                    raise paramiko.SSHException("Paired SFTP channel closed while the file command was running")
+                if monotonic() >= deadline:
+                    raise TimeoutError(
+                        f"Remote file command timed out after {settings.remote_command_timeout_seconds:g} seconds"
+                    )
+                time.sleep(min(settings.poll_interval_seconds, 0.01))
+        finally:
+            channel.close()
+            if self._channel is channel:
+                self._channel = None
+
+    def close(self) -> None:
+        self._closed = True
+        channel = self._channel
+        self._channel = None
+        if channel is not None:
+            channel.close()
 
 
 _pool_lock = threading.RLock()
@@ -212,6 +279,22 @@ def lease_sftp_connection(
             except Exception:
                 pass
         _release_connection(key, connection_lock, connection)
+
+
+@contextmanager
+def lease_sftp_command_connection(
+    site: str,
+    vm_name: str,
+    pool_owner: object = "shared",
+) -> Iterator[tuple[paramiko.SFTPClient, SftpCommandSession]]:
+    """Pair an SFTP channel with SSH exec channels on the same transport."""
+    with lease_sftp_connection(site, vm_name, pool_owner) as (client, sftp):
+        commands = SftpCommandSession(client, sftp)
+        try:
+            yield sftp, commands
+        finally:
+            # Closing the SFTP lease also interrupts its paired command channel.
+            commands.close()
 
 
 @contextmanager

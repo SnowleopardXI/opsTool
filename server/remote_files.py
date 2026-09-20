@@ -32,7 +32,7 @@ from typing import Optional
 from uuid import uuid4
 
 from .config_store import load_config, load_ssh_config
-from .sftp_pool import lease_sftp_connection, lease_ssh_client
+from .sftp_pool import SftpCommandSession, lease_sftp_command_connection, lease_sftp_connection, lease_ssh_client
 
 
 MAX_TEXT_FILE_BYTES = 1 * 1024 * 1024
@@ -150,7 +150,12 @@ def _sudo_backup_path(client, password: Optional[str], remote_path: str) -> str:
     return candidate
 
 
-def _save_remote_text_file_sftp(sftp, path: str, payload: bytes) -> tuple[str, Optional[str], int]:
+def _save_remote_text_file_sftp(
+    sftp,
+    path: str,
+    payload: bytes,
+    commands: Optional[SftpCommandSession] = None,
+) -> tuple[str, Optional[str], int]:
     backup_path: Optional[str] = None
 
     try:
@@ -160,8 +165,14 @@ def _save_remote_text_file_sftp(sftp, path: str, payload: bytes) -> tuple[str, O
 
     if current_data is not None:
         backup_path = _backup_path(sftp, path)
-        with sftp.open(backup_path, "wb") as backup_file:
-            backup_file.write(current_data)
+        if commands is None:
+            with sftp.open(backup_path, "wb") as backup_file:
+                backup_file.write(current_data)
+        else:
+            result = commands.run(f"cp -- {shlex.quote(path)} {shlex.quote(backup_path)}")
+            if result.exit_code != 0:
+                detail = result.stderr.decode("utf-8", errors="replace").strip()
+                raise OSError(detail or f"Remote copy command failed with exit code {result.exit_code}")
 
     parent = posixpath.dirname(path)
     if parent and parent != ".":
@@ -237,8 +248,8 @@ def save_remote_text_file(
     if use_sudo:
         return _save_remote_text_file_sudo(site, vm_name, vm.password, path, payload, pool_owner)
 
-    with lease_sftp_connection(site, vm_name, pool_owner) as (_, sftp):
-        return _save_remote_text_file_sftp(sftp, path, payload)
+    with lease_sftp_command_connection(site, vm_name, pool_owner) as (sftp, commands):
+        return _save_remote_text_file_sftp(sftp, path, payload, commands)
 
 
 def diff_remote_text_files(

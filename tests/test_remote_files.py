@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from server import remote_files
+from server.sftp_pool import SftpCommandResult
 
 
 class MemoryWriter(io.BytesIO):
@@ -87,6 +88,22 @@ class RemoteFileTests(unittest.TestCase):
             path, backup, size = remote_files._save_remote_text_file_sftp(sftp, "/etc/app.conf", b"new")
         self.assertEqual((path, backup, size), ("/etc/app.conf", "/etc/app.conf.20260831_120000.bak", 3))
         self.assertEqual(sftp.files[backup], b"old")
+        self.assertEqual(sftp.files[path], b"new")
+
+    def test_sftp_save_uses_paired_ssh_copy_for_remote_backup(self) -> None:
+        sftp = MemorySftp({"/etc/app config": b"old"})
+        commands = Mock()
+        commands.run.return_value = SftpCommandResult(0, b"", b"")
+        with patch("server.remote_files.datetime") as now:
+            now.now.return_value.strftime.return_value = "20260831_120000"
+            path, backup, size = remote_files._save_remote_text_file_sftp(
+                sftp,
+                "/etc/app config",
+                b"new",
+                commands,
+            )
+        self.assertEqual((path, backup, size), ("/etc/app config", "/etc/app config.20260831_120000.bak", 3))
+        self.assertEqual(commands.run.call_args.args[0], "cp -- '/etc/app config' '/etc/app config.20260831_120000.bak'")
         self.assertEqual(sftp.files[path], b"new")
 
     def test_backup_name_increments_when_timestamp_name_exists(self) -> None:

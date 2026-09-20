@@ -170,6 +170,75 @@ class SftpPoolTests(unittest.TestCase):
             self.assertIs(pooled.ensure_open(make_vm()), new_client)
         old_client.close.assert_called_once_with()
 
+    def test_paired_command_session_reads_output_and_closes_channel(self) -> None:
+        channel = Mock()
+        channel.recv_ready.side_effect = [True, False, False]
+        channel.recv.return_value = b"output"
+        channel.recv_stderr_ready.side_effect = [True, False, False]
+        channel.recv_stderr.return_value = b"warning"
+        channel.exit_status_ready.return_value = True
+        channel.recv_exit_status.return_value = 3
+        transport = Mock()
+        transport.is_active.return_value = True
+        transport.open_session.return_value = channel
+        client = Mock()
+        client.get_transport.return_value = transport
+        settings = Mock(
+            channel_open_timeout_seconds=1,
+            channel_request_timeout_seconds=2,
+            channel_io_timeout_seconds=3,
+            remote_command_timeout_seconds=4,
+            poll_interval_seconds=0.001,
+        )
+
+        with patch("server.sftp_pool.load_ssh_config", return_value=settings):
+            result = sftp_pool.SftpCommandSession(client).run("find /srv")
+
+        self.assertEqual((result.exit_code, result.stdout, result.stderr), (3, b"output", b"warning"))
+        channel.exec_command.assert_called_once_with("find /srv")
+        channel.close.assert_called_once_with()
+
+    def test_ending_sftp_lease_closes_its_paired_ssh_channel(self) -> None:
+        client = Mock()
+        sftp = Mock()
+        command_channel = Mock()
+
+        @sftp_pool.contextmanager
+        def base_lease(*_args):
+            yield client, sftp
+
+        with patch("server.sftp_pool.lease_sftp_connection", base_lease):
+            with sftp_pool.lease_sftp_command_connection("lab", "vm1") as (_, commands):
+                commands._channel = command_channel
+            self.assertTrue(commands._closed)
+        command_channel.close.assert_called_once_with()
+
+    def test_sftp_interruption_stops_the_paired_ssh_command(self) -> None:
+        command_channel = Mock()
+        command_channel.recv_ready.return_value = False
+        command_channel.recv_stderr_ready.return_value = False
+        command_channel.exit_status_ready.return_value = False
+        transport = Mock()
+        transport.is_active.return_value = True
+        transport.open_session.return_value = command_channel
+        client = Mock()
+        client.get_transport.return_value = transport
+        sftp = Mock()
+        sftp.get_channel.return_value.closed = True
+        settings = Mock(
+            channel_open_timeout_seconds=1,
+            channel_request_timeout_seconds=2,
+            channel_io_timeout_seconds=3,
+            remote_command_timeout_seconds=4,
+            poll_interval_seconds=0.001,
+        )
+
+        with patch("server.sftp_pool.load_ssh_config", return_value=settings):
+            commands = sftp_pool.SftpCommandSession(client, sftp)
+            with self.assertRaisesRegex(sftp_pool.paramiko.SSHException, "Paired SFTP channel closed"):
+                commands.run("mv old new")
+        command_channel.close.assert_called_once_with()
+
     def test_close_target_removes_and_closes_one_pooled_connection(self) -> None:
         key = sftp_pool._connection_key("7", "lab", "vm1")
         client = Mock()
