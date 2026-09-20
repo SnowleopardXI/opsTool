@@ -3417,14 +3417,37 @@ table,
   margin: 0 18px 18px;
 }
 
-.file-editor-panel > .file-versions {
-  flex-shrink: 1;
-  min-height: 100px;
-  max-height: 55%;
-  overflow: auto;
-  padding: 12px;
+.file-versions-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1050;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgb(15 18 26 / 60%);
+}
+.file-versions {
+  display: flex;
+  flex-direction: column;
+  width: min(1280px, 100%);
+  height: min(860px, calc(100dvh - 48px));
+  min-width: 0;
+  min-height: 0;
+  padding: 24px;
+  background: var(--panel);
+  color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 12px;
+  box-shadow: 0 24px 80px rgb(0 0 0 / 30%);
+}
+.file-versions > .panel-heading { flex-shrink: 0; }
+.file-versions h2 { margin: 0; }
+.file-versions-body { flex: 1; min-height: 0; overflow: auto; }
+.file-versions .diff-preview { max-height: none; overflow: auto; }
+@media (max-width: 600px) {
+  .file-versions-backdrop { padding: 8px; }
+  .file-versions { height: calc(100dvh - 16px); padding: 12px; }
 }
 .file-versions p { overflow-wrap: anywhere; }
 .file-version-row {

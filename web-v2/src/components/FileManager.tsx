@@ -764,6 +764,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
           file={versionFile}
           versions={fileVersions(directoryEntries[parentRemotePath(versionFile.path) || "."] ?? [], versionFile.name)}
           busy={busy}
+          status={busyLabel || message}
           diff={versionDiff}
           compareLabel={openedPath === versionFile.path ? "当前编辑内容" : "服务器当前文件"}
           onClose={() => setVersionFile(null)}
