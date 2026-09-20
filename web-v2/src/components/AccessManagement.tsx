@@ -207,7 +207,7 @@ export function AccessManagement({ sites }: AccessManagementProps) {
         <div>
           <span className="eyebrow">System Management</span>
           <h1>用户与权限</h1>
-          <p>沿用现有权限模型：开发权限、站点访问范围，以及文件浏览和独立 SSH 权限。</p>
+          <p>开发权限拥有全部管理能力，忽略权限组限制；站点范围、文件和 SSH 授权仅对普通用户生效。</p>
         </div>
         <button className="button" type="button" onClick={() => void load()} disabled={loading}>刷新</button>
       </div>

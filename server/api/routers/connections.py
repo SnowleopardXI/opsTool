@@ -177,7 +177,7 @@ def dump_vm_connection_script(
 
 @router.get(
     "/api/configs/{site}/vms/{vm}/connection/key",
-    summary="Dump a configured OpenSSH or PuTTY private key (local admin, opt-in)",
+    summary="Dump a configured OpenSSH or PuTTY private key (administrator)",
     response_class=Response,
     responses={
         403: {
@@ -198,8 +198,8 @@ def dump_vm_private_key(
     ] = "openssh",
 ) -> Response:
     set_audit_target(request, resource_type="vm_private_key", site=site, vm=vm)
-    require_local_admin(request)
-    if not config_store.load_ssh_config().allow_private_key_export:
+    user = require_local_admin(request)
+    if not user.is_dev and not config_store.load_ssh_config().allow_private_key_export:
         raise HTTPException(
             status_code=403,
             detail="Private-key export is disabled in configs/ssh.json.",

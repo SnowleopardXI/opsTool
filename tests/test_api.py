@@ -50,6 +50,7 @@ class ApiDependencyTests(unittest.TestCase):
         self.assertEqual(forbidden.exception.status_code, 403)
 
         limited = make_user(
+            is_dev=False,
             is_local_admin=False,
             all_sites=False,
             sites=frozenset({"lab"}),
@@ -60,10 +61,19 @@ class ApiDependencyTests(unittest.TestCase):
             dependencies.require_remote_access(make_request(user=limited), "lab")
         self.assertEqual(remote_forbidden.exception.status_code, 403)
 
-        non_local_admin = make_user(is_local_admin=True, ad_domain="corp")
+        non_local_admin = make_user(is_dev=False, is_local_admin=True, ad_domain="corp")
         with self.assertRaises(HTTPException) as admin_forbidden:
             dependencies.require_local_admin(make_request(user=non_local_admin))
         self.assertEqual(admin_forbidden.exception.status_code, 403)
+
+    def test_dev_bypasses_group_and_local_admin_permissions(self) -> None:
+        user = make_user(is_dev=True, is_local_admin=False, ad_domain="corp",
+                         all_sites=False, sites=frozenset(),
+                         remote_access_all_sites=False, remote_access_sites=frozenset())
+        request = make_request(user=user)
+        self.assertIs(dependencies.require_local_admin(request), user)
+        self.assertIs(dependencies.require_site_access(request, "unassigned"), user)
+        self.assertIs(dependencies.require_remote_access(request, "unassigned"), user)
 
     def test_public_config_redacts_secrets_scripts_and_remote_paths(self) -> None:
         config = SiteConfig(

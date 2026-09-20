@@ -54,6 +54,7 @@ class FakePool:
 class AuditTests(unittest.TestCase):
     def test_site_and_remote_access_are_case_insensitive(self) -> None:
         user = make_user(
+            is_dev=False,
             is_local_admin=False,
             all_sites=False,
             sites=frozenset({"lab"}),

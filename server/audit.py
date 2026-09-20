@@ -67,10 +67,10 @@ class AuditUser:
     remote_access_sites: frozenset[str]
 
     def can_access_site(self, site: str) -> bool:
-        return self.is_local_admin or self.all_sites or site.casefold() in self.sites
+        return self.is_dev or self.is_local_admin or self.all_sites or site.casefold() in self.sites
 
     def can_remote_access(self, site: str) -> bool:
-        return self.is_local_admin or self.remote_access_all_sites or site.casefold() in self.remote_access_sites
+        return self.is_dev or self.is_local_admin or self.remote_access_all_sites or site.casefold() in self.remote_access_sites
 
 
 @dataclass

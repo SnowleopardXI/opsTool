@@ -1424,7 +1424,7 @@ async def create_config(
         file_path=f"configs/sites/{config.site}.json",
     )
     user = require_dev_user(request)
-    if not user.is_local_admin and not user.all_sites:
+    if not (user.is_dev or user.is_local_admin or user.all_sites):
         raise HTTPException(status_code=403, detail="Creating sites requires all-sites access.")
     _validate_config_vm_auth(config)
     _require_jump_site_access(request, config.site, config.vms)

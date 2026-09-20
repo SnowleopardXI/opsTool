@@ -235,7 +235,7 @@ function errorMessage(error: unknown) {
 
 function canRemoteAccess(user: AuthUser, site: string) {
   return (
-    user.is_local_admin ||
+    user.is_dev || user.is_local_admin ||
     user.remote_access_all_sites ||
     user.remote_access_sites.some((allowed) => allowed.toLocaleLowerCase() === site.toLocaleLowerCase())
   );
@@ -1079,7 +1079,7 @@ export function OperationsConsole() {
           </div>
         </div>
         <div className="sidebar-system">
-          {user.is_local_admin && <button className={workspace === "users" ? "active" : ""} type="button" onClick={() => void changeWorkspace("users")}>用户与权限</button>}
+          {(user.is_dev || user.is_local_admin) && <button className={workspace === "users" ? "active" : ""} type="button" onClick={() => void changeWorkspace("users")}>用户与权限</button>}
           {user.is_dev && <button className={workspace === "debug" ? "active" : ""} type="button" onClick={() => void changeWorkspace("debug")}>连接调试</button>}
           {(user.is_local_admin || user.is_dev) && <button className={workspace === "keys" ? "active" : ""} type="button" onClick={() => void changeWorkspace("keys")}>全局密钥</button>}
           {user.is_dev && <button className={workspace === "scripts" ? "active" : ""} type="button" onClick={() => void changeWorkspace("scripts")}>共享脚本</button>}
@@ -1093,7 +1093,7 @@ export function OperationsConsole() {
             {user.is_dev && <span className="mode-badge">DEV</span>}
           </div>
           <div className="header-actions">
-            {user.is_dev && (user.is_local_admin || user.all_sites) && <button className="button" type="button" onClick={() => void createSite()}>新建站点</button>}
+            {user.is_dev && <button className="button" type="button" onClick={() => void createSite()}>新建站点</button>}
             <button className="button" type="button" onClick={() => void reloadData()} disabled={loading}>{loading ? "刷新中..." : "刷新配置"}</button>
             <button className="theme-toggle" type="button" onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}>{theme === "dark" ? "亮色模式" : "暗色模式"}</button>
             {versionInfo && (
@@ -1187,7 +1187,7 @@ export function OperationsConsole() {
               onDeleteAction={(serviceName, actionName) => removeAction(selectedConfig.site, selection.vm as string, serviceName, actionName)}
             />
           )}
-          {workspace === "users" && user.is_local_admin && (
+          {workspace === "users" && (user.is_dev || user.is_local_admin) && (
             <Suspense fallback={<div className="panel empty-state">正在加载用户与权限...</div>}>
               <LazyAccessManagement sites={Object.keys(data.configs)} />
             </Suspense>
@@ -2054,7 +2054,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
                     theme={theme}
                     saving={saving}
                     dirty={actionDraftDirty}
-                    isLocalAdmin={user.is_local_admin}
+                    isLocalAdmin={user.is_dev || user.is_local_admin}
                     onChange={changeActionDraft}
                     onSave={() => void saveActionDraft()}
                   />

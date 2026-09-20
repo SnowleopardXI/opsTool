@@ -39,8 +39,8 @@ def require_remote_access(request: Request, site: str) -> audit.AuditUser:
 
 def require_local_admin(request: Request) -> audit.AuditUser:
     user = request_user(request)
-    if not user.is_local_admin or user.ad_domain.casefold() != audit.LOCAL_DOMAIN:
-        raise HTTPException(status_code=403, detail="Only the local administrator can manage users.")
+    if not (user.is_dev or (user.is_local_admin and user.ad_domain.casefold() == audit.LOCAL_DOMAIN)):
+        raise HTTPException(status_code=403, detail="This feature requires administrator permission.")
     return user
 
 
