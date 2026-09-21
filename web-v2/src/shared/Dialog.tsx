@@ -42,6 +42,7 @@ interface DialogRequest {
   responseTimeoutSeconds?: number;
   responseTimeoutLabel?: string;
   requireExplicitConfirmation?: boolean;
+  adaptiveSize?: boolean;
 }
 
 interface DialogResult {
@@ -84,6 +85,15 @@ const DIALOG_CSS = `
   overflow: auto;
   padding: 16px;
   width: min(100%, 460px);
+}
+.mt-dialog.mt-dialog-adaptive {
+  max-height: min(80vh, 720px);
+  max-width: min(calc(100vw - 40px), 760px);
+  min-width: min(calc(100vw - 40px), 360px);
+  width: fit-content;
+}
+.mt-dialog.mt-dialog-adaptive .mt-dialog-message {
+  max-width: 72ch;
 }
 .mt-dialog-title {
   font-size: 16px;
@@ -302,7 +312,7 @@ function DialogView({
     >
       <style>{DIALOG_CSS}</style>
       <section
-        className={`mt-dialog${request.requireExplicitConfirmation ? " mt-dialog-response-required" : ""}`}
+        className={`mt-dialog${request.requireExplicitConfirmation ? " mt-dialog-response-required" : ""}${request.adaptiveSize ? " mt-dialog-adaptive" : ""}`}
         role={request.requireExplicitConfirmation ? "alertdialog" : "dialog"}
         aria-modal="true"
       >
@@ -400,6 +410,7 @@ export interface AlertOptions {
   title?: string;
   confirmLabel?: string;
   targetWindow?: Window;
+  adaptiveSize?: boolean;
 }
 
 export interface ConfirmOptions extends AlertOptions {
@@ -419,7 +430,13 @@ export interface PromptOptions extends ConfirmOptions {
 
 export async function showAlert(message: string, options: AlertOptions = {}): Promise<void> {
   await showDialog(
-    { kind: "alert", message, title: options.title, confirmLabel: options.confirmLabel },
+    {
+      kind: "alert",
+      message,
+      title: options.title,
+      confirmLabel: options.confirmLabel,
+      adaptiveSize: options.adaptiveSize,
+    },
     options.targetWindow,
   );
 }

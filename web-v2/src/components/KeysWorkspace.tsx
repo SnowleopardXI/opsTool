@@ -80,6 +80,7 @@ export function KeysWorkspace({ onDirtyChange }: { onDirtyChange: (dirty: boolea
           `${usage.site} / ${usage.vm}（${usage.field === "key_ref" ? "OpenSSH 密钥" : "PuTTY 密钥"}）`
         ).join("\n")}`;
       await showUiAlert(message, {
+        adaptiveSize: true,
         context: fixedContext("全局密钥", `密钥：${key.alias}`),
         title: "密钥使用详情",
       });
@@ -119,9 +120,9 @@ export function KeysWorkspace({ onDirtyChange }: { onDirtyChange: (dirty: boolea
         <td>{key.alias}</td>
         <td>{key.format === "openssh" ? "OpenSSH" : "PuTTY"}</td>
         <td><div className="row-actions">
-          <button className="text-button" type="button" disabled={busy} onClick={() => void showDetails(key)}>{busyAction === `details:${key.alias}` ? "加载中…" : "详情"}</button>
-          <button className="text-button" type="button" disabled={busy} onClick={() => void editAlias(key)}>{busyAction === `rename:${key.alias}` ? "保存中…" : "编辑别名"}</button>
-          <button className="text-button danger-text" type="button" disabled={busy} onClick={() => void remove(key)}>{busyAction === `delete:${key.alias}` ? "删除中…" : "删除"}</button>
+          <button className="button table-action-button" type="button" disabled={busy} onClick={() => void showDetails(key)}>{busyAction === `details:${key.alias}` ? "加载中…" : "详情"}</button>
+          <button className="button table-action-button" type="button" disabled={busy} onClick={() => void editAlias(key)}>{busyAction === `rename:${key.alias}` ? "保存中…" : "编辑别名"}</button>
+          <button className="button table-action-button danger-text" type="button" disabled={busy} onClick={() => void remove(key)}>{busyAction === `delete:${key.alias}` ? "删除中…" : "删除"}</button>
         </div></td>
       </tr>)}
       {keys.length === 0 && <tr><td colSpan={3}>暂无全局密钥，请先上传。</td></tr>}
