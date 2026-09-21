@@ -90,6 +90,7 @@ export function KeysWorkspace({ onDirtyChange }: { onDirtyChange: (dirty: boolea
 
   async function remove(key: GlobalKey) {
     if (busy || !(await showUiConfirm("确认删除该密钥？此操作无法撤销；仍被 VM 使用的密钥不会被删除。", {
+      adaptiveSize: true,
       context: fixedContext("全局密钥", `密钥：${key.alias}`),
       title: "删除全局密钥",
       confirmLabel: "删除密钥",

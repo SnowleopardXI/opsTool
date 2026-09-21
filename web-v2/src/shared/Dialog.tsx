@@ -98,6 +98,8 @@ const DIALOG_CSS = `
 .mt-dialog-title {
   font-size: 16px;
   font-weight: 700;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .mt-dialog-message {
   font-size: 14px;
@@ -455,6 +457,7 @@ export async function showConfirm(message: string, options: ConfirmOptions = {})
       responseTimeoutSeconds: options.responseTimeoutSeconds,
       responseTimeoutLabel: options.responseTimeoutLabel,
       requireExplicitConfirmation: options.requireExplicitConfirmation,
+      adaptiveSize: options.adaptiveSize,
     },
     options.targetWindow,
   );
@@ -473,6 +476,7 @@ export async function showPrompt(message: string, defaultValue = "", options: Pr
       confirmLabel: options.confirmLabel,
       cancelLabel: options.cancelLabel,
       danger: options.danger,
+      adaptiveSize: options.adaptiveSize,
     },
     options.targetWindow,
   );
