@@ -88,8 +88,68 @@ class GlobalKeysTests(unittest.TestCase):
         for admin, dev, expected in [(True, False, 200), (False, True, 200), (False, False, 403)]:
             self.user = make_user(is_local_admin=admin, is_dev=dev)
             self.assertEqual(self.client.get("/api/keys").status_code, expected)
-            response = self.client.post("/api/keys", json={"alias": f"key-{admin}-{dev}", "content": self.encoded()})
+            alias = f"key-{admin}-{dev}"
+            response = self.client.post("/api/keys", json={"alias": alias, "content": self.encoded()})
             self.assertEqual(response.status_code, 201 if expected == 200 else 403)
+            self.assertEqual(
+                self.client.get(f"/api/keys/{alias}/references").status_code,
+                expected,
+            )
+            renamed = f"{alias}-renamed"
+            self.assertEqual(
+                self.client.patch(f"/api/keys/{alias}", json={"alias": renamed}).status_code,
+                200 if expected == 200 else 403,
+            )
+            self.assertEqual(
+                self.client.delete(f"/api/keys/{renamed}").status_code,
+                200 if expected == 200 else 403,
+            )
+
+    def test_rename_updates_vm_references_and_delete_blocks_in_use_key(self):
+        self.assertEqual(
+            self.client.post("/api/keys", json={"alias": "shared", "content": self.encoded()}).status_code,
+            201,
+        )
+        site = make_site("lab")
+        site.vms["vm1"].key_ref = "shared"
+        config_store.save_config(site)
+
+        response = self.client.patch("/api/keys/shared", json={"alias": "production"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"alias": "production", "format": "openssh"})
+        self.assertEqual(set(config_store._load_keys()), {"production"})
+        raw_site = json.loads((config_store.CONFIG_DIR / "sites/lab.json").read_text())
+        self.assertEqual(raw_site["vms"]["vm1"]["key_ref"], "production")
+        self.assertEqual(config_store.load_config("lab").vms["vm1"].key_ref, "production")
+        self.assertEqual(
+            self.client.get("/api/keys/production/references").json(),
+            {
+                "alias": "production",
+                "usages": [{"site": "lab", "vm": "vm1", "field": "key_ref"}],
+            },
+        )
+
+        response = self.client.delete("/api/keys/production")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("lab/vm1", response.json()["detail"])
+
+        site = config_store.load_config("lab")
+        site.vms["vm1"].key = None
+        site.vms["vm1"].key_ref = None
+        config_store.save_config(site)
+        self.assertEqual(self.client.delete("/api/keys/production").json(), {"status": "deleted"})
+        self.assertEqual(config_store._load_keys(), {})
+
+    def test_rename_rejects_duplicate_missing_and_invalid_aliases(self):
+        for alias in ("one", "two"):
+            self.assertEqual(
+                self.client.post("/api/keys", json={"alias": alias, "content": self.encoded()}).status_code,
+                201,
+            )
+        self.assertEqual(self.client.patch("/api/keys/one", json={"alias": "two"}).status_code, 409)
+        self.assertEqual(self.client.patch("/api/keys/missing", json={"alias": "other"}).status_code, 404)
+        self.assertEqual(self.client.get("/api/keys/missing/references").status_code, 404)
+        self.assertEqual(self.client.patch("/api/keys/one", json={"alias": "bad/name"}).status_code, 422)
 
     def test_encrypted_base64_key_keeps_passphrase(self):
         response = self.client.post("/api/keys", json={"alias": "encrypted", "content": base64.b64encode(self.encoded(True).encode()).decode(), "passphrase": "phrase"})

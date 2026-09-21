@@ -20,10 +20,8 @@ def require_key_management(request: Request):
     return user
 
 
-class KeyUpload(BaseModel):
+class KeyAlias(BaseModel):
     alias: str = Field(min_length=1, max_length=100)
-    content: str = Field(min_length=1, max_length=131072)
-    passphrase: str = Field(default="", max_length=1024)
 
     @field_validator("alias")
     @classmethod
@@ -32,6 +30,11 @@ class KeyUpload(BaseModel):
         if not value or any(ord(c) < 32 or c in "/\\" for c in value):
             raise ValueError("Enter a valid key alias without slashes or control characters")
         return value
+
+
+class KeyUpload(KeyAlias):
+    content: str = Field(min_length=1, max_length=131072)
+    passphrase: str = Field(default="", max_length=1024)
 
 
 def convert_key(content: str, passphrase: str) -> str:
@@ -62,8 +65,9 @@ def key_format(value: str) -> str:
 
 
 def catalog():
-    return [{"alias": alias, "format": key_format(value)}
-            for alias, value in config_store._load_keys().items()]
+    with config_store._key_store_lock():
+        return [{"alias": alias, "format": key_format(value)}
+                for alias, value in config_store._load_keys().items()]
 
 
 @router.get("")
@@ -85,5 +89,42 @@ async def upload_key(payload: KeyUpload, request: Request):
         if payload.alias in keys:
             raise HTTPException(409, "密钥别名已存在，请使用其他别名。")
         keys[payload.alias] = converted
-        config_store._write_json_atomically(config_store.CONFIG_DIR / "keys.json", {"keys": keys}, private=True)
+        config_store._write_keys(keys)
     return {"alias": payload.alias, "format": "openssh"}
+
+
+@router.get("/{alias}/references")
+async def key_references(alias: str, request: Request):
+    require_key_management(request)
+    try:
+        usages = config_store.get_global_key_usages(alias)
+    except config_store.GlobalKeyNotFoundError:
+        raise HTTPException(404, "密钥不存在。") from None
+    return {"alias": alias, "usages": usages}
+
+
+@router.patch("/{alias}")
+async def rename_key(alias: str, payload: KeyAlias, request: Request):
+    require_key_management(request)
+    try:
+        value = config_store.rename_global_key(alias, payload.alias)
+    except config_store.GlobalKeyNotFoundError:
+        raise HTTPException(404, "密钥不存在。") from None
+    except config_store.ConfigAlreadyExistsError:
+        raise HTTPException(409, "密钥别名已存在，请使用其他别名。") from None
+    return {"alias": payload.alias, "format": key_format(value)}
+
+
+@router.delete("/{alias}")
+async def delete_key(alias: str, request: Request):
+    require_key_management(request)
+    try:
+        config_store.delete_global_key(alias)
+    except config_store.GlobalKeyNotFoundError:
+        raise HTTPException(404, "密钥不存在。") from None
+    except config_store.GlobalKeyInUseError as exc:
+        references = "、".join(exc.references[:5])
+        if len(exc.references) > 5:
+            references += f" 等 {len(exc.references)} 个 VM"
+        raise HTTPException(409, f"密钥仍被 VM 使用（{references}），请先修改这些 VM 的密钥配置。") from None
+    return {"status": "deleted"}

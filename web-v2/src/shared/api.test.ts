@@ -185,6 +185,40 @@ describe("API client", () => {
     );
   });
 
+  it("loads details, renames, and deletes global keys through encoded key paths", async () => {
+    const renamed = { alias: "生产 密钥", format: "openssh" };
+    const details = {
+      alias: "旧 密钥",
+      usages: [{ site: "lab", vm: "vm1", field: "key_ref" }],
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response(true, 200, details))
+      .mockResolvedValueOnce(response(true, 200, renamed))
+      .mockResolvedValueOnce(response(true, 200, { status: "deleted" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const api = await import("./api");
+    await expect(api.getGlobalKeyDetails("旧 密钥")).resolves.toEqual(details);
+    await expect(api.renameGlobalKey("旧 密钥", "生产 密钥")).resolves.toEqual(renamed);
+    await expect(api.deleteGlobalKey("生产 密钥")).resolves.toEqual({ status: "deleted" });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "http://localhost:8000/api/keys/%E6%97%A7%20%E5%AF%86%E9%92%A5/references",
+      expect.objectContaining({ credentials: "include" }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "http://localhost:8000/api/keys/%E6%97%A7%20%E5%AF%86%E9%92%A5",
+      expect.objectContaining({ method: "PATCH", body: JSON.stringify({ alias: "生产 密钥" }) }),
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "http://localhost:8000/api/keys/%E7%94%9F%E4%BA%A7%20%E5%AF%86%E9%92%A5",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+  });
+
   it("uses service- and action-specific config endpoints for CRUD and rename", async () => {
     const siteConfig = { site: "lab", tag: "", vms: {} };
     const serviceConfig = { location: "/srv/api", use_sudo: false, health_check: null, actions: {} };

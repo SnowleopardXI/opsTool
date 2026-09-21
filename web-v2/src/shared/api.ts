@@ -699,6 +699,24 @@ export function vmShellSocket(site: string, vm: string): WebSocket {
 }
 
 export interface GlobalKey { alias: string; format: "openssh" | "putty" }
+export interface GlobalKeyUsage {
+  site: string;
+  vm: string;
+  field: "key_ref" | "putty_key_ref";
+}
+export interface GlobalKeyDetails {
+  alias: string;
+  usages: GlobalKeyUsage[];
+}
 export const getGlobalKeys = () => request<GlobalKey[]>("/api/keys");
+export const getGlobalKeyDetails = (alias: string) =>
+  request<GlobalKeyDetails>(`/api/keys/${encodeURIComponent(alias)}/references`);
 export const uploadGlobalKey = (alias: string, content: string, passphrase: string) =>
   request<GlobalKey>("/api/keys", { method: "POST", body: JSON.stringify({ alias, content, passphrase }) });
+export const renameGlobalKey = (alias: string, newAlias: string) =>
+  request<GlobalKey>(`/api/keys/${encodeURIComponent(alias)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ alias: newAlias }),
+  });
+export const deleteGlobalKey = (alias: string) =>
+  request<{ status: string }>(`/api/keys/${encodeURIComponent(alias)}`, { method: "DELETE" });

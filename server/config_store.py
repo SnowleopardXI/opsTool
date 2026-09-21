@@ -28,6 +28,7 @@ import hashlib
 import os
 import re
 import tempfile
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, List
 
@@ -52,6 +53,16 @@ class ConfigStoreError(ValueError):
 
 class ConfigAlreadyExistsError(ConfigStoreError):
     pass
+
+
+class GlobalKeyNotFoundError(ConfigStoreError):
+    pass
+
+
+class GlobalKeyInUseError(ConfigStoreError):
+    def __init__(self, alias: str, references: list[str]):
+        self.references = references
+        super().__init__(f"global key '{alias}' is still referenced")
 
 
 def ensure_config_dir() -> None:
@@ -152,6 +163,106 @@ def _load_keys() -> dict[str, str]:
     return keys
 
 
+def _write_keys(keys: dict[str, str]) -> None:
+    _write_json_atomically(CONFIG_DIR / "keys.json", {"keys": keys}, private=True)
+
+
+def _site_key_reference_payloads(alias: str) -> list[tuple[Path, dict[str, Any], list[dict[str, str]]]]:
+    matches = []
+    for path in _iter_site_paths():
+        with path.open(encoding="utf-8") as fp:
+            data = json.load(fp)
+        vms = data.get("vms") if isinstance(data, dict) else None
+        if not isinstance(vms, dict):
+            raise ConfigStoreError(f"{path.name} must contain a 'vms' object")
+        usages = [
+            {"site": path.stem, "vm": vm_name, "field": field}
+            for vm_name, vm in vms.items()
+            if isinstance(vm, dict)
+            for field in ("key_ref", "putty_key_ref")
+            if vm.get(field) == alias
+        ]
+        if usages:
+            matches.append((path, data, usages))
+    return matches
+
+
+def get_global_key_usages(alias: str) -> list[dict[str, str]]:
+    ensure_config_dir()
+    with _key_store_lock():
+        if alias not in _load_keys():
+            raise GlobalKeyNotFoundError(f"global key '{alias}' does not exist")
+        return [
+            usage
+            for _, _, usages in _site_key_reference_payloads(alias)
+            for usage in usages
+        ]
+
+
+def rename_global_key(alias: str, new_alias: str) -> str:
+    ensure_config_dir()
+    with _key_store_lock():
+        keys = _load_keys()
+        if alias not in keys:
+            raise GlobalKeyNotFoundError(f"global key '{alias}' does not exist")
+        if alias == new_alias:
+            return keys[alias]
+        if new_alias in keys:
+            raise ConfigAlreadyExistsError(f"global key '{new_alias}' already exists")
+
+        references = _site_key_reference_payloads(alias)
+        staged_keys = dict(keys)
+        staged_keys[new_alias] = staged_keys[alias]
+        _write_keys(staged_keys)
+
+        written: list[tuple[Path, dict[str, Any]]] = []
+        try:
+            for path, original, _ in references:
+                updated = deepcopy(original)
+                for vm in updated["vms"].values():
+                    if not isinstance(vm, dict):
+                        continue
+                    for field in ("key_ref", "putty_key_ref"):
+                        if vm.get(field) == alias:
+                            vm[field] = new_alias
+                _write_json_atomically(path, updated)
+                written.append((path, original))
+            del staged_keys[alias]
+            _write_keys(staged_keys)
+        except BaseException:
+            rollback_errors = []
+            for path, original in reversed(written):
+                try:
+                    _write_json_atomically(path, original)
+                except Exception as exc:
+                    rollback_errors.append(exc)
+            try:
+                _write_keys(keys)
+            except Exception as exc:
+                rollback_errors.append(exc)
+            if rollback_errors:
+                raise ConfigStoreError("failed to roll back global key rename") from rollback_errors[0]
+            raise
+        return staged_keys[new_alias]
+
+
+def delete_global_key(alias: str) -> None:
+    ensure_config_dir()
+    with _key_store_lock():
+        keys = _load_keys()
+        if alias not in keys:
+            raise GlobalKeyNotFoundError(f"global key '{alias}' does not exist")
+        references = sorted({
+            f"{usage['site']}/{usage['vm']}"
+            for _, _, usages in _site_key_reference_payloads(alias)
+            for usage in usages
+        })
+        if references:
+            raise GlobalKeyInUseError(alias, references)
+        del keys[alias]
+        _write_keys(keys)
+
+
 def _resolve_site_keys(data: dict[str, Any]) -> None:
     keys = None
     for vm in data.get("vms", {}).values():
@@ -197,7 +308,7 @@ def _site_payload(config: SiteConfig) -> dict[str, Any]:
                 vm[f"{field}_ref"] = reference
         if changed:
             # Publish secrets first: failure to save the site can only leave unused keys.
-            _write_json_atomically(CONFIG_DIR / "keys.json", {"keys": keys}, private=True)
+            _write_keys(keys)
     return payload
 
 
