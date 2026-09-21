@@ -20,6 +20,7 @@ The suite keeps external PostgreSQL, Active Directory, SSH, and SFTP systems at 
 | VM and service health-check command/result handling | `server/health_checks.py` | `test_health_checks.py` |
 | Remote text detection, backup, save, and diff behavior | `server/remote_files.py` | `test_remote_files.py` |
 | SFTP list, upload, create, rename, and delete behavior | `server/sftp.py` | `test_sftp.py` |
+| Service sudo policy across file HTTP routes, sudo authentication, private transfer staging and failure cleanup | `server/api/routers/files.py`, `server/sftp_pool.py`, `server/sftp.py` | `test_file_permissions.py` |
 | Structured operation logging and operation-start timestamps | `server/operation_logging.py` | `test_operation_logging.py` |
 | Build/version metadata and fallbacks | `server/version.py` | `test_version.py` |
 | Browser API calls and authentication-generation race handling | `web-v2/src/shared/api.ts` | `web-v2/src/shared/api.test.ts` |

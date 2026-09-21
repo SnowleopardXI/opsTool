@@ -111,7 +111,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
     setVersionDiff("");
     onDirtyChange(false);
     void loadDirectory(nextPath, { activate: true, resetTree: true, force: true });
-  }, [initialPath, site, vm]);
+  }, [initialPath, site, vm, serviceName, useSudo]);
 
   useEffect(() => {
     let released = false;
@@ -185,7 +185,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
   }, [resizingTree]);
 
   async function fetchDirectory(directory: string, requestSerial = requestSerialRef.current) {
-    const nextEntries = await listSftp(site, vm, directory);
+    const nextEntries = await listSftp(site, vm, directory, serviceName);
     if (requestSerial !== requestSerialRef.current) return nextEntries;
     setDirectoryEntries((current) => ({ ...current, [directory]: nextEntries }));
     return nextEntries;
@@ -201,7 +201,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
     setMessage("");
     setContextMenu(null);
     try {
-      const nextEntries = await listSftp(site, vm, nextPath);
+      const nextEntries = await listSftp(site, vm, nextPath, serviceName);
       if (requestSerial !== requestSerialRef.current) return;
       setDirectoryEntries((current) => options.resetTree ? { [nextPath]: nextEntries } : { ...current, [nextPath]: nextEntries });
       setExpandedPaths((current) => options.resetTree ? { [nextPath]: true } : { ...current, [nextPath]: true });
@@ -247,14 +247,14 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
     setDiff("");
     setContextMenu(null);
     try {
-      let result = await openRemoteFile(site, vm, entry.path);
+      let result = await openRemoteFile(site, vm, entry.path, false, serviceName);
       if (requestSerial !== requestSerialRef.current) return;
       if (result.requires_confirmation) {
         const preview = result.preview_text || result.preview_bytes_hex || "无法生成文本预览";
         if (!(await showUiConfirm(`该文件可能不是普通 UTF-8 文本。\n\n${preview}\n\n仍要按文本打开吗？`, {
           context: fileContext(entry.path),
         }))) return;
-        result = await openRemoteFile(site, vm, entry.path, true);
+        result = await openRemoteFile(site, vm, entry.path, true, serviceName);
         if (requestSerial !== requestSerialRef.current) return;
       }
       setOpenedPath(result.path);
@@ -297,23 +297,23 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
         if (!(await showUiConfirm(`确认删除历史版本 ${version.name}？此操作无法撤销。`, {
           danger: true, context: fileContext(version.path),
         })) || serial !== requestSerialRef.current) return;
-        await deleteSftp(site, vm, version.path);
+        await deleteSftp(site, vm, version.path, serviceName);
         if (serial !== requestSerialRef.current) return;
         setVersionDiff("");
         setMessage(`已删除版本 ${version.name}`);
         await fetchDirectory(parentRemotePath(target.path) || ".", serial);
       } else if (action === "diff") {
         const result = openedPath === target.path
-          ? await diffRemoteFileWithContent(site, vm, version.path, `${target.path}（当前编辑内容）`, content)
-          : await diffRemoteFiles(site, vm, version.path, target.path);
+          ? await diffRemoteFileWithContent(site, vm, version.path, `${target.path}（当前编辑内容）`, content, serviceName)
+          : await diffRemoteFiles(site, vm, version.path, target.path, serviceName);
         if (serial === requestSerialRef.current) setVersionDiff(result.diff || "没有差异");
       } else {
         if (dirty && !(await showUiConfirm("加载版本将放弃当前未保存修改，确定继续吗？", {
           danger: true, context: fileContext(openedPath),
         }))) return;
         if (serial !== requestSerialRef.current) return;
-        const current = await openRemoteFile(site, vm, target.path);
-        const historical = await openRemoteFile(site, vm, version.path);
+        const current = await openRemoteFile(site, vm, target.path, false, serviceName);
+        const historical = await openRemoteFile(site, vm, version.path, false, serviceName);
         if (serial !== requestSerialRef.current) return;
         if (current.requires_confirmation || historical.requires_confirmation) {
           throw new Error("该文件或历史版本不是 UTF-8 文本，无法安全加载到编辑器。");
@@ -367,7 +367,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
     setMessage("");
     setContextMenu(null);
     try {
-      const result = await saveRemoteFile(site, vm, openedPath, content, useSudo);
+      const result = await saveRemoteFile(site, vm, openedPath, content, useSudo, serviceName);
       if (requestSerial !== requestSerialRef.current) return;
       setOriginalContent(content);
       setDiff("");
@@ -389,7 +389,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
     setMessage("");
     setContextMenu(null);
     try {
-      const result = await diffRemoteFileWithContent(site, vm, openedPath, "当前编辑内容", content);
+      const result = await diffRemoteFileWithContent(site, vm, openedPath, "当前编辑内容", content, serviceName);
       if (requestSerial !== requestSerialRef.current) return;
       setDiff(result.diff || "没有差异");
     } catch (error) {
@@ -413,7 +413,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
     setMessage("");
     setContextMenu(null);
     try {
-      await createSftpEntry(site, vm, targetPath, name.trim(), kind);
+      await createSftpEntry(site, vm, targetPath, name.trim(), kind, serviceName);
       if (requestSerial !== requestSerialRef.current) return;
       await fetchDirectory(targetPath, requestSerial);
       if (requestSerial !== requestSerialRef.current) return;
@@ -448,7 +448,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
     setMessage("");
     setContextMenu(null);
     try {
-      await renameSftp(site, vm, entry.path, name.trim());
+      await renameSftp(site, vm, entry.path, name.trim(), serviceName);
       if (requestSerial !== requestSerialRef.current) return;
       closeOpenedFileIfInside(entry.path);
       clearDirectoryBranch(entry.path);
@@ -489,7 +489,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
     setMessage("");
     setContextMenu(null);
     try {
-      await deleteSftp(site, vm, entry.path);
+      await deleteSftp(site, vm, entry.path, serviceName);
       if (requestSerial !== requestSerialRef.current) return;
       closeOpenedFileIfInside(entry.path);
       clearDirectoryBranch(entry.path);
@@ -521,7 +521,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
             ? `正在下载 ${entry.name}：${formatFileSize(progress.loaded)}`
             : `正在下载 ${entry.name}：${progress.percent}%`,
         );
-      });
+      }, undefined, serviceName);
       if (requestSerial !== requestSerialRef.current) return;
       setMessage(`${result.filename} 下载完成`);
     } catch (error) {
@@ -566,7 +566,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
             ? `正在上传 ${file.name}：${formatFileSize(progress.loaded)}`
             : `正在上传 ${file.name}：${progress.percent}%`,
         );
-      });
+      }, serviceName);
       if (requestSerial !== requestSerialRef.current) return;
       setMessage(`${file.name} 上传完成`);
       await fetchDirectory(targetPath, requestSerial);
@@ -746,7 +746,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
           <div className="button-row">
             <label className="checkbox-control">
               <input type="checkbox" checked={useSudo} disabled readOnly />
-              {useSudo ? "sudo 保存" : "普通权限保存"}
+              {useSudo ? "sudo 文件操作" : "普通权限文件操作"}
             </label>
             <button className="button" type="button" onClick={() => void previewDiff()} disabled={!openedPath || !dirty || busy}>
               预览差异
@@ -758,7 +758,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
         </div>
         {message && <div className="inline-message file-manager-message">{message}</div>}
         {serviceName && <div className={useSudo ? "file-permission-note sudo" : "file-permission-note"}>
-          当前使用服务 <strong>{serviceName}</strong> 的权限策略：{useSudo ? "保存文件时自动使用 sudo" : "使用 SSH 用户权限保存"}。
+          当前使用服务 <strong>{serviceName}</strong> 的权限策略：{useSudo ? "浏览、读写、上传下载及删除等文件操作使用 sudo" : "所有文件操作使用 SSH 用户权限"}。
         </div>}
         {versionFile && <FileVersionsPanel
           file={versionFile}

@@ -38,6 +38,25 @@ describe("API client", () => {
     });
   });
 
+  it("passes the selected service to file operations so the server resolves sudo", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(true, 200, {}));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = await import("./api");
+    await api.listSftp("lab", "vm", "/root", "root-files");
+    await api.deleteSftp("lab", "vm", "/root/a", "root-files");
+    await api.renameSftp("lab", "vm", "/root/a", "b", "root-files");
+    await api.createSftpEntry("lab", "vm", "/root", "a", "file", "root-files");
+    await api.openRemoteFile("lab", "vm", "/root/a", false, "root-files");
+    await api.saveRemoteFile("lab", "vm", "/root/a", "data", true, "root-files");
+    await api.diffRemoteFiles("lab", "vm", "/root/a", "/root/b", "root-files");
+    await api.diffRemoteFileWithContent("lab", "vm", "/root/a", "draft", "data", "root-files");
+    for (const [, options] of fetchMock.mock.calls) {
+      expect(JSON.parse(options.body).service).toBe("root-files");
+    }
+    await api.deleteSftp("lab", "vm", "/tmp/a");
+    expect(JSON.parse(fetchMock.mock.lastCall![1].body)).not.toHaveProperty("service");
+  });
+
   it("sends JSON requests with cookies to the development backend", async () => {
     const fetchMock = vi.fn().mockResolvedValue(response(true, 200, []));
     vi.stubGlobal("fetch", fetchMock);

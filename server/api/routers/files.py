@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from ... import audit
+from ...config_store import load_config
 from ...models import (
     RemoteFileContent,
     RemoteFileDiffContentRequest,
@@ -50,6 +51,15 @@ from ..tags import FILES
 
 
 router = APIRouter(tags=[FILES])
+
+
+def _file_sudo(site: str, vm: str, service: Union[str, None], legacy: bool = False) -> bool:
+    if service is None:
+        return legacy
+    try:
+        return load_config(site).vms[vm].services[service].use_sudo
+    except (KeyError, FileNotFoundError) as exc:
+        raise KeyError("File operation service does not exist") from exc
 
 
 def _sftp_pool_owner(request: Request, site: str) -> str:
@@ -102,7 +112,8 @@ async def sftp_list(
     )
     pool_owner = _sftp_pool_owner(http_request, request.site)
     try:
-        return await asyncio.to_thread(list_remote_path, request.site, request.vm, request.path, pool_owner)
+        return await asyncio.to_thread(list_remote_path, request.site, request.vm, request.path, pool_owner,
+                                       use_sudo=_file_sudo(request.site, request.vm, request.service))
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
@@ -157,6 +168,7 @@ def sftp_download(
             request.remote_path,
             request.local_name,
             pool_owner,
+            use_sudo=_file_sudo(request.site, request.vm, request.service),
         )
         set_audit_target(http_request, file_path=normalized_path)
     except (FileNotFoundError, KeyError) as exc:
@@ -193,6 +205,7 @@ async def sftp_upload(
     vm: Annotated[str, Query(min_length=1, description="VM name", examples=["vm-web-01"])],
     remote_dir: Annotated[str, Query(min_length=1, description="Target remote directory", examples=["/etc/nginx"])],
     filename: Annotated[str, Query(min_length=1, description="Target file name", examples=["nginx.conf"])],
+    service: Annotated[Union[str, None], Query()] = None,
 ) -> Dict[str, Union[int, str]]:
     requested_path = posixpath.join(remote_dir.rstrip("/") or "/", filename)
     set_audit_target(
@@ -216,6 +229,7 @@ async def sftp_upload(
             filename,
             source,
             pool_owner,
+            use_sudo=_file_sudo(site, vm, service),
         )
         set_audit_target(request, file_path=remote_path)
     except (FileNotFoundError, KeyError) as exc:
@@ -253,6 +267,7 @@ async def sftp_create(
             payload.name,
             payload.kind,
             pool_owner,
+            use_sudo=_file_sudo(payload.site, payload.vm, payload.service),
         )
         set_audit_target(request, file_path=remote_path)
     except (FileNotFoundError, KeyError) as exc:
@@ -293,7 +308,8 @@ def sftp_rename(
     )
     pool_owner = _sftp_pool_owner(http_request, request.site)
     try:
-        new_path = rename_remote_path(request.site, request.vm, request.remote_path, request.new_name, pool_owner)
+        new_path = rename_remote_path(request.site, request.vm, request.remote_path, request.new_name, pool_owner,
+                                      use_sudo=_file_sudo(request.site, request.vm, request.service))
         set_audit_target(http_request, secondary_file_path=new_path)
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -332,7 +348,8 @@ def sftp_delete(
     )
     pool_owner = _sftp_pool_owner(http_request, request.site)
     try:
-        deleted_path = delete_remote_path(request.site, request.vm, request.remote_path, pool_owner)
+        deleted_path = delete_remote_path(request.site, request.vm, request.remote_path, pool_owner,
+                                         use_sudo=_file_sudo(request.site, request.vm, request.service))
         set_audit_target(http_request, file_path=deleted_path)
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -386,6 +403,7 @@ async def remote_file_read(
             request.remote_path,
             request.force_text,
             pool_owner,
+            use_sudo=_file_sudo(request.site, request.vm, request.service),
         )
         set_audit_target(http_request, file_path=path)
     except (FileNotFoundError, KeyError) as exc:
@@ -444,7 +462,7 @@ async def remote_file_save(
             request.vm,
             request.remote_path,
             request.content,
-            request.use_sudo,
+            _file_sudo(request.site, request.vm, request.service, request.use_sudo),
             pool_owner,
         )
         set_audit_target(http_request, file_path=path, secondary_file_path=backup_path)
@@ -497,6 +515,7 @@ async def remote_file_diff(
             request.left_path,
             request.right_path,
             pool_owner,
+            use_sudo=_file_sudo(request.site, request.vm, request.service),
         )
         set_audit_target(http_request, file_path=left_path, secondary_file_path=right_path)
     except (FileNotFoundError, KeyError) as exc:
@@ -548,6 +567,7 @@ async def remote_file_diff_content(
             request.right_label,
             request.content,
             pool_owner,
+            use_sudo=_file_sudo(request.site, request.vm, request.service),
         )
         set_audit_target(http_request, file_path=left_path)
     except (FileNotFoundError, KeyError) as exc:

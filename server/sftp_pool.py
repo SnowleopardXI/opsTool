@@ -23,6 +23,7 @@ Miku Guardian in VsCode
 from __future__ import annotations
 
 import socket
+import shlex
 import threading
 import time
 from contextlib import contextmanager
@@ -129,6 +130,8 @@ class SftpCommandSession:
         self._sftp_channel = sftp.get_channel() if sftp is not None else None
         self._channel: Optional[paramiko.Channel] = None
         self._closed = False
+        self.use_sudo = False
+        self.sudo_password: Optional[str] = None
 
     def run(self, command: str) -> SftpCommandResult:
         if self._closed:
@@ -143,6 +146,10 @@ class SftpCommandSession:
         stdout = bytearray()
         stderr = bytearray()
         deadline = monotonic() + settings.remote_command_timeout_seconds
+        prompt = f"maintain-sudo-{uuid4().hex}:".encode()
+        password_sent = False
+        if self.use_sudo:
+            command = f"sudo -S -p {shlex.quote(prompt.decode())} -- sh -c {shlex.quote(command)}"
         try:
             channel.settimeout(settings.channel_request_timeout_seconds)
             channel.exec_command(command)
@@ -152,6 +159,12 @@ class SftpCommandSession:
                     stdout.extend(channel.recv(65536))
                 while channel.recv_stderr_ready():
                     stderr.extend(channel.recv_stderr(65536))
+                if self.use_sudo and prompt in stderr:
+                    stderr[:] = stderr.replace(prompt, b"")
+                    if password_sent or not self.sudo_password:
+                        raise PermissionError("sudo authentication failed: configure the SSH user's sudo password or NOPASSWD policy")
+                    channel.sendall((self.sudo_password + "\n").encode())
+                    password_sent = True
                 if channel.exit_status_ready():
                     while channel.recv_ready():
                         stdout.extend(channel.recv(65536))
@@ -286,10 +299,14 @@ def lease_sftp_command_connection(
     site: str,
     vm_name: str,
     pool_owner: object = "shared",
+    use_sudo: bool = False,
 ) -> Iterator[tuple[paramiko.SFTPClient, SftpCommandSession]]:
     """Pair an SFTP channel with SSH exec channels on the same transport."""
     with lease_sftp_connection(site, vm_name, pool_owner) as (client, sftp):
         commands = SftpCommandSession(client, sftp)
+        commands.use_sudo = use_sudo
+        if use_sudo:
+            commands.sudo_password = load_config(site).vms[vm_name].password
         try:
             yield sftp, commands
         finally:

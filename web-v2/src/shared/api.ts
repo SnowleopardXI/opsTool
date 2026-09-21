@@ -475,10 +475,10 @@ export function saveScripts(config: ScriptsConfig): Promise<ScriptsConfig> {
   });
 }
 
-export function listSftp(site: string, vm: string, path: string): Promise<SftpEntry[]> {
+export function listSftp(site: string, vm: string, path: string, service?: string): Promise<SftpEntry[]> {
   return request<SftpEntry[]>("/api/sftp/list", {
     method: "POST",
-    body: JSON.stringify({ site, vm, path }),
+    body: JSON.stringify({ site, vm, path, service }),
   });
 }
 
@@ -497,6 +497,7 @@ export async function downloadSftp(
   localName?: string,
   onProgress?: (progress: SftpTransferProgress) => void,
   signal?: AbortSignal,
+  service?: string,
 ): Promise<{ filename: string; size: number }> {
   const requestGeneration = authenticationGeneration;
   const response = await fetch(`${API_BASE}/api/sftp/download`, {
@@ -505,7 +506,7 @@ export async function downloadSftp(
       "Content-Type": "application/json",
     },
     method: "POST",
-    body: JSON.stringify({ site, vm, remote_path: remotePath, local_name: localName }),
+    body: JSON.stringify({ site, vm, remote_path: remotePath, local_name: localName, service }),
     signal,
   });
 
@@ -558,6 +559,7 @@ export function uploadSftp(
   remoteDir: string,
   file: File,
   onProgress?: (progress: SftpTransferProgress) => void,
+  service?: string,
 ): Promise<{ remote_path: string; size: number }> {
   const params = new URLSearchParams({
     site,
@@ -565,6 +567,7 @@ export function uploadSftp(
     remote_dir: remoteDir,
     filename: file.name,
   });
+  if (service !== undefined) params.set("service", service);
 
   return new Promise((resolve, reject) => {
     const requestGeneration = authenticationGeneration;
@@ -599,17 +602,17 @@ export function uploadSftp(
   });
 }
 
-export function renameSftp(site: string, vm: string, remotePath: string, newName: string): Promise<{ remote_path: string }> {
+export function renameSftp(site: string, vm: string, remotePath: string, newName: string, service?: string): Promise<{ remote_path: string }> {
   return request<{ remote_path: string }>("/api/sftp/rename", {
     method: "POST",
-    body: JSON.stringify({ site, vm, remote_path: remotePath, new_name: newName }),
+    body: JSON.stringify({ site, vm, remote_path: remotePath, new_name: newName, service }),
   });
 }
 
-export function deleteSftp(site: string, vm: string, remotePath: string): Promise<{ remote_path: string }> {
+export function deleteSftp(site: string, vm: string, remotePath: string, service?: string): Promise<{ remote_path: string }> {
   return request<{ remote_path: string }>("/api/sftp/delete", {
     method: "POST",
-    body: JSON.stringify({ site, vm, remote_path: remotePath }),
+    body: JSON.stringify({ site, vm, remote_path: remotePath, service }),
   });
 }
 
@@ -619,17 +622,18 @@ export function createSftpEntry(
   parentDir: string,
   name: string,
   kind: "file" | "directory",
+  service?: string,
 ): Promise<{ remote_path: string; is_dir: boolean }> {
   return request<{ remote_path: string; is_dir: boolean }>("/api/sftp/create", {
     method: "POST",
-    body: JSON.stringify({ site, vm, parent_dir: parentDir, name, kind }),
+    body: JSON.stringify({ site, vm, parent_dir: parentDir, name, kind, service }),
   });
 }
 
-export function openRemoteFile(site: string, vm: string, remotePath: string, forceText = false): Promise<RemoteFileContent> {
+export function openRemoteFile(site: string, vm: string, remotePath: string, forceText = false, service?: string): Promise<RemoteFileContent> {
   return request<RemoteFileContent>("/api/remote-file/read", {
     method: "POST",
-    body: JSON.stringify({ site, vm, remote_path: remotePath, force_text: forceText }),
+    body: JSON.stringify({ site, vm, remote_path: remotePath, force_text: forceText, service }),
   });
 }
 
@@ -639,17 +643,18 @@ export function saveRemoteFile(
   remotePath: string,
   content: string,
   useSudo = false,
+  service?: string,
 ): Promise<RemoteFileSaveResult> {
   return request<RemoteFileSaveResult>("/api/remote-file/save", {
     method: "POST",
-    body: JSON.stringify({ site, vm, remote_path: remotePath, content, use_sudo: useSudo }),
+    body: JSON.stringify({ site, vm, remote_path: remotePath, content, use_sudo: useSudo, service }),
   });
 }
 
-export function diffRemoteFiles(site: string, vm: string, leftPath: string, rightPath: string): Promise<RemoteFileDiffResult> {
+export function diffRemoteFiles(site: string, vm: string, leftPath: string, rightPath: string, service?: string): Promise<RemoteFileDiffResult> {
   return request<RemoteFileDiffResult>("/api/remote-file/diff", {
     method: "POST",
-    body: JSON.stringify({ site, vm, left_path: leftPath, right_path: rightPath }),
+    body: JSON.stringify({ site, vm, left_path: leftPath, right_path: rightPath, service }),
   });
 }
 
@@ -659,10 +664,11 @@ export function diffRemoteFileWithContent(
   leftPath: string,
   rightLabel: string,
   content: string,
+  service?: string,
 ): Promise<RemoteFileDiffResult> {
   return request<RemoteFileDiffResult>("/api/remote-file/diff-content", {
     method: "POST",
-    body: JSON.stringify({ site, vm, left_path: leftPath, right_label: rightLabel, content }),
+    body: JSON.stringify({ site, vm, left_path: leftPath, right_label: rightLabel, content, service }),
   });
 }
 

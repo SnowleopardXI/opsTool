@@ -21,7 +21,7 @@ def leased(fake_sftp):
 
 def paired(fake_sftp, commands):
     @contextmanager
-    def context(*_args):
+    def context(*_args, **_kwargs):
         yield fake_sftp, commands
 
     return context

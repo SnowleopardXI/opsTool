@@ -26,6 +26,8 @@ import posixpath
 import shlex
 import stat
 import tempfile
+import contextlib
+from uuid import uuid4
 from pathlib import PurePosixPath
 from typing import BinaryIO, Iterator, Optional
 
@@ -62,6 +64,47 @@ def _shell_path(remote_path: str) -> str:
 def _command_error(action: str, exit_code: int, stderr: bytes) -> OSError:
     detail = stderr.decode("utf-8", errors="replace").strip()
     return OSError(detail or f"Remote {action} command failed with exit code {exit_code}")
+
+
+@contextlib.contextmanager
+def _transfer_staging(sftp):
+    directory = f"/tmp/maintain-transfer-{uuid4().hex}"
+    sftp.mkdir(directory, mode=0o700)
+    path = f"{directory}/payload"
+    try:
+        with sftp.open(path, "x"):
+            pass
+        sftp.chmod(path, 0o600)
+        yield path
+    finally:
+        with contextlib.suppress(OSError):
+            sftp.remove(path)
+        with contextlib.suppress(OSError):
+            sftp.rmdir(directory)
+
+
+@contextlib.contextmanager
+def readable_remote_path(sftp, commands, path: str, max_bytes: Optional[int] = None):
+    """Stage a privileged read in a private directory owned by the SSH user."""
+    with _transfer_staging(sftp) as staged:
+        source = _shell_path(path)
+        limit = (
+            f'size=$(stat -Lc %s -- {source}) || exit; [ "$size" -le {max_bytes} ] || exit 27; '
+            if max_bytes is not None else ""
+        )
+        result = commands.run(
+            f"[ -e {source} ] || exit 44; [ -f {source} ] || exit 22; "
+            f"{limit}cp -- {source} {_shell_path(staged)} && touch -r {source} -- {_shell_path(staged)}"
+        )
+        if result.exit_code == 44:
+            raise FileNotFoundError(path)
+        if result.exit_code == 22:
+            raise ValueError("remote_path must be a regular file")
+        if result.exit_code == 27:
+            raise ValueError(f"remote file is larger than {max_bytes} bytes")
+        if result.exit_code:
+            raise _command_error("read", result.exit_code, result.stderr)
+        yield staged
 
 
 def _list_remote_path_sftp(sftp, remote_path: str) -> list[SftpEntry]:
@@ -140,9 +183,11 @@ def _list_remote_path_command(commands: SftpCommandSession, remote_path: str) ->
     return sorted(entries, key=lambda item: (not item.is_dir, item.name.lower()))
 
 
-def list_remote_path(site: str, vm_name: str, remote_path: str, pool_owner: object = "shared") -> list[SftpEntry]:
-    with lease_sftp_command_connection(site, vm_name, pool_owner) as (sftp, commands):
+def list_remote_path(site: str, vm_name: str, remote_path: str, pool_owner: object = "shared", use_sudo: bool = False) -> list[SftpEntry]:
+    with lease_sftp_command_connection(site, vm_name, pool_owner, use_sudo=use_sudo) as (sftp, commands):
         entries = _list_remote_path_command(commands, remote_path)
+        if entries is None and use_sudo:
+            raise OSError("sudo directory listing requires GNU find on the remote host")
         return entries if entries is not None else _list_remote_path_sftp(sftp, remote_path)
 
 
@@ -152,6 +197,7 @@ def open_remote_file_download(
     remote_path: str,
     local_name: Optional[str],
     pool_owner: object = "shared",
+    use_sudo: bool = False,
 ) -> tuple[str, str, int, Iterator[bytes]]:
     path = remote_path.strip()
     if not path:
@@ -161,11 +207,17 @@ def open_remote_file_download(
     local_file = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024)
     copied_size = 0
     try:
-        with lease_sftp_connection(site, vm_name, pool_owner) as (_, sftp):
-            attrs = sftp.stat(normalized_path)
+        with contextlib.ExitStack() as stack:
+            if use_sudo:
+                sftp, commands = stack.enter_context(lease_sftp_command_connection(site, vm_name, pool_owner, use_sudo=True))
+                read_path = stack.enter_context(readable_remote_path(sftp, commands, normalized_path))
+            else:
+                _, sftp = stack.enter_context(lease_sftp_connection(site, vm_name, pool_owner))
+                read_path = normalized_path
+            attrs = sftp.stat(read_path)
             if attrs.st_mode is not None and stat.S_ISDIR(attrs.st_mode):
                 raise ValueError("remote_path must be a file")
-            with sftp.open(normalized_path, "rb") as remote_file:
+            with sftp.open(read_path, "rb") as remote_file:
                 while True:
                     data = remote_file.read(DOWNLOAD_CHUNK_SIZE)
                     if not data:
@@ -197,19 +249,30 @@ def upload_remote_file(
     filename: str,
     source: BinaryIO,
     pool_owner: object = "shared",
+    use_sudo: bool = False,
 ) -> tuple[str, int]:
     safe_name = _safe_local_name(filename, filename)
     remote_path = _remote_join(remote_dir, safe_name)
 
     size = 0
-    with lease_sftp_connection(site, vm_name, pool_owner) as (_, sftp):
-        with sftp.open(remote_path, "wb") as remote_file:
+    with contextlib.ExitStack() as stack:
+        if use_sudo:
+            sftp, commands = stack.enter_context(lease_sftp_command_connection(site, vm_name, pool_owner, use_sudo=True))
+            write_path = stack.enter_context(_transfer_staging(sftp))
+        else:
+            _, sftp = stack.enter_context(lease_sftp_connection(site, vm_name, pool_owner))
+            write_path = remote_path
+        with sftp.open(write_path, "wb") as remote_file:
             while True:
                 data = source.read(DOWNLOAD_CHUNK_SIZE)
                 if not data:
                     break
                 remote_file.write(data)
                 size += len(data)
+        if use_sudo:
+            result = commands.run(f"[ ! -d {_shell_path(remote_path)} ] && cp -- {_shell_path(write_path)} {_shell_path(remote_path)}")
+            if result.exit_code:
+                raise _command_error("upload", result.exit_code, result.stderr)
 
     return remote_path, size
 
@@ -221,6 +284,7 @@ def create_remote_entry(
     name: str,
     kind: str,
     pool_owner: object = "shared",
+    use_sudo: bool = False,
 ) -> tuple[str, bool]:
     if kind not in ("file", "directory"):
         raise ValueError("kind must be 'file' or 'directory'")
@@ -228,7 +292,7 @@ def create_remote_entry(
     parent = parent_dir.strip() or "."
     remote_path = _remote_join(parent, safe_name)
 
-    with lease_sftp_command_connection(site, vm_name, pool_owner) as (_, commands):
+    with lease_sftp_command_connection(site, vm_name, pool_owner, use_sudo=use_sudo) as (_, commands):
         quoted_path = _shell_path(remote_path)
         create = f"mkdir -- {quoted_path}" if kind == "directory" else f"( set -C; : > {quoted_path} )"
         result = commands.run(
@@ -248,12 +312,13 @@ def rename_remote_path(
     remote_path: str,
     new_name: str,
     pool_owner: object = "shared",
+    use_sudo: bool = False,
 ) -> str:
     safe_name = _safe_local_name(remote_path, new_name)
     parent = posixpath.dirname(remote_path)
     new_path = _remote_join(parent, safe_name)
 
-    with lease_sftp_command_connection(site, vm_name, pool_owner) as (_, commands):
+    with lease_sftp_command_connection(site, vm_name, pool_owner, use_sudo=use_sudo) as (_, commands):
         quoted_new_path = _shell_path(new_path)
         result = commands.run(
             f"if [ -e {quoted_new_path} ] || [ -L {quoted_new_path} ]; then exit 17; fi; "
@@ -272,13 +337,14 @@ def delete_remote_path(
     vm_name: str,
     remote_path: str,
     pool_owner: object = "shared",
+    use_sudo: bool = False,
 ) -> str:
     path = remote_path.strip()
     if not path:
         raise ValueError("remote_path is required")
     path = posixpath.normpath(path)
 
-    with lease_sftp_command_connection(site, vm_name, pool_owner) as (_, commands):
+    with lease_sftp_command_connection(site, vm_name, pool_owner, use_sudo=use_sudo) as (_, commands):
         quoted_path = _shell_path(path)
         result = commands.run(
             f"if [ -d {quoted_path} ] && [ ! -L {quoted_path} ]; "

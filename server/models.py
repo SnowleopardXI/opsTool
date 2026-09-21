@@ -249,7 +249,7 @@ class HealthCheckConfig(BaseModel):
 
 class ServiceConfig(BaseModel):
     location: str = Field(default=".", description="Remote working directory for actions")
-    use_sudo: bool = Field(default=False, description="Run actions and save remote files through sudo")
+    use_sudo: bool = Field(default=False, description="Run actions and all service file operations through sudo")
     health_check: Optional[HealthCheckConfig] = None
     actions: Dict[str, Union[str, ActionConfig]] = Field(default_factory=dict)
 
@@ -427,7 +427,11 @@ class HealthChecksResponse(BaseModel):
     services: list[ServiceHealthResult] = Field(default_factory=list)
 
 
-class SftpListRequest(BaseModel):
+class FileOperationContext(BaseModel):
+    service: Optional[str] = None
+
+
+class SftpListRequest(FileOperationContext):
     site: str
     vm: str
     path: str = "."
@@ -438,21 +442,21 @@ class SftpDisconnectRequest(BaseModel):
     vm: str
 
 
-class SftpDownloadRequest(BaseModel):
+class SftpDownloadRequest(FileOperationContext):
     site: str
     vm: str
     remote_path: str
     local_name: Optional[str] = None
 
 
-class SftpRenameRequest(BaseModel):
+class SftpRenameRequest(FileOperationContext):
     site: str
     vm: str
     remote_path: str
     new_name: str
 
 
-class SftpCreateRequest(BaseModel):
+class SftpCreateRequest(FileOperationContext):
     site: str
     vm: str
     parent_dir: str = "."
@@ -460,20 +464,20 @@ class SftpCreateRequest(BaseModel):
     kind: str = "file"
 
 
-class SftpDeleteRequest(BaseModel):
+class SftpDeleteRequest(FileOperationContext):
     site: str
     vm: str
     remote_path: str
 
 
-class RemoteFileReadRequest(BaseModel):
+class RemoteFileReadRequest(FileOperationContext):
     site: str
     vm: str
     remote_path: str
     force_text: bool = False
 
 
-class RemoteFileSaveRequest(BaseModel):
+class RemoteFileSaveRequest(FileOperationContext):
     site: str
     vm: str
     remote_path: str
@@ -481,14 +485,14 @@ class RemoteFileSaveRequest(BaseModel):
     use_sudo: bool = False
 
 
-class RemoteFileDiffRequest(BaseModel):
+class RemoteFileDiffRequest(FileOperationContext):
     site: str
     vm: str
     left_path: str
     right_path: str
 
 
-class RemoteFileDiffContentRequest(BaseModel):
+class RemoteFileDiffContentRequest(FileOperationContext):
     site: str
     vm: str
     left_path: str
