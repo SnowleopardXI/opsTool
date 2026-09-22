@@ -104,6 +104,13 @@ export const AUTH_REQUIRED_EVENT = "maintain-tool:auth-required";
 // and must not invalidate the browser's newly established authentication state.
 let authenticationGeneration = 0;
 
+// sessionStorage is isolated by origin (including port) and browser tab.
+const TOKEN_KEY = "maintain-tool:access-token";
+function authenticationHeaders(): Record<string, string> {
+  const token = window.sessionStorage.getItem(TOKEN_KEY);
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 export class ApiError extends Error {
   status: number;
 
@@ -133,9 +140,10 @@ async function request<T>(
   const requestGeneration = authenticationGeneration;
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,
-    credentials: "include",
+    credentials: "omit",
     headers: {
       "Content-Type": "application/json",
+      ...authenticationHeaders(),
       ...options?.headers,
     },
   });
@@ -151,7 +159,8 @@ async function request<T>(
 
 function authenticatedWebSocket(url: string): WebSocket {
   const requestGeneration = authenticationGeneration;
-  const socket = new WebSocket(url);
+  const token = window.sessionStorage.getItem(TOKEN_KEY);
+  const socket = new WebSocket(url, token ? [`maintain-tool.token.${token}`] : []);
   socket.addEventListener("close", (event) => {
     if (event.code === 4401 || event.code === 1006) {
       void getCurrentUser().catch((err) => {
@@ -197,10 +206,11 @@ export function getCurrentUser(): Promise<AuthUser> {
 }
 
 export async function login(dc: string, name: string, pwd: string): Promise<AuthUser> {
-  const user = await request<AuthUser>("/api/auth/login", {
+  const { access_token, token_type: _tokenType, ...user } = await request<AuthUser & { access_token: string; token_type: string }>("/api/auth/login", {
     method: "POST",
     body: JSON.stringify({ dc, name, pwd }),
   });
+  window.sessionStorage.setItem(TOKEN_KEY, access_token);
   authenticationGeneration += 1;
   return user;
 }
@@ -209,6 +219,7 @@ export async function logout(): Promise<{ status: string }> {
   const result = await request<{ status: string }>("/api/auth/logout", {
     method: "POST",
   });
+  window.sessionStorage.removeItem(TOKEN_KEY);
   authenticationGeneration += 1;
   return result;
 }
@@ -501,9 +512,10 @@ export async function downloadSftp(
 ): Promise<{ filename: string; size: number }> {
   const requestGeneration = authenticationGeneration;
   const response = await fetch(`${API_BASE}/api/sftp/download`, {
-    credentials: "include",
+    credentials: "omit",
     headers: {
       "Content-Type": "application/json",
+      ...authenticationHeaders(),
     },
     method: "POST",
     body: JSON.stringify({ site, vm, remote_path: remotePath, local_name: localName, service }),
@@ -573,7 +585,10 @@ export function uploadSftp(
     const requestGeneration = authenticationGeneration;
     const request = new XMLHttpRequest();
     request.open("POST", `${API_BASE}/api/sftp/upload?${params.toString()}`);
-    request.withCredentials = true;
+    request.withCredentials = false;
+    for (const [name, value] of Object.entries(authenticationHeaders())) {
+      request.setRequestHeader(name, value);
+    }
     request.setRequestHeader("Content-Type", file.type || "application/octet-stream");
 
     request.upload.onprogress = (event) => {

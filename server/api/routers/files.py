@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 from typing_extensions import Annotated
 
+from ..session_auth import session_token
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
@@ -98,7 +99,7 @@ def _file_sudo(site: str, vm: str, service: Union[str, None], legacy: bool = Fal
 
 def _sftp_pool_owner(request: Request, site: str) -> str:
     user = require_remote_access(request, site)
-    token = request.cookies.get(audit.session_cookie_name(), "")
+    token = (session_token(request) or "")
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
     return f"user:{user.id}:{token_hash}"
 

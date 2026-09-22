@@ -154,30 +154,18 @@ class ApiDependencyTests(unittest.TestCase):
             "type": "http",
             "method": "POST",
             "path": "/api/sftp/list",
-            "headers": [(b"cookie", b"session=test-token")],
+            "headers": [(b"authorization", b"Bearer test-token")],
             "query_string": b"",
         })
         user = make_user(id=7)
-        with patch("server.api.routers.files.require_remote_access", return_value=user), patch(
-            "server.api.routers.files.audit.session_cookie_name",
-            return_value="session",
-        ):
+        with patch("server.api.routers.files.require_remote_access", return_value=user):
             owner = files._sftp_pool_owner(request, "lab")
         self.assertTrue(owner.startswith("user:7:"))
         self.assertNotIn("test-token", owner)
 
-    def test_auth_response_sorts_site_lists_and_cookie_is_hardened(self) -> None:
+    def test_auth_response_sorts_site_lists(self) -> None:
         user = make_user(sites=frozenset({"z", "a"}), remote_access_sites=frozenset({"b", "a"}))
         self.assertEqual(auth._auth_user_response(user).sites, ["a", "z"])
-        response = Response()
-        with patch("server.api.routers.auth.audit.session_cookie_name", return_value="session"), patch(
-            "server.api.routers.auth.audit.session_ttl_seconds", return_value=3600
-        ), patch("server.api.routers.auth.audit.session_cookie_secure", return_value=True):
-            auth._set_session_cookie(response, "token")
-        cookie = response.headers["set-cookie"]
-        self.assertIn("HttpOnly", cookie)
-        self.assertIn("SameSite=strict", cookie)
-        self.assertIn("Secure", cookie)
 
 
 class AuthenticationMiddlewareTests(unittest.TestCase):

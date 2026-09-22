@@ -13,7 +13,7 @@ SYSTEM = "System"
 
 
 OPENAPI_TAGS = [
-    {"name": AUTH, "description": "Login, session cookies, and the current authenticated user."},
+    {"name": AUTH, "description": "Login, Bearer session tokens, and the current authenticated user."},
     {"name": USERS, "description": "Authorize users, update permissions, and synchronize AD profiles."},
     {"name": GROUPS, "description": "Manage groups, site scopes, and remote-access permissions."},
     {"name": AD_CONFIG, "description": "Configure the Active Directory service connection."},

@@ -34,8 +34,50 @@ describe("API client", () => {
         protocol: "http:",
         host: "localhost:5173",
       },
+      sessionStorage: (() => {
+        const values = new Map<string, string>();
+        return { getItem: (key: string) => values.get(key) ?? null,
+          setItem: (key: string, value: string) => values.set(key, value),
+          removeItem: (key: string) => values.delete(key) };
+      })(),
       dispatchEvent: vi.fn(),
     });
+  });
+
+  it("uses its own token immediately, restores it after reload, and clears it on logout", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response(true, 200, { ...user, access_token: "own-token", token_type: "bearer" }))
+      .mockResolvedValue(response(true, 200, {}));
+    vi.stubGlobal("fetch", fetchMock);
+    let api = await import("./api");
+    await api.login("local", "admin", "secret");
+    vi.resetModules();
+    api = await import("./api");
+    await api.getCurrentUser();
+    expect(fetchMock.mock.lastCall![1]).toMatchObject({ credentials: "omit", headers: { Authorization: "Bearer own-token" } });
+    const socketMock = vi.fn(function () { return { addEventListener: vi.fn() }; });
+    vi.stubGlobal("WebSocket", socketMock);
+    api.vmShellSocket("lab", "vm");
+    expect(socketMock).toHaveBeenCalledWith("ws://localhost:8000/ws/shell/lab/vm", ["maintain-tool.token.own-token"]);
+    await api.logout();
+    await api.getCurrentUser();
+    expect(fetchMock.mock.lastCall![1].headers).not.toHaveProperty("Authorization");
+  });
+
+  it("authenticates file downloads and uploads without cookies", async () => {
+    window.sessionStorage.setItem("maintain-tool:access-token", "file-token");
+    const fetchMock = vi.fn().mockResolvedValue(response(false, 403, { detail: "denied" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = await import("./api");
+    await expect(api.downloadSftp("lab", "vm", "/tmp/a")).rejects.toMatchObject({ status: 403 });
+    expect(fetchMock.mock.lastCall![1]).toMatchObject({ credentials: "omit", headers: { Authorization: "Bearer file-token" } });
+    const xhr = { open: vi.fn(), setRequestHeader: vi.fn(), upload: {}, withCredentials: true,
+      status: 200, responseText: '{"remote_path":"/tmp/a","size":1}',
+      onload: () => {}, send: () => { xhr.onload(); } };
+    vi.stubGlobal("XMLHttpRequest", vi.fn(function () { return xhr; }));
+    await api.uploadSftp("lab", "vm", "/tmp", { name: "a", size: 1, type: "text/plain" } as File);
+    expect(xhr.withCredentials).toBe(false);
+    expect(xhr.setRequestHeader).toHaveBeenCalledWith("Authorization", "Bearer file-token");
   });
 
   it("passes the selected service to file operations so the server resolves sudo", async () => {
@@ -57,14 +99,14 @@ describe("API client", () => {
     expect(JSON.parse(fetchMock.mock.lastCall![1].body)).not.toHaveProperty("service");
   });
 
-  it("sends JSON requests with cookies to the development backend", async () => {
+  it("sends JSON requests without cookies to the development backend", async () => {
     const fetchMock = vi.fn().mockResolvedValue(response(true, 200, []));
     vi.stubGlobal("fetch", fetchMock);
     const api = await import("./api");
     await expect(api.listConfigs()).resolves.toEqual([]);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://localhost:8000/api/configs",
-      expect.objectContaining({ credentials: "include", headers: expect.objectContaining({ "Content-Type": "application/json" }) }),
+      expect.objectContaining({ credentials: "omit", headers: expect.objectContaining({ "Content-Type": "application/json" }) }),
     );
   });
 
@@ -80,7 +122,7 @@ describe("API client", () => {
     await expect(api.getConsoleState()).resolves.toEqual(payload);
     expect(fetchMock).toHaveBeenCalledWith(
       "http://localhost:8000/api/configs/console-state",
-      expect.objectContaining({ credentials: "include" }),
+      expect.objectContaining({ credentials: "omit" }),
     );
   });
 
@@ -97,12 +139,12 @@ describe("API client", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
       "http://localhost:8000/api/connections/ssh/session-policy",
-      expect.objectContaining({ credentials: "include" }),
+      expect.objectContaining({ credentials: "omit" }),
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
       "http://localhost:8000/api/connections/ssh/close-all",
-      expect.objectContaining({ credentials: "include", keepalive: true, method: "POST" }),
+      expect.objectContaining({ credentials: "omit", keepalive: true, method: "POST" }),
     );
   });
 
@@ -114,7 +156,7 @@ describe("API client", () => {
     await expect(api.closeCurrentUserSftpConnections(true)).resolves.toEqual({ closed_sftp: 2 });
     expect(fetchMock).toHaveBeenCalledWith(
       "http://localhost:8000/api/connections/sftp/close-all",
-      expect.objectContaining({ credentials: "include", keepalive: true, method: "POST" }),
+      expect.objectContaining({ credentials: "omit", keepalive: true, method: "POST" }),
     );
   });
 
@@ -140,7 +182,7 @@ describe("API client", () => {
     const fetchMock = vi
       .fn()
       .mockImplementationOnce(() => oldRequest)
-      .mockResolvedValueOnce(response(true, 200, user));
+      .mockResolvedValueOnce(response(true, 200, { ...user, access_token: "own-token", token_type: "bearer" }));
     vi.stubGlobal("fetch", fetchMock);
 
     const api = await import("./api");
@@ -205,7 +247,7 @@ describe("API client", () => {
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
       "http://localhost:8000/api/keys/%E6%97%A7%20%E5%AF%86%E9%92%A5/references",
-      expect.objectContaining({ credentials: "include" }),
+      expect.objectContaining({ credentials: "omit" }),
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,

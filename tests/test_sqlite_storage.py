@@ -150,7 +150,7 @@ class SQLiteStorageTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SQLiteHTTPTests(unittest.TestCase):
-    def test_login_cookie_permissions_and_logout(self):
+    def test_login_bearer_permissions_and_logout(self):
         from fastapi.testclient import TestClient
         from server.main import app
         with tempfile.TemporaryDirectory() as directory:
@@ -167,6 +167,13 @@ class SQLiteHTTPTests(unittest.TestCase):
                     'dc': 'local', 'name': 'admin', 'pwd': 'test-password-123'})
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertTrue(response.json()['is_local_admin'])
+                self.assertNotIn('set-cookie', response.headers)
+                self.assertEqual(response.headers['cache-control'], 'no-store')
+                token = response.json()['access_token']
+                client.cookies.set('maintain_tool_session', token)
+                self.assertEqual(client.get('/api/auth/me').status_code, 401)
+                client.headers['Authorization'] = f'Bearer {token}'
+
                 self.assertEqual(client.get('/api/auth/me').status_code, 200)
                 self.assertEqual(client.get('/api/users').status_code, 200)
                 self.assertEqual(client.post('/api/auth/logout').status_code, 200)

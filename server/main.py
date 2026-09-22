@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Awaitable, Union
 from typing_extensions import Annotated
 
+from .api.session_auth import session_token
 from fastapi import FastAPI, HTTPException, Path as ApiPath, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -363,7 +364,7 @@ app = FastAPI(
     lifespan=lifespan,
     openapi_tags=OPENAPI_TAGS,
     swagger_ui_oauth2_redirect_url="/swagger/oauth2-redirect",
-    swagger_ui_parameters={"withCredentials": True},
+    swagger_ui_parameters={"withCredentials": False},
 )
 
 app.mount(
@@ -375,23 +376,19 @@ app.mount(
 OPENAPI_PUBLIC_PATHS = {
     "/login",
 }
-OPENAPI_SESSION_COOKIE_SCHEME = "SessionCookie"
+OPENAPI_BEARER_SCHEME = "SessionBearer"
 
 
-def _openapi_with_session_cookie() -> dict:
+def _openapi_with_bearer() -> dict:
     if app.openapi_schema is not None:
         return app.openapi_schema
 
     schema = _default_openapi()
     security_schemes = schema.setdefault("components", {}).setdefault("securitySchemes", {})
-    security_schemes[OPENAPI_SESSION_COOKIE_SCHEME] = {
-        "type": "apiKey",
-        "in": "cookie",
-        "name": audit.session_cookie_name(),
-        "description": (
-            "HttpOnly session cookie issued by POST /login. In Swagger UI, execute the login "
-            "operation first; the browser stores and sends this cookie automatically."
-        ),
+    security_schemes[OPENAPI_BEARER_SCHEME] = {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Session token issued by POST /login. Enter access_token in Authorize.",
     }
 
     for path, path_item in schema.get("paths", {}).items():
@@ -401,10 +398,10 @@ def _openapi_with_session_cookie() -> dict:
             operation = path_item.get(method)
             if not isinstance(operation, dict):
                 continue
-            operation["security"] = [{OPENAPI_SESSION_COOKIE_SCHEME: []}]
+            operation["security"] = [{OPENAPI_BEARER_SCHEME: []}]
             operation.setdefault("responses", {}).setdefault(
                 "401",
-                {"description": "Missing, expired, revoked, or otherwise invalid session cookie"},
+                {"description": "Missing, expired, revoked, or otherwise invalid session token"},
             )
 
     app.openapi_schema = schema
@@ -412,7 +409,7 @@ def _openapi_with_session_cookie() -> dict:
 
 
 _default_openapi = app.openapi
-app.openapi = _openapi_with_session_cookie
+app.openapi = _openapi_with_bearer
 
 app.add_middleware(AuthenticationAuditMiddleware)
 
@@ -1565,7 +1562,7 @@ async def _authenticate_websocket(
         await websocket.close(code=4403, reason="WebSocket origin is not allowed.")
         return None
 
-    token = websocket.cookies.get(audit.session_cookie_name())
+    token = session_token(websocket)
     user = await audit.get_session_user(token)
     if user is not None and token is not None:
         return user, token

@@ -14,15 +14,15 @@ class MainApplicationTests(unittest.TestCase):
         previous = main.app.openapi_schema
         try:
             main.app.openapi_schema = None
-            schema = main._openapi_with_session_cookie()
+            schema = main._openapi_with_bearer()
         finally:
             main.app.openapi_schema = previous
         self.assertNotIn("security", schema["paths"]["/login"]["post"])
         self.assertEqual(
             schema["paths"]["/api/health"]["get"]["security"],
-            [{main.OPENAPI_SESSION_COOKIE_SCHEME: []}],
+            [{main.OPENAPI_BEARER_SCHEME: []}],
         )
-        self.assertIn(main.OPENAPI_SESSION_COOKIE_SCHEME, schema["components"]["securitySchemes"])
+        self.assertIn(main.OPENAPI_BEARER_SCHEME, schema["components"]["securitySchemes"])
 
     def test_websocket_origin_accepts_same_host_and_rejects_missing_origin(self) -> None:
         allowed = SimpleNamespace(

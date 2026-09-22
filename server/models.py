@@ -115,6 +115,11 @@ class AuthUserResponse(BaseModel):
     remote_access_sites: list[str] = Field(default_factory=list)
 
 
+class LoginResponse(AuthUserResponse):
+    access_token: str
+    token_type: str = "bearer"
+
+
 class AdUserProfile(BaseModel):
     sAMAccountName: str
     displayName: str = ""

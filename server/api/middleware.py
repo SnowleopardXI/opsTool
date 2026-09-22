@@ -5,6 +5,7 @@ import contextlib
 import time
 from datetime import datetime, timezone
 
+from .session_auth import session_token
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
@@ -37,7 +38,7 @@ class AuthenticationAuditMiddleware:
 
         started_monotonic = time.monotonic()
         operation_started_at = datetime.now(timezone.utc)
-        user = await audit.get_session_user(request.cookies.get(audit.session_cookie_name()))
+        user = await audit.get_session_user(session_token(request))
         if user is None:
             await audit.record_operation(
                 started_at=operation_started_at,

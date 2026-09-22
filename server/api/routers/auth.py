@@ -1,12 +1,13 @@
-"""Session-cookie authentication endpoints."""
+"""Bearer-token authentication endpoints."""
 
 import time
 from datetime import datetime, timezone
 
+from ..session_auth import session_token
 from fastapi import APIRouter, HTTPException, Request, Response
 
 from ... import audit
-from ...models import AuthUserResponse, LoginRequest
+from ...models import AuthUserResponse, LoginRequest, LoginResponse
 from ..audit_context import client_ip
 from ..dependencies import request_user
 from ..tags import AUTH
@@ -30,62 +31,17 @@ def _auth_user_response(user: audit.AuditUser) -> AuthUserResponse:
     )
 
 
-def _set_session_cookie(response: Response, token: str) -> None:
-    response.set_cookie(
-        key=audit.session_cookie_name(),
-        value=token,
-        max_age=audit.session_ttl_seconds(),
-        httponly=True,
-        secure=audit.session_cookie_secure(),
-        samesite="strict",
-        path="/",
-    )
-
-
-def _delete_session_cookie(response: Response) -> None:
-    response.delete_cookie(
-        key=audit.session_cookie_name(),
-        httponly=True,
-        secure=audit.session_cookie_secure(),
-        samesite="strict",
-        path="/",
-    )
-
-
+@router.post("/api/auth/login", response_model=LoginResponse, include_in_schema=False)
 @router.post(
-    "/api/auth/login",
-    response_model=AuthUserResponse,
-    include_in_schema=False,
-)
-@router.post(
-    "/login",
-    response_model=AuthUserResponse,
-    summary="Log in and create the Swagger session cookie",
-    responses={
-        200: {
-            "description": "Authenticated; the browser receives the HttpOnly session cookie",
-            "headers": {
-                "Set-Cookie": {
-                    "description": "Session cookie used automatically by protected API and export requests",
-                    "schema": {
-                        "type": "string",
-                        "example": (
-                            f"{audit.session_cookie_name()}=<session-token>; "
-                            "Path=/; HttpOnly; SameSite=Strict"
-                        ),
-                    },
-                }
-            },
-        },
-        401: {"description": "Invalid credentials or account is not authorized"},
-        502: {"description": "The Active Directory authentication service is unavailable"},
-    },
+    "/login", response_model=LoginResponse,
+    summary="Log in and create a Bearer session token",
+    description="Copy access_token from the response into Swagger Authorize. Send Authorization: Bearer <token> on subsequent requests.",
 )
 async def login(
     credentials: LoginRequest,
     request: Request,
     response: Response,
-) -> AuthUserResponse:
+) -> LoginResponse:
     started_monotonic = time.monotonic()
     operation_started_at = datetime.now(timezone.utc)
     login_path = request.url.path
@@ -145,8 +101,8 @@ async def login(
         duration_ms=round((time.monotonic() - started_monotonic) * 1000),
         target=audit.AuditTarget(resource_type="authentication"),
     )
-    _set_session_cookie(response, token)
-    return _auth_user_response(user)
+    response.headers["Cache-Control"] = "no-store"
+    return LoginResponse(**_auth_user_response(user).model_dump(), access_token=token)
 
 
 @router.get("/api/auth/me", response_model=AuthUserResponse, summary="Get the authenticated user")
@@ -156,6 +112,5 @@ def get_authenticated_user(request: Request) -> AuthUserResponse:
 
 @router.post("/api/auth/logout", summary="End the current authenticated session")
 async def logout(request: Request, response: Response) -> dict[str, str]:
-    await audit.revoke_session(request.cookies.get(audit.session_cookie_name()))
-    _delete_session_cookie(response)
+    await audit.revoke_session(session_token(request))
     return {"status": "logged_out"}
