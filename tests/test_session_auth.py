@@ -19,7 +19,8 @@ class WebSocketTokenTests(unittest.TestCase):
             result = await main._authenticate_websocket(
                 socket, 'test', audit.AuditTarget(resource_type='test'), datetime.now(timezone.utc))
             if result is not None:
-                await socket.accept()
+                _user, _token, protocol = result
+                await socket.accept(subprotocol=protocol)
                 await socket.send_text('authenticated')
                 await socket.close()
 
@@ -36,6 +37,7 @@ class WebSocketTokenTests(unittest.TestCase):
                     pass
             with client.websocket_connect('/ws', headers=headers,
                                           subprotocols=['maintain-tool.token.own-token']) as socket:
+                self.assertEqual(socket.accepted_subprotocol, 'maintain-tool.token.own-token')
                 self.assertEqual(socket.receive_text(), 'authenticated')
             for origin, token in [('http://testserver:9999', 'own-token'), ('http://testserver', 'invalid')]:
                 with self.assertRaises(WebSocketDisconnect):

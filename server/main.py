@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Awaitable, Union
 from typing_extensions import Annotated
 
-from .api.session_auth import session_token
+from .api.session_auth import session_token, websocket_token_protocol
 from fastapi import FastAPI, HTTPException, Path as ApiPath, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -1545,7 +1545,7 @@ async def _authenticate_websocket(
     action: str,
     target: audit.AuditTarget,
     started_at: datetime,
-) -> Union[tuple[audit.AuditUser, str], None]:
+) -> Union[tuple[audit.AuditUser, str, Union[str, None]], None]:
     if not _websocket_origin_allowed(websocket):
         await audit.record_operation(
             started_at=started_at,
@@ -1565,7 +1565,7 @@ async def _authenticate_websocket(
     token = session_token(websocket)
     user = await audit.get_session_user(token)
     if user is not None and token is not None:
-        return user, token
+        return user, token, websocket_token_protocol(websocket)
 
     await audit.record_operation(
         started_at=started_at,
@@ -1690,7 +1690,7 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
     )
     if authenticated is None:
         return
-    user, session_token = authenticated
+    user, session_token, websocket_protocol = authenticated
     if not await _authorize_websocket_site(
         websocket,
         user,
@@ -1703,7 +1703,7 @@ async def execute_ws(websocket: WebSocket, site: str, vm: str, service: str, act
     status_code = 200
     success = True
     error_message = None
-    await websocket.accept()
+    await websocket.accept(subprotocol=websocket_protocol)
     try:
         raw_variables = websocket.query_params.get("variables", "{}")
         variables = json.loads(raw_variables)
@@ -1806,7 +1806,7 @@ async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> No
     )
     if authenticated is None:
         return
-    user, session_token = authenticated
+    user, session_token, websocket_protocol = authenticated
     if not await _authorize_websocket_site(
         websocket,
         user,
@@ -1819,7 +1819,7 @@ async def shell_ws(websocket: WebSocket, site: str, vm: str, service: str) -> No
     status_code = 200
     success = True
     error_message = None
-    await websocket.accept()
+    await websocket.accept(subprotocol=websocket_protocol)
     try:
         stop_event = threading.Event()
         result = await _run_websocket_with_session_guard(
@@ -1891,7 +1891,7 @@ async def vm_shell_ws(websocket: WebSocket, site: str, vm: str) -> None:
     )
     if authenticated is None:
         return
-    user, session_token = authenticated
+    user, session_token, websocket_protocol = authenticated
     if not await _authorize_websocket_site(
         websocket,
         user,
@@ -1904,7 +1904,7 @@ async def vm_shell_ws(websocket: WebSocket, site: str, vm: str) -> None:
     status_code = 200
     success = True
     error_message = None
-    await websocket.accept()
+    await websocket.accept(subprotocol=websocket_protocol)
     try:
         stop_event = threading.Event()
         result = await _run_websocket_with_session_guard(
