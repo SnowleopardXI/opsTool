@@ -12,6 +12,7 @@ from server import sftp, sftp_pool
 from server.api.routers import files
 from server.models import ServiceConfig, SshRuntimeConfig
 from tests.factories import make_site, make_user
+from tests.test_remote_files import MemorySftp
 
 
 class FilePermissionApiTests(unittest.TestCase):
@@ -84,6 +85,34 @@ class FilePermissionApiTests(unittest.TestCase):
             })
             self.assertEqual(response.status_code, 404)
             operation.assert_not_called()
+
+    def test_600kb_download_reads_local_copy_and_reports_exact_http_length(self):
+        payload = bytes(range(256)) * 2400
+        remote = MemorySftp({"/etc/中文 report.bin": payload})
+
+        @contextmanager
+        def lease(*args):
+            yield Mock(), remote
+
+        with patch.object(sftp, "lease_sftp_connection", lease), self.assertLogs(files.logger, level="INFO") as captured:
+            response = self.client.post("/api/sftp/download", json={
+                "site": "lab", "vm": "vm1", "remote_path": "/etc/中文 report.bin",
+            })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, payload)
+        self.assertEqual(response.headers["content-length"], str(len(payload)))
+        self.assertIn("%E4%B8%AD%E6%96%87%20report.bin", response.headers["content-disposition"])
+        self.assertTrue(any("prepared:" in line for line in captured.output))
+        self.assertTrue(any("HTTP complete: sent_bytes=614400" in line for line in captured.output))
+
+    def test_download_preparation_failure_records_traceback_and_returns_502(self):
+        with patch.object(files, "open_remote_file_download", side_effect=OSError("read failed")), self.assertLogs(files.logger, level="ERROR") as captured:
+            response = self.client.post("/api/sftp/download", json={
+                "site": "lab", "vm": "vm1", "remote_path": "/a",
+            })
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.json()["detail"], "read failed")
+        self.assertIn("OSError: read failed", captured.output[0])
 
 
 class SudoCommandTests(unittest.TestCase):

@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import logging
 import posixpath
 import tempfile
 from typing import Dict, Union
@@ -48,6 +49,39 @@ from ...sftp_pool import close_sftp_pool_target
 from ..audit_context import set_audit_target
 from ..dependencies import require_remote_access
 from ..tags import FILES
+
+
+logger = logging.getLogger(__name__)
+
+
+class DownloadResponse(StreamingResponse):
+    """Record response failures, including disconnects after SFTP has closed."""
+
+    async def __call__(self, scope, receive, send):
+        sent = 0
+        complete = False
+
+        async def tracked_send(message):
+            nonlocal sent, complete
+            await send(message)
+            if message["type"] == "http.response.body":
+                sent += len(message.get("body", b""))
+                complete = not message.get("more_body", False)
+
+        try:
+            await super().__call__(scope, receive, tracked_send)
+        except asyncio.CancelledError:
+            logger.warning("SFTP download HTTP cancelled: sent_bytes=%d", sent)
+            raise
+        except Exception:
+            logger.exception("SFTP download HTTP failed: sent_bytes=%d", sent)
+            raise
+        else:
+            logger.log(
+                logging.INFO if complete else logging.WARNING,
+                "SFTP download HTTP %s: sent_bytes=%d",
+                "complete" if complete else "disconnected", sent,
+            )
 
 
 router = APIRouter(tags=[FILES])
@@ -170,19 +204,27 @@ def sftp_download(
             pool_owner,
             use_sudo=_file_sudo(request.site, request.vm, request.service),
         )
+        logger.info(
+            "SFTP download prepared: site=%r vm=%r path=%r bytes=%d",
+            request.site, request.vm, normalized_path, size,
+        )
         set_audit_target(http_request, file_path=normalized_path)
     except (FileNotFoundError, KeyError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
+        logger.exception(
+            "SFTP download preparation failed: site=%r vm=%r path=%r",
+            request.site, request.vm, request.remote_path,
+        )
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     headers = {
         "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}",
         "Content-Length": str(size),
     }
-    return StreamingResponse(chunks, media_type="application/octet-stream", headers=headers)
+    return DownloadResponse(chunks, media_type="application/octet-stream", headers=headers)
 
 
 @router.post(
