@@ -30,7 +30,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from time import monotonic
-from typing import Iterator, Optional
+from typing import Callable, Iterator, Optional
 from uuid import uuid4
 
 import paramiko
@@ -125,8 +125,15 @@ class SftpCommandResult:
 class SftpCommandSession:
     """Open short-lived SSH exec channels tied to one SFTP lease."""
 
-    def __init__(self, client: paramiko.SSHClient, sftp: Optional[paramiko.SFTPClient] = None) -> None:
+    def __init__(
+        self,
+        client: paramiko.SSHClient,
+        sftp: Optional[paramiko.SFTPClient] = None,
+        command_client_factory: Optional[Callable[[], paramiko.SSHClient]] = None,
+    ) -> None:
         self._client = client
+        self._command_client_factory = command_client_factory
+        self._command_client: Optional[paramiko.SSHClient] = None
         self._sftp_channel = sftp.get_channel() if sftp is not None else None
         self._channel: Optional[paramiko.Channel] = None
         self._closed = False
@@ -137,11 +144,23 @@ class SftpCommandSession:
         if self._closed:
             raise RuntimeError("SFTP command session is closed")
         settings = load_ssh_config()
-        transport = self._client.get_transport()
+        transport = (self._command_client or self._client).get_transport()
         if transport is None or not transport.is_active():
             raise paramiko.SSHException("SSH transport is not active")
 
-        channel = transport.open_session(timeout=settings.channel_open_timeout_seconds)
+        try:
+            channel = transport.open_session(timeout=settings.channel_open_timeout_seconds)
+        except paramiko.ChannelException:
+            # Some SSH servers permit only one session per connection. Retry
+            # channel creation on a separate authenticated connection, before
+            # sending any command (never replay a potentially completed write).
+            if self._command_client is not None or self._command_client_factory is None:
+                raise
+            self._command_client = self._command_client_factory()
+            transport = self._command_client.get_transport()
+            if transport is None or not transport.is_active():
+                raise paramiko.SSHException("SSH command transport is not active")
+            channel = transport.open_session(timeout=settings.channel_open_timeout_seconds)
         self._channel = channel
         stdout = bytearray()
         stderr = bytearray()
@@ -191,6 +210,9 @@ class SftpCommandSession:
         self._channel = None
         if channel is not None:
             channel.close()
+        if self._command_client is not None:
+            self._command_client.close()
+            self._command_client = None
 
 
 _pool_lock = threading.RLock()
@@ -301,9 +323,18 @@ def lease_sftp_command_connection(
     pool_owner: object = "shared",
     use_sudo: bool = False,
 ) -> Iterator[tuple[paramiko.SFTPClient, SftpCommandSession]]:
-    """Pair an SFTP channel with SSH exec channels on the same transport."""
+    """Pair SFTP with exec channels, using a separate client if required."""
     with lease_sftp_connection(site, vm_name, pool_owner) as (client, sftp):
-        commands = SftpCommandSession(client, sftp)
+        def open_command_client():
+            config = load_config(site)
+            vm = config.vms[vm_name]
+            return open_ssh_client(vm, jump_vm=load_jump_vm(site, vm, config))
+
+        commands = SftpCommandSession(
+            client,
+            sftp,
+            command_client_factory=open_command_client,
+        )
         commands.use_sudo = use_sudo
         if use_sudo:
             commands.sudo_password = load_config(site).vms[vm_name].password

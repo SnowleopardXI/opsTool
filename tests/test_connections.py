@@ -213,6 +213,57 @@ class SftpPoolTests(unittest.TestCase):
             self.assertTrue(commands._closed)
         command_channel.close.assert_called_once_with()
 
+    def test_rejected_extra_channel_uses_and_closes_one_dedicated_client(self) -> None:
+        client = Mock()
+        client.get_transport.return_value.open_session.side_effect = sftp_pool.paramiko.ChannelException(2, "Connect failed")
+        dedicated = Mock()
+        channel = dedicated.get_transport.return_value.open_session.return_value
+        channel.recv_ready.return_value = False
+        channel.recv_stderr_ready.return_value = False
+        channel.exit_status_ready.return_value = True
+        channel.recv_exit_status.return_value = 0
+        factory = Mock(return_value=dedicated)
+        commands = sftp_pool.SftpCommandSession(client, command_client_factory=factory)
+        commands.use_sudo = True
+        try:
+            commands.run("cp -p -- /a /a.bak")
+            commands.run("cp -- /tmp/staged /a")
+        finally:
+            commands.close()
+        factory.assert_called_once_with()
+        client.get_transport.return_value.open_session.assert_called_once()
+        self.assertEqual(channel.exec_command.call_count, 2)
+        self.assertTrue(all(call.args[0].startswith("sudo -S") for call in channel.exec_command.call_args_list))
+        dedicated.close.assert_called_once_with()
+        client.close.assert_not_called()
+
+    def test_exec_failure_does_not_replay_command_on_another_client(self) -> None:
+        client = Mock()
+        channel = client.get_transport.return_value.open_session.return_value
+        channel.exec_command.side_effect = sftp_pool.paramiko.SSHException("request failed")
+        factory = Mock()
+        commands = sftp_pool.SftpCommandSession(client, command_client_factory=factory)
+        with self.assertRaisesRegex(sftp_pool.paramiko.SSHException, "request failed"):
+            commands.run("cp -- /tmp/staged /a")
+        factory.assert_not_called()
+        channel.exec_command.assert_called_once()
+        channel.close.assert_called_once()
+
+    def test_dedicated_client_is_closed_when_its_channel_is_also_rejected(self) -> None:
+        client = Mock()
+        dedicated = Mock()
+        for ssh in (client, dedicated):
+            ssh.get_transport.return_value.open_session.side_effect = sftp_pool.paramiko.ChannelException(2, "Connect failed")
+        factory = Mock(return_value=dedicated)
+        commands = sftp_pool.SftpCommandSession(client, command_client_factory=factory)
+        try:
+            with self.assertRaises(sftp_pool.paramiko.ChannelException):
+                commands.run("cp -- /tmp/staged /a")
+        finally:
+            commands.close()
+        dedicated.close.assert_called_once_with()
+        factory.assert_called_once_with()
+
     def test_sftp_interruption_stops_the_paired_ssh_command(self) -> None:
         command_channel = Mock()
         command_channel.recv_ready.return_value = False
