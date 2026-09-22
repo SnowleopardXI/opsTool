@@ -59,14 +59,14 @@ class DownloadResponse(StreamingResponse):
 
     async def __call__(self, scope, receive, send):
         sent = 0
-        complete = False
+        asgi_complete = False
 
         async def tracked_send(message):
-            nonlocal sent, complete
+            nonlocal sent, asgi_complete
             await send(message)
             if message["type"] == "http.response.body":
                 sent += len(message.get("body", b""))
-                complete = not message.get("more_body", False)
+                asgi_complete = not message.get("more_body", False)
 
         try:
             await super().__call__(scope, receive, tracked_send)
@@ -78,9 +78,9 @@ class DownloadResponse(StreamingResponse):
             raise
         else:
             logger.log(
-                logging.INFO if complete else logging.WARNING,
-                "SFTP download HTTP %s: sent_bytes=%d",
-                "complete" if complete else "disconnected", sent,
+                logging.INFO if asgi_complete else logging.WARNING,
+                "SFTP download ASGI %s: handed_bytes=%d peer=%r",
+                "complete" if asgi_complete else "interrupted", sent, scope.get("client"),
             )
 
 

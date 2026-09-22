@@ -103,7 +103,7 @@ class FilePermissionApiTests(unittest.TestCase):
         self.assertEqual(response.headers["content-length"], str(len(payload)))
         self.assertIn("%E4%B8%AD%E6%96%87%20report.bin", response.headers["content-disposition"])
         self.assertTrue(any("prepared:" in line for line in captured.output))
-        self.assertTrue(any("HTTP complete: sent_bytes=614400" in line for line in captured.output))
+        self.assertTrue(any("ASGI complete: handed_bytes=614400" in line for line in captured.output))
 
     def test_download_preparation_failure_records_traceback_and_returns_502(self):
         with patch.object(files, "open_remote_file_download", side_effect=OSError("read failed")), self.assertLogs(files.logger, level="ERROR") as captured:
