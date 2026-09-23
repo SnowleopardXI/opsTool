@@ -387,6 +387,13 @@ export function updateSiteTag(site: string, tag: string): Promise<SiteConfig> {
   });
 }
 
+export function updateSiteTagColor(site: string, color: string): Promise<{ tag: string; color: string }> {
+  return request<{ tag: string; color: string }>(`/api/configs/${encodeURIComponent(site)}/tag-color`, {
+    method: "PUT",
+    body: JSON.stringify({ color }),
+  });
+}
+
 export function renameConfig(site: string, newSite: string): Promise<SiteConfig> {
   return request<SiteConfig>(`/api/configs/${encodeURIComponent(site)}/rename`, {
     method: "POST",

@@ -112,7 +112,7 @@ describe("API client", () => {
 
   it("loads console config and action values from one state endpoint", async () => {
     const payload = {
-      combined: { configs: {}, scripts: { scripts: [] } },
+      combined: { configs: {}, scripts: { scripts: [] }, tag_colors: { Production: "#12abef" } },
       action_variable_values: [],
     };
     const fetchMock = vi.fn().mockResolvedValue(response(true, 200, payload));
@@ -123,6 +123,18 @@ describe("API client", () => {
     expect(fetchMock).toHaveBeenCalledWith(
       "http://localhost:8000/api/configs/console-state",
       expect.objectContaining({ credentials: "omit" }),
+    );
+  });
+
+  it("sends a site tag color update as JSON", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(true, 200, { tag: "Production", color: "#12abef" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = await import("./api");
+
+    await expect(api.updateSiteTagColor("lab", "#12abef")).resolves.toEqual({ tag: "Production", color: "#12abef" });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://localhost:8000/api/configs/lab/tag-color",
+      expect.objectContaining({ method: "PUT", body: JSON.stringify({ color: "#12abef" }) }),
     );
   });
 

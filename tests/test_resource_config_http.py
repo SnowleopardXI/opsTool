@@ -13,6 +13,44 @@ from tests.factories import make_user, make_vm
 
 
 class ResourceConfigHttpTests(unittest.TestCase):
+    def test_tag_color_is_shared_filtered_and_restricted(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory, patch.object(
+            config_store, "CONFIG_DIR", Path(temporary_directory)
+        ), patch.object(
+            main.audit, "get_session_user", new=AsyncMock(return_value=make_user())
+        ) as current_user, patch.object(
+            main.audit, "record_operation", new=AsyncMock()
+        ), patch.object(
+            main.audit, "list_user_action_variable_values", new=AsyncMock(return_value=[])
+        ):
+            client = TestClient(main.app)
+            for site, tag in [("alpha", "Production"), ("beta", "Production"), ("gamma", "Staging")]:
+                self.assertEqual(client.post("/api/configs", json={"site": site, "tag": tag, "vms": {}}).status_code, 201)
+
+            self.assertEqual(client.put("/api/configs/alpha/tag-color", json={"color": "red"}).status_code, 422)
+            self.assertEqual(client.put("/api/configs/alpha/tag-color", json={"color": "#12abef"}).json(),
+                             {"tag": "Production", "color": "#12abef"})
+            self.assertEqual(client.put("/api/configs/gamma/tag-color", json={"color": "#998877"}).status_code, 200)
+            combined = client.get("/api/configs/console-state").json()["combined"]
+            self.assertEqual(combined["tag_colors"], {"Production": "#12abef", "Staging": "#998877"})
+            self.assertEqual(combined["configs"]["beta"]["tag"], "Production")
+
+            current_user.return_value = make_user(
+                is_dev=False, is_local_admin=False, all_sites=False, sites=frozenset({"beta"}),
+                remote_access_all_sites=False, remote_access_sites=frozenset(),
+            )
+            visible = client.get("/api/configs/combined").json()
+            self.assertEqual(list(visible["configs"]), ["beta"])
+            self.assertEqual(visible["tag_colors"], {"Production": "#12abef"})
+            self.assertEqual(client.put("/api/configs/beta/tag-color", json={"color": "#000000"}).status_code, 403)
+
+            current_user.return_value = make_user()
+            self.assertEqual(client.put("/api/configs/alpha/tag-color", json={"color": ""}).status_code, 200)
+            self.assertEqual(client.get("/api/configs/console-state").json()["combined"]["tag_colors"],
+                             {"Staging": "#998877"})
+            self.assertEqual(client.put("/api/configs/beta/tag", json={"tag": ""}).status_code, 200)
+            self.assertEqual(client.put("/api/configs/beta/tag-color", json={"color": "#ffffff"}).status_code, 400)
+
     def test_authenticated_crud_routes_work_as_one_http_flow(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory, patch.object(
             config_store,

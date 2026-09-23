@@ -71,6 +71,7 @@ from .models import (
     ServiceRenameRequest,
     SiteConfig,
     SiteRenameRequest,
+    SiteTagColorUpdateRequest,
     SiteTagUpdateRequest,
     UserActionVariableValues,
     VMConfig,
@@ -286,7 +287,13 @@ def _visible_combined_configs(
             for site, config in visible.items()
         }
         scripts = ScriptsConfig()
-    return CombinedConfigsResponse(configs=visible, scripts=scripts)
+    colors = config_store.load_tag_colors()
+    visible_tags = {config.tag for config in visible.values()}
+    return CombinedConfigsResponse(
+        configs=visible,
+        scripts=scripts,
+        tag_colors={tag: color for tag, color in colors.items() if tag in visible_tags},
+    )
 
 
 async def _collect_user_action_variable_values(
@@ -746,6 +753,34 @@ async def update_site_tag(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         try:
             return config_store.save_config(config.model_copy(update={"tag": payload.tag}))
+        except config_store.ConfigStoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.put(
+    "/api/configs/{site}/tag-color",
+    response_model=dict[str, str],
+    summary="Set the shared color for a site's category tag",
+    tags=[CONFIGS],
+)
+async def update_site_tag_color(
+    site: Annotated[str, ApiPath(min_length=1, description="Site name")],
+    payload: SiteTagColorUpdateRequest,
+    request: Request,
+) -> dict[str, str]:
+    _set_audit_target(request, resource_type="config", site=site, file_path="configs/tag-colors.json")
+    require_dev_user(request)
+    require_site_access(request, site)
+    async with _lock_site_configs(site):
+        try:
+            config = config_store.load_config(site)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if not config.tag:
+            raise HTTPException(status_code=400, detail="Set a site tag before configuring its color.")
+        try:
+            config_store.save_tag_color(config.tag, payload.color)
+            return {"tag": config.tag, "color": payload.color}
         except config_store.ConfigStoreError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

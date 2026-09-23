@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SiteConfig } from "./shared/types";
-import { buildSidebarTree, UNTAGGED_SIDEBAR_GROUP } from "./sidebarTree";
+import { buildSidebarTree, isSidebarNodeExpanded, UNTAGGED_SIDEBAR_GROUP } from "./sidebarTree";
 
 const configs: Record<string, SiteConfig> = {
   beta: {
@@ -31,6 +31,15 @@ const configs: Record<string, SiteConfig> = {
 };
 
 describe("sidebar resource tree", () => {
+  it("starts every level collapsed and temporarily expands nodes while searching", () => {
+    const keys = ["tag:Production", "site:alpha", "vm:alpha/vm1", "service:alpha/vm1/api"];
+    for (const key of keys) {
+      expect(isSidebarNodeExpanded({}, key, "")).toBe(false);
+      expect(isSidebarNodeExpanded({ [key]: true }, key, "")).toBe(true);
+      expect(isSidebarNodeExpanded({ [key]: false }, key, " VM ")).toBe(true);
+    }
+  });
+
   it("groups sites by tag, sorts them, and puts untagged sites last", () => {
     const groups = buildSidebarTree(configs);
 

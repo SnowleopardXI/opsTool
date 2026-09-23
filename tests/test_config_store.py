@@ -138,6 +138,20 @@ class ConfigStoreTests(unittest.TestCase):
         self.assertEqual(config_store.load_config("lab").tag, "Production")
         self.assertEqual(config_store.list_configs()[0].tag, "Production")
 
+    def test_tag_colors_are_shared_persisted_and_can_be_removed(self) -> None:
+        self.assertEqual(config_store.load_tag_colors(), {})
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(lambda entry: config_store.save_tag_color(*entry), [
+                ("Production", "#abcdef"), ("Staging", "#123456"),
+            ]))
+        self.assertEqual(config_store.load_tag_colors(), {"Production": "#abcdef", "Staging": "#123456"})
+        config_store.save_tag_color("Production", "")
+        self.assertEqual(config_store.load_tag_colors(), {"Staging": "#123456"})
+
+        with self.assertRaises(config_store.ConfigStoreError):
+            config_store.save_tag_color("Staging", "red")
+        self.assertEqual(config_store.load_tag_colors(), {"Staging": "#123456"})
+
     def test_site_names_reject_path_traversal(self) -> None:
         with self.assertRaises(config_store.ConfigStoreError):
             config_store.load_config("../secret")

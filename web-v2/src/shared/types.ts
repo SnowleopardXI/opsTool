@@ -109,6 +109,7 @@ export interface ScriptsConfig {
 export interface CombinedConfigsResponse {
   configs: Record<string, SiteConfig>;
   scripts: ScriptsConfig;
+  tag_colors: Record<string, string>;
 }
 
 export interface ConsoleStateResponse {

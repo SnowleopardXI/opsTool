@@ -340,7 +340,8 @@ AD 用户由 dev 或 local 管理员通过用户页面添加。创建时后端�
 ### 字段说明
 
 - `site`：站点名，同时用于配置文件名
-- `tag`：站点分组标签；留空时前端归入 `Untagged`
+- `tag`：站点分组标签；留空时前端归入「未分类」
+- TAG 颜色按标签名称统一管理：dev 用户在 Site 页面选择「TAG 颜色」并保存，左侧资源树的 TAG 标题会显示对应色点；「恢复默认」清除自定义颜色。颜色保存在 `configs/tag-colors.json`（`#RRGGBB`），不需要逐站点重复配置。登录后资源树各层默认折叠，搜索时会临时展开匹配内容。
 - `vms.<vm>.ip/user/port`：远程主机连接信息
 - `password`：SSH 登录密码（可选）
 - `key`：SSH 私钥（优先，建议为 base64）
@@ -443,10 +444,16 @@ API 文档：
 - Swagger UI：`/docs`
 - 兼容入口：`/swagger`（会重定向到 `/docs`）
 
-Swagger UI 使用与 Web 前端相同的 HttpOnly 会话 Cookie。在 `/docs` 中先执行
-唯一公开的 `POST /login`，成功响应会通过 `Set-Cookie` 写入会话；之后所有其他 Swagger
-接口均要求该 Cookie，浏览器会自动携带，脚本和私钥等导出接口无需再手动填写 token。
-Cookie 缺失、过期、已注销或在数据库中无效时，后端统一返回 `401`。
+工具使用自己签发的随机会话 Token，不再读取或写入认证 Cookie。同 IP 的其他端口应用的 Cookie 不会影响本工具。
+登录响应包含 `access_token` 和 `token_type: bearer`；HTTP API 使用 `Authorization: Bearer <access_token>`。
+前端将 Token 保存到 `sessionStorage`，按协议、主机、端口及标签页隔离；刷新保留，关闭标签页后清除。
+文件上传、下载及连接清理请求同样携带此 Header；fetch 请求禁用 Cookie。浏览器可能在同源 XHR 上传或 WebSocket 握手中自动附带 Cookie，后端完全忽略它们。
+WebSocket 通过 `Sec-WebSocket-Protocol: maintain-tool.token.<access_token>` 携带凭据，不将 Token 放进 URL；仍校验来源及会话有效性。
+服务器保留原有会话过期、注销、用户禁用和权限检查，并只存储 Token 哈希。
+
+Swagger UI：在 `/docs` 执行 `POST /login`，复制响应的 `access_token`，点击 **Authorize** 填入 Token。
+Token 缺失、过期、已注销或在数据库中无效时，后端返回 `401`。升级后原 Cookie 登录态不再生效，需要重新登录。
+旧 `MAINTAIN_TOOL_SESSION_COOKIE_SECURE` 配置不再控制认证；生产环境仍应使用 HTTPS。
 
 ### Grafana POST 审计看板
 

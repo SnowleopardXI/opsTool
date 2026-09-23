@@ -41,6 +41,7 @@ CONFIG_DIR = ROOT_DIR / "configs"
 
 _SAFE_SITE_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 _SCRIPTS_FILENAME = "scripts.json"
+_TAG_COLORS_FILENAME = "tag-colors.json"
 _POSTGRES_FILENAME = "postgres.json"
 _POSTGRES_EXAMPLE_FILENAME = "postgres.example.json"
 _AD_FILENAME = "ad.json"
@@ -86,6 +87,38 @@ def _site_path(site: str) -> Path:
 
 def _scripts_path() -> Path:
     return CONFIG_DIR / _SCRIPTS_FILENAME
+
+
+def _tag_colors_path() -> Path:
+    return CONFIG_DIR / _TAG_COLORS_FILENAME
+
+
+def load_tag_colors() -> dict[str, str]:
+    path = _tag_colors_path()
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8") as fp:
+        colors = json.load(fp)
+    if not isinstance(colors, dict) or any(
+        not isinstance(tag, str) or not tag or not isinstance(color, str)
+        or not re.fullmatch(r"#[0-9a-fA-F]{6}", color)
+        for tag, color in colors.items()
+    ):
+        raise ConfigStoreError("tag-colors.json must map tag names to #RRGGBB colors")
+    return colors
+
+
+def save_tag_color(tag: str, color: str) -> None:
+    ensure_config_dir()
+    if not tag or tag != tag.strip() or (color != "" and not re.fullmatch(r"#[0-9a-fA-F]{6}", color)):
+        raise ConfigStoreError("tag color requires a tag name and a #RRGGBB color or empty string")
+    with exclusive_file_lock(CONFIG_DIR / ".tag-colors.lock"):
+        colors = load_tag_colors()
+        if color:
+            colors[tag] = color
+        else:
+            colors.pop(tag, None)
+        _write_json_atomically(_tag_colors_path(), colors)
 
 
 def _postgres_path() -> Path:

@@ -306,6 +306,13 @@ select {
   width: 9px;
 }
 
+.tree-tag-color {
+  border-radius: 50%;
+  flex: 0 0 9px;
+  height: 9px;
+  margin-right: 6px;
+}
+
 .tree-tag-header strong {
   font-size: 11px;
   overflow: hidden;
@@ -771,6 +778,26 @@ select {
 .button-row {
   flex-wrap: wrap;
   gap: 7px;
+}
+
+.tag-color-editor,
+.tag-color-editor label {
+  align-items: center;
+  display: flex;
+  gap: 6px;
+}
+
+.tag-color-editor {
+  font-size: 10px;
+}
+
+.tag-color-editor input[type="color"] {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  height: 30px;
+  padding: 2px;
+  width: 34px;
 }
 
 .text-button,

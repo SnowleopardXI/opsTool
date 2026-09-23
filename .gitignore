@@ -20,5 +20,7 @@ data/
 
 configs/keys.json
 configs/.keys.lock
+configs/tag-colors.json
+configs/.tag-colors.lock
 
 configs/backups/

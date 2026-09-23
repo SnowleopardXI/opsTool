@@ -350,6 +350,10 @@ class SiteTagUpdateRequest(BaseModel):
         return value.strip()
 
 
+class SiteTagColorUpdateRequest(BaseModel):
+    color: str = Field(pattern=r"^(?:#[0-9a-fA-F]{6})?$")
+
+
 class VMRenameRequest(BaseModel):
     new_vm: str
     config: VMConfig
@@ -368,6 +372,7 @@ class ActionRenameRequest(BaseModel):
 class CombinedConfigsResponse(BaseModel):
     configs: Dict[str, SiteConfig] = Field(default_factory=dict)
     scripts: ScriptsConfig = Field(default_factory=ScriptsConfig)
+    tag_colors: Dict[str, str] = Field(default_factory=dict)
 
 
 class ConsoleStateResponse(BaseModel):

@@ -3,6 +3,10 @@ import { matchesFuzzySearch } from "./fuzzySearch";
 
 export const UNTAGGED_SIDEBAR_GROUP = "未分类";
 
+export function isSidebarNodeExpanded(expanded: Record<string, boolean>, key: string, search: string): boolean {
+  return Boolean(search.trim()) || expanded[key] === true;
+}
+
 export interface SidebarServiceNode {
   name: string;
   service: ServiceConfig;
