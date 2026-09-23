@@ -292,6 +292,19 @@ select {
   background: #292e3a;
 }
 
+.tree-tag-header.has-color:hover {
+  filter: brightness(1.1);
+}
+
+.tree-tag-header.has-color i,
+.tree-tag-header.has-color b {
+  color: inherit;
+}
+
+.tree-tag-header.has-color b {
+  background: rgba(127, 127, 127, 0.22);
+}
+
 .tree-tag-header > span {
   align-items: center;
   display: flex;
@@ -304,13 +317,6 @@ select {
   font-style: normal;
   margin-right: 6px;
   width: 9px;
-}
-
-.tree-tag-color {
-  border-radius: 50%;
-  flex: 0 0 9px;
-  height: 9px;
-  margin-right: 6px;
 }
 
 .tree-tag-header strong {
@@ -780,18 +786,45 @@ select {
   gap: 7px;
 }
 
-.tag-color-editor,
-.tag-color-editor label {
-  align-items: center;
-  display: flex;
-  gap: 6px;
+.tag-management-list {
+  padding: 12px;
 }
 
-.tag-color-editor {
+.tag-management-row {
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 0;
+}
+
+.tag-management-row:last-child {
+  border-bottom: 0;
+}
+
+.tag-management-preview {
+  background: #20242e;
+  border-radius: 5px;
+  color: #fff;
+  display: flex;
+  justify-content: space-between;
+  min-width: 190px;
+  padding: 9px 10px;
+}
+
+.tag-management-preview small {
+  margin-left: 14px;
+}
+
+.tag-management-row label {
+  align-items: center;
+  display: flex;
+  gap: 5px;
   font-size: 10px;
 }
 
-.tag-color-editor input[type="color"] {
+.tag-management-row input[type="color"] {
   background: transparent;
   border: 0;
   cursor: pointer;

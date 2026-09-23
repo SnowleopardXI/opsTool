@@ -73,6 +73,11 @@ from .models import (
     SiteRenameRequest,
     SiteTagColorUpdateRequest,
     SiteTagUpdateRequest,
+    TagColorRequest,
+    TagCreateRequest,
+    TagInfo,
+    TagNameRequest,
+    TagRenameRequest,
     UserActionVariableValues,
     VMConfig,
     VMRenameRequest,
@@ -289,10 +294,17 @@ def _visible_combined_configs(
         scripts = ScriptsConfig()
     colors = config_store.load_tag_colors()
     visible_tags = {config.tag for config in visible.values()}
+    counts: dict[str, int] = {}
+    for config in visible.values():
+        if config.tag:
+            counts[config.tag] = counts.get(config.tag, 0) + 1
+    names = (set(colors) | set(counts)) if user.is_dev else set(counts)
     return CombinedConfigsResponse(
         configs=visible,
         scripts=scripts,
-        tag_colors={tag: color for tag, color in colors.items() if tag in visible_tags},
+        tag_colors={tag: color for tag, color in colors.items() if tag in visible_tags and color},
+        tags=[TagInfo(name=tag, color=colors.get(tag, ""), site_count=counts.get(tag, 0))
+              for tag in sorted(names)],
     )
 
 
@@ -783,6 +795,87 @@ async def update_site_tag_color(
             return {"tag": config.tag, "color": payload.color}
         except config_store.ConfigStoreError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/configs/tags", response_model=TagInfo, status_code=201, tags=[CONFIGS])
+async def create_tag(payload: TagCreateRequest, request: Request) -> TagInfo:
+    _set_audit_target(request, resource_type="config", file_path="configs/tag-colors.json")
+    require_dev_user(request)
+    async with _lock_site_configs():
+        configs = config_store.load_all_configs()
+        if any(config.tag == payload.tag for config in configs.values()):
+            raise HTTPException(status_code=409, detail=f"tag '{payload.tag}' already exists")
+        try:
+            config_store.create_tag(payload.tag, payload.color)
+        except config_store.ConfigAlreadyExistsError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except config_store.ConfigStoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return TagInfo(name=payload.tag, color=payload.color)
+
+
+@app.post("/api/configs/tags/rename", response_model=TagInfo, tags=[CONFIGS])
+async def rename_tag(payload: TagRenameRequest, request: Request) -> TagInfo:
+    _set_audit_target(request, resource_type="config", file_path="configs/tag-colors.json")
+    require_dev_user(request)
+    async with _lock_site_configs():
+        configs = config_store.load_all_configs()
+        colors = config_store.load_tag_colors()
+        if payload.tag not in colors and not any(cfg.tag == payload.tag for cfg in configs.values()):
+            raise HTTPException(status_code=404, detail=f"tag '{payload.tag}' does not exist")
+        if payload.new_tag == payload.tag:
+            raise HTTPException(status_code=400, detail="new tag name must differ")
+        if payload.new_tag in colors or any(cfg.tag == payload.new_tag for cfg in configs.values()):
+            raise HTTPException(status_code=409, detail=f"tag '{payload.new_tag}' already exists")
+        affected = [cfg for cfg in configs.values() if cfg.tag == payload.tag]
+        saved: list[SiteConfig] = []
+        try:
+            for config in affected:
+                config_store.save_config(config.model_copy(update={"tag": payload.new_tag}))
+                saved.append(config)
+            config_store.rename_tag_color(payload.tag, payload.new_tag)
+        except BaseException as exc:
+            for config in reversed(saved):
+                try:
+                    config_store.save_config(config)
+                except Exception:
+                    logger.exception("Failed to restore site %s after TAG rename failed", config.site)
+            if isinstance(exc, config_store.ConfigAlreadyExistsError):
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            raise
+        return TagInfo(name=payload.new_tag, color=colors.get(payload.tag, ""), site_count=len(affected))
+
+
+@app.post("/api/configs/tags/delete", tags=[CONFIGS])
+async def delete_tag(payload: TagNameRequest, request: Request) -> dict[str, str]:
+    _set_audit_target(request, resource_type="config", file_path="configs/tag-colors.json")
+    require_dev_user(request)
+    async with _lock_site_configs():
+        if any(cfg.tag == payload.tag for cfg in config_store.load_all_configs().values()):
+            raise HTTPException(status_code=409, detail="TAG is in use by sites and cannot be deleted.")
+        if payload.tag not in config_store.load_tag_colors():
+            raise HTTPException(status_code=404, detail=f"tag '{payload.tag}' does not exist")
+        try:
+            config_store.delete_tag_color(payload.tag)
+        except config_store.ConfigStoreError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"status": "deleted"}
+
+
+@app.put("/api/configs/tags/color", response_model=TagInfo, tags=[CONFIGS])
+async def update_tag_color(payload: TagColorRequest, request: Request) -> TagInfo:
+    _set_audit_target(request, resource_type="config", file_path="configs/tag-colors.json")
+    require_dev_user(request)
+    async with _lock_site_configs():
+        configs = config_store.load_all_configs()
+        count = sum(cfg.tag == payload.tag for cfg in configs.values())
+        if not count and payload.tag not in config_store.load_tag_colors():
+            raise HTTPException(status_code=404, detail=f"tag '{payload.tag}' does not exist")
+        try:
+            config_store.save_tag_color(payload.tag, payload.color)
+        except config_store.ConfigStoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return TagInfo(name=payload.tag, color=payload.color, site_count=count)
 
 
 @app.post(

@@ -7,10 +7,12 @@ import {
   createActionConfig,
   createConfig,
   createServiceConfig,
+  createTag,
   createVmConfig,
   deleteActionConfig,
   deleteConfig,
   deleteServiceConfig,
+  deleteTag,
   deleteVmConfig,
   executionSocket,
   getConsoleState,
@@ -23,6 +25,7 @@ import {
   renameActionConfig,
   renameConfig,
   renameServiceConfig,
+  renameTag,
   renameVmConfig,
   runHealthChecks,
   runVmHealthChecks,
@@ -31,7 +34,7 @@ import {
   updateActionConfig,
   updateServiceConfig,
   updateSiteTag,
-  updateSiteTagColor,
+  updateTagColor,
   updateVmConfig,
   vmShellSocket,
 } from "./shared/api";
@@ -46,6 +49,7 @@ import type {
   ServiceConfig,
   SharedScript,
   SiteConfig,
+  TagInfo,
   VersionInfo,
   VMConfig,
 } from "./shared/types";
@@ -60,7 +64,7 @@ import { releaseActiveConnections } from "./connectionCleanup";
 import { showUiAlert, showUiConfirm, showUiPrompt } from "./dialogs";
 import { matchesFuzzySearch } from "./fuzzySearch";
 import { fixedContext, resourceContext, siteCategory } from "./resourceContext";
-import { buildSidebarTree, isSidebarNodeExpanded, UNTAGGED_SIDEBAR_GROUP } from "./sidebarTree";
+import { buildSidebarTree, isSidebarNodeExpanded, tagTextColor, UNTAGGED_SIDEBAR_GROUP } from "./sidebarTree";
 import {
   createServiceEditorDraft,
   saveServiceDraft,
@@ -72,6 +76,7 @@ import {
   type VmEditorDraft,
 } from "./siteVmConfig";
 import { ActionExecutionDialog } from "./components/ActionExecutionDialog";
+import { TagManagement } from "./components/TagManagement";
 const LazyKeysWorkspace = lazy(() => import("./components/KeysWorkspace").then((module) => ({ default: module.KeysWorkspace })));
 const LazyAccessManagement = lazy(() =>
   import("./components/AccessManagement").then((module) => ({ default: module.AccessManagement })),
@@ -92,7 +97,7 @@ const LazyActionEditor = lazy(() =>
   import("./components/ActionEditor").then((module) => ({ default: module.ActionEditor })),
 );
 
-type Workspace = "keys" | "dashboard" | "site" | "vm" | "users" | "scripts" | "debug";
+type Workspace = "keys" | "dashboard" | "site" | "vm" | "users" | "scripts" | "debug" | "tags";
 type VmTab = "overview" | "services" | "shell" | "files" | "config";
 type StatusFilter = "all" | "problem" | HealthDisplayStatus;
 type ThemeMode = "light" | "dark";
@@ -113,8 +118,6 @@ const statusText: Record<HealthDisplayStatus, string> = {
   checking: "检查中",
   unknown: "未知",
 };
-
-const DEFAULT_TAG_COLOR = "#8b5cf6";
 
 function colorForTag(colors: Record<string, string>, tag: string): string {
   return Object.prototype.hasOwnProperty.call(colors, tag) ? colors[tag] : "";
@@ -319,7 +322,7 @@ function LoginScreen({ theme, onToggleTheme }: { theme: ThemeMode; onToggleTheme
 
 export function OperationsConsole() {
   const [user, setUser] = useState<AuthUser | null>();
-  const [data, setData] = useState<CombinedConfigsResponse>({ configs: {}, scripts: { scripts: [] }, tag_colors: {} });
+  const [data, setData] = useState<CombinedConfigsResponse>({ configs: {}, scripts: { scripts: [] }, tag_colors: {}, tags: [] });
   const [actionValues, setActionValues] = useState<Record<string, Record<string, string>>>({});
   const [workspace, setWorkspace] = useState<Workspace>("dashboard");
   const [vmTab, setVmTab] = useState<VmTab>("overview");
@@ -440,7 +443,7 @@ export function OperationsConsole() {
       setVersionInfo(version);
       setUser(currentUser);
     } catch (reason) {
-      setData({ configs: {}, scripts: { scripts: [] }, tag_colors: {} });
+      setData({ configs: {}, scripts: { scripts: [] }, tag_colors: {}, tags: [] });
       setActionValues({});
       setUser(currentUser);
       setError(`加载运维配置失败：${errorMessage(reason)}`);
@@ -684,22 +687,41 @@ export function OperationsConsole() {
     }
   }
 
-  async function editSiteTagColor(site: string, color: string) {
+  async function saveTagChange(request: () => Promise<unknown>) {
     setSaving(true);
     setError("");
     try {
-      const updated = await updateSiteTagColor(site, color);
-      setData((current) => ({
-        ...current,
-        tag_colors: updated.color
-          ? { ...current.tag_colors, [updated.tag]: updated.color }
-          : Object.fromEntries(Object.entries(current.tag_colors).filter(([tag]) => tag !== updated.tag)),
-      }));
+      await request();
+      const snapshot = await getConsoleState();
+      applyConsoleState(snapshot.combined, snapshot.action_variable_values);
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
       setSaving(false);
     }
+  }
+
+  async function addTag() {
+    const tag = (await showUiPrompt("新 TAG 名称", "", { context: fixedContext("TAG 管理", "资源分类") }))?.trim();
+    if (!tag) return;
+    await saveTagChange(() => createTag(tag, "#8b5cf6"));
+  }
+
+  async function editTagName(tag: TagInfo) {
+    const newTag = (await showUiPrompt("新 TAG 名称", tag.name, { context: fixedContext("TAG 管理", tag.name) }))?.trim();
+    if (!newTag || newTag === tag.name) return;
+    if (tag.site_count && !(await showUiConfirm(`将 ${tag.site_count} 个 Site 的分类同步改为 ${newTag}？`, {
+      context: fixedContext("TAG 管理", tag.name),
+    }))) return;
+    await saveTagChange(() => renameTag(tag.name, newTag));
+  }
+
+  async function removeTag(tag: TagInfo) {
+    if (!(await showUiConfirm(`确认删除 TAG ${tag.name}？`, {
+      danger: true,
+      context: fixedContext("TAG 管理", tag.name),
+    }))) return;
+    await saveTagChange(() => deleteTag(tag.name));
   }
 
   async function createVm(site: string, vmName: string, vm: VMConfig) {
@@ -927,7 +949,7 @@ export function OperationsConsole() {
   function resetSessionState(nextUser: AuthUser | null | undefined) {
     closeLoadedConsoleWorkspace();
     setUser(nextUser);
-    setData({ configs: {}, scripts: { scripts: [] }, tag_colors: {} });
+    setData({ configs: {}, scripts: { scripts: [] }, tag_colors: {}, tags: [] });
     setActionValues({});
     setWorkspace("dashboard");
     setVmTab("overview");
@@ -955,6 +977,7 @@ export function OperationsConsole() {
   }
 
   function currentWorkspaceContext() {
+    if (workspace === "tags") return fixedContext("TAG 管理", "工作区：资源分类");
     if (workspace === "keys") return fixedContext("全局配置", "工作区：密钥管理");
     if (workspace === "scripts") return fixedContext("开发配置", "工作区：共享脚本");
     if (workspace === "users") return fixedContext("系统管理", "工作区：用户与权限");
@@ -972,6 +995,15 @@ export function OperationsConsole() {
   async function changeWorkspace(nextWorkspace: Workspace) {
     if (workspace === nextWorkspace) return;
     if (!(await confirmDiscard())) return;
+    if (nextWorkspace === "tags") {
+      try {
+        const snapshot = await getConsoleState();
+        applyConsoleState(snapshot.combined, snapshot.action_variable_values);
+      } catch (reason) {
+        setError(errorMessage(reason));
+        return;
+      }
+    }
     setEditorDirty(false);
     setWorkspace(nextWorkspace);
   }
@@ -1033,8 +1065,10 @@ export function OperationsConsole() {
               const tagExpanded = isSidebarNodeExpanded(expandedSites, tagKey, search);
               const tagColor = colorForTag(data.tag_colors, group.tag);
               return <div className="tree-tag-group" key={group.tag}>
-                <button className="tree-tag-header" type="button" onClick={() => setExpandedSites((current) => ({ ...current, [tagKey]: !tagExpanded }))}>
-                  <span><i>{tagExpanded ? "▾" : "▸"}</i>{tagColor && <span className="tree-tag-color" style={{ backgroundColor: tagColor }} aria-hidden="true" />}<strong>{group.tag}</strong></span><b>{group.sites.length}</b>
+                <button className={tagColor ? "tree-tag-header has-color" : "tree-tag-header"} type="button"
+                  style={tagColor ? { backgroundColor: tagColor, color: tagTextColor(tagColor) } : undefined}
+                  onClick={() => setExpandedSites((current) => ({ ...current, [tagKey]: !tagExpanded }))}>
+                  <span><i>{tagExpanded ? "▾" : "▸"}</i><strong>{group.tag}</strong></span><b>{group.sites.length}</b>
                 </button>
                 {tagExpanded && <div className="tree-sites">
                   {group.sites.map(({ config, vms }) => {
@@ -1095,6 +1129,7 @@ export function OperationsConsole() {
           </div>
         </div>
         <div className="sidebar-system">
+          {user.is_dev && <button className={workspace === "tags" ? "active" : ""} type="button" onClick={() => void changeWorkspace("tags")}>TAG 管理</button>}
           {(user.is_dev || user.is_local_admin) && <button className={workspace === "users" ? "active" : ""} type="button" onClick={() => void changeWorkspace("users")}>用户与权限</button>}
           {user.is_dev && <button className={workspace === "debug" ? "active" : ""} type="button" onClick={() => void changeWorkspace("debug")}>连接调试</button>}
           {(user.is_local_admin || user.is_dev) && <button className={workspace === "keys" ? "active" : ""} type="button" onClick={() => void changeWorkspace("keys")}>全局密钥</button>}
@@ -1105,7 +1140,7 @@ export function OperationsConsole() {
       <main className="main-area">
         <header className="top-header">
           <div className="header-context">
-            <span>{workspace === "dashboard" ? "全局资源" : workspace === "site" ? selection.site : workspace === "users" ? "系统管理" : workspace === "debug" ? "连接调试" : workspace === "scripts" ? "开发配置" : workspace === "keys" ? "全局密钥" : `${selection.site} / ${selection.vm}`}</span>
+            <span>{workspace === "dashboard" ? "全局资源" : workspace === "site" ? selection.site : workspace === "tags" ? "TAG 管理" : workspace === "users" ? "系统管理" : workspace === "debug" ? "连接调试" : workspace === "scripts" ? "开发配置" : workspace === "keys" ? "全局密钥" : `${selection.site} / ${selection.vm}`}</span>
             {user.is_dev && <span className="mode-badge">DEV</span>}
           </div>
           <div className="header-actions">
@@ -1145,11 +1180,13 @@ export function OperationsConsole() {
               <LazyConnectionDebug siteTags={siteTags} />
             </Suspense>
           )}
+          {workspace === "tags" && user.is_dev && <TagManagement tags={data.tags} saving={saving}
+            onCreate={() => void addTag()} onRename={(tag) => void editTagName(tag)}
+            onDelete={(tag) => void removeTag(tag)} onColor={(tag, color) => void saveTagChange(() => updateTagColor(tag, color))} />}
           {workspace === "site" && selectedConfig && (
             <SiteWorkspace
               user={user}
               config={selectedConfig}
-              tagColor={colorForTag(data.tag_colors, selectedConfig.tag)}
               configs={data.configs}
               scripts={data.scripts.scripts}
               rows={vmRows.filter((row) => row.site === selectedConfig.site)}
@@ -1164,7 +1201,7 @@ export function OperationsConsole() {
               onDeleteVm={(vmName) => removeVm(selectedConfig.site, vmName)}
               onRename={() => renameSite(selectedConfig.site)}
               onUpdateTag={() => editSiteTag(selectedConfig.site)}
-              onUpdateTagColor={(color) => editSiteTagColor(selectedConfig.site, color)}
+              onManageTags={() => changeWorkspace("tags")}
               onDelete={() => removeSite(selectedConfig.site)}
             />
           )}
@@ -1257,7 +1294,6 @@ export function OperationsConsole() {
 interface SiteWorkspaceProps {
   user: AuthUser;
   config: SiteConfig;
-  tagColor: string;
   configs: Record<string, SiteConfig>;
   scripts: SharedScript[];
   rows: VmRow[];
@@ -1272,7 +1308,7 @@ interface SiteWorkspaceProps {
   onDeleteVm: (vmName: string) => Promise<void>;
   onRename: () => Promise<void>;
   onUpdateTag: () => Promise<void>;
-  onUpdateTagColor: (color: string) => Promise<void>;
+  onManageTags: () => Promise<void>;
   onDelete: () => Promise<void>;
 }
 
@@ -1360,7 +1396,6 @@ function HealthCheckVariablesEditor({
 function SiteWorkspace({
   user,
   config,
-  tagColor,
   configs,
   scripts,
   rows,
@@ -1375,17 +1410,13 @@ function SiteWorkspace({
   onDeleteVm,
   onRename,
   onUpdateTag,
-  onUpdateTagColor,
+  onManageTags,
   onDelete,
 }: SiteWorkspaceProps) {
   const [selectedVms, setSelectedVms] = useState<string[]>([]);
   const [globalKeys, setGlobalKeys] = useState<GlobalKey[]>([]);
   const [keyLoadError, setKeyLoadError] = useState("");
   const [vmEditor, setVmEditor] = useState<VmEditorSession | null>(null);
-  const [tagColorDraft, setTagColorDraft] = useState(tagColor || DEFAULT_TAG_COLOR);
-  useEffect(() => {
-    setTagColorDraft(tagColor || DEFAULT_TAG_COLOR);
-  }, [config.site, config.tag, tagColor]);
   useEffect(() => {
     if (!vmEditor) return;
     let active = true;
@@ -1478,11 +1509,7 @@ function SiteWorkspace({
           </button>
           {user.is_dev && <button className="button primary" type="button" disabled={saving || checkingSite} onClick={() => setVmEditor({ originalName: null, draft: createVmEditorDraft(), error: "" })}>新建 VM</button>}
           {user.is_dev && <button className="button" type="button" disabled={saving || checkingSite} onClick={() => void onUpdateTag()}>修改分类</button>}
-          {user.is_dev && config.tag && <div className="tag-color-editor">
-            <label>TAG 颜色<input type="color" value={tagColorDraft} disabled={saving} onChange={(event) => setTagColorDraft(event.target.value)} /></label>
-            <button className="button" type="button" disabled={saving || tagColorDraft.toLowerCase() === tagColor.toLowerCase()} onClick={() => void onUpdateTagColor(tagColorDraft)}>保存颜色</button>
-            {tagColor && <button className="text-button" type="button" disabled={saving} onClick={() => void onUpdateTagColor("")}>恢复默认</button>}
-          </div>}
+          {user.is_dev && <button className="button" type="button" onClick={() => void onManageTags()}>管理 TAG</button>}
           {user.is_dev && <button className="button" type="button" disabled={saving || checkingSite} onClick={() => void onRename()}>修改站点名</button>}
           {user.is_dev && <button className="button danger-text" type="button" disabled={saving || checkingSite} onClick={() => void onDelete()}>删除站点</button>}
         </div>

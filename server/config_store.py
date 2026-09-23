@@ -101,7 +101,7 @@ def load_tag_colors() -> dict[str, str]:
         colors = json.load(fp)
     if not isinstance(colors, dict) or any(
         not isinstance(tag, str) or not tag or not isinstance(color, str)
-        or not re.fullmatch(r"#[0-9a-fA-F]{6}", color)
+        or (color != "" and not re.fullmatch(r"#[0-9a-fA-F]{6}", color))
         for tag, color in colors.items()
     ):
         raise ConfigStoreError("tag-colors.json must map tag names to #RRGGBB colors")
@@ -114,10 +114,40 @@ def save_tag_color(tag: str, color: str) -> None:
         raise ConfigStoreError("tag color requires a tag name and a #RRGGBB color or empty string")
     with exclusive_file_lock(CONFIG_DIR / ".tag-colors.lock"):
         colors = load_tag_colors()
-        if color:
-            colors[tag] = color
-        else:
-            colors.pop(tag, None)
+        colors[tag] = color
+        _write_json_atomically(_tag_colors_path(), colors)
+
+
+def create_tag(tag: str, color: str) -> None:
+    if not tag or tag != tag.strip() or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+        raise ConfigStoreError("tag requires a name and a #RRGGBB color")
+    ensure_config_dir()
+    with exclusive_file_lock(CONFIG_DIR / ".tag-colors.lock"):
+        colors = load_tag_colors()
+        if tag in colors:
+            raise ConfigAlreadyExistsError(f"tag '{tag}' already exists")
+        colors[tag] = color
+        _write_json_atomically(_tag_colors_path(), colors)
+
+
+def rename_tag_color(tag: str, new_tag: str) -> None:
+    ensure_config_dir()
+    with exclusive_file_lock(CONFIG_DIR / ".tag-colors.lock"):
+        colors = load_tag_colors()
+        if new_tag in colors:
+            raise ConfigAlreadyExistsError(f"tag '{new_tag}' already exists")
+        color = colors.pop(tag, "")
+        colors[new_tag] = color
+        _write_json_atomically(_tag_colors_path(), colors)
+
+
+def delete_tag_color(tag: str) -> None:
+    ensure_config_dir()
+    with exclusive_file_lock(CONFIG_DIR / ".tag-colors.lock"):
+        colors = load_tag_colors()
+        if tag not in colors:
+            raise ConfigStoreError(f"tag '{tag}' does not exist")
+        del colors[tag]
         _write_json_atomically(_tag_colors_path(), colors)
 
 

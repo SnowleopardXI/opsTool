@@ -110,6 +110,13 @@ export interface CombinedConfigsResponse {
   configs: Record<string, SiteConfig>;
   scripts: ScriptsConfig;
   tag_colors: Record<string, string>;
+  tags: TagInfo[];
+}
+
+export interface TagInfo {
+  name: string;
+  color: string;
+  site_count: number;
 }
 
 export interface ConsoleStateResponse {

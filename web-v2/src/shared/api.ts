@@ -35,6 +35,7 @@ import type {
   ServiceConfig,
   SftpEntry,
   SiteConfig,
+  TagInfo,
   UserActionVariableValues,
   VersionInfo,
   VMConfig,
@@ -391,6 +392,34 @@ export function updateSiteTagColor(site: string, color: string): Promise<{ tag: 
   return request<{ tag: string; color: string }>(`/api/configs/${encodeURIComponent(site)}/tag-color`, {
     method: "PUT",
     body: JSON.stringify({ color }),
+  });
+}
+
+export function createTag(tag: string, color: string): Promise<TagInfo> {
+  return request<TagInfo>("/api/configs/tags", {
+    method: "POST",
+    body: JSON.stringify({ tag, color }),
+  });
+}
+
+export function renameTag(tag: string, newTag: string): Promise<TagInfo> {
+  return request<TagInfo>("/api/configs/tags/rename", {
+    method: "POST",
+    body: JSON.stringify({ tag, new_tag: newTag }),
+  });
+}
+
+export function deleteTag(tag: string): Promise<{ status: string }> {
+  return request<{ status: string }>("/api/configs/tags/delete", {
+    method: "POST",
+    body: JSON.stringify({ tag }),
+  });
+}
+
+export function updateTagColor(tag: string, color: string): Promise<TagInfo> {
+  return request<TagInfo>("/api/configs/tags/color", {
+    method: "PUT",
+    body: JSON.stringify({ tag, color }),
   });
 }
 

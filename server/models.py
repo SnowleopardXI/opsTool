@@ -354,6 +354,43 @@ class SiteTagColorUpdateRequest(BaseModel):
     color: str = Field(pattern=r"^(?:#[0-9a-fA-F]{6})?$")
 
 
+class TagCreateRequest(SiteTagColorUpdateRequest):
+    tag: str = Field(min_length=1, max_length=100)
+
+    @field_validator("tag")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("tag must not be blank")
+        return value.strip()
+
+
+class TagRenameRequest(BaseModel):
+    tag: str
+    new_tag: str = Field(min_length=1, max_length=100)
+
+    @field_validator("new_tag")
+    @classmethod
+    def normalize_new_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("tag must not be blank")
+        return value.strip()
+
+
+class TagNameRequest(BaseModel):
+    tag: str
+
+
+class TagColorRequest(SiteTagColorUpdateRequest):
+    tag: str
+
+
+class TagInfo(BaseModel):
+    name: str
+    color: str = ""
+    site_count: int = 0
+
+
 class VMRenameRequest(BaseModel):
     new_vm: str
     config: VMConfig
@@ -373,6 +410,7 @@ class CombinedConfigsResponse(BaseModel):
     configs: Dict[str, SiteConfig] = Field(default_factory=dict)
     scripts: ScriptsConfig = Field(default_factory=ScriptsConfig)
     tag_colors: Dict[str, str] = Field(default_factory=dict)
+    tags: list[TagInfo] = Field(default_factory=list)
 
 
 class ConsoleStateResponse(BaseModel):

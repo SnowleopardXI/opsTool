@@ -146,11 +146,20 @@ class ConfigStoreTests(unittest.TestCase):
             ]))
         self.assertEqual(config_store.load_tag_colors(), {"Production": "#abcdef", "Staging": "#123456"})
         config_store.save_tag_color("Production", "")
-        self.assertEqual(config_store.load_tag_colors(), {"Staging": "#123456"})
+        self.assertEqual(config_store.load_tag_colors(), {"Production": "", "Staging": "#123456"})
 
         with self.assertRaises(config_store.ConfigStoreError):
             config_store.save_tag_color("Staging", "red")
-        self.assertEqual(config_store.load_tag_colors(), {"Staging": "#123456"})
+        self.assertEqual(config_store.load_tag_colors(), {"Production": "", "Staging": "#123456"})
+
+    def test_unused_tags_survive_without_a_color(self) -> None:
+        config_store.create_tag("New", "#abcdef")
+        config_store.save_tag_color("New", "")
+        self.assertEqual(config_store.load_tag_colors(), {"New": ""})
+        config_store.rename_tag_color("New", "Renamed")
+        self.assertEqual(config_store.load_tag_colors(), {"Renamed": ""})
+        config_store.delete_tag_color("Renamed")
+        self.assertEqual(config_store.load_tag_colors(), {})
 
     def test_site_names_reject_path_traversal(self) -> None:
         with self.assertRaises(config_store.ConfigStoreError):

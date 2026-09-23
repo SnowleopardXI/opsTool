@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SiteConfig } from "./shared/types";
-import { buildSidebarTree, isSidebarNodeExpanded, UNTAGGED_SIDEBAR_GROUP } from "./sidebarTree";
+import { buildSidebarTree, isSidebarNodeExpanded, tagTextColor, UNTAGGED_SIDEBAR_GROUP } from "./sidebarTree";
 
 const configs: Record<string, SiteConfig> = {
   beta: {
@@ -31,6 +31,12 @@ const configs: Record<string, SiteConfig> = {
 };
 
 describe("sidebar resource tree", () => {
+  it("keeps tag bar text legible on light and dark colors", () => {
+    expect(tagTextColor("#ffffff")).toBe("#000000");
+    expect(tagTextColor("#000000")).toBe("#ffffff");
+    expect(tagTextColor("#ef4444")).toBe("#000000");
+  });
+
   it("starts every level collapsed and temporarily expands nodes while searching", () => {
     const keys = ["tag:Production", "site:alpha", "vm:alpha/vm1", "service:alpha/vm1/api"];
     for (const key of keys) {

@@ -112,7 +112,8 @@ describe("API client", () => {
 
   it("loads console config and action values from one state endpoint", async () => {
     const payload = {
-      combined: { configs: {}, scripts: { scripts: [] }, tag_colors: { Production: "#12abef" } },
+      combined: { configs: {}, scripts: { scripts: [] }, tag_colors: { Production: "#12abef" },
+        tags: [{ name: "Production", color: "#12abef", site_count: 2 }] },
       action_variable_values: [],
     };
     const fetchMock = vi.fn().mockResolvedValue(response(true, 200, payload));
@@ -136,6 +137,23 @@ describe("API client", () => {
       "http://localhost:8000/api/configs/lab/tag-color",
       expect.objectContaining({ method: "PUT", body: JSON.stringify({ color: "#12abef" }) }),
     );
+  });
+
+  it("uses dedicated TAG management endpoints for create, rename, color and delete", async () => {
+    const tag = { name: "Production", color: "#123456", site_count: 0 };
+    const fetchMock = vi.fn().mockResolvedValue(response(true, 200, tag));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = await import("./api");
+    await api.createTag("Production", "#123456");
+    await api.renameTag("Production", "Prod");
+    await api.updateTagColor("Prod", "#abcdef");
+    await api.deleteTag("Prod");
+    expect(fetchMock.mock.calls.map(([url, options]) => [url, options.method, JSON.parse(options.body)])).toEqual([
+      ["http://localhost:8000/api/configs/tags", "POST", { tag: "Production", color: "#123456" }],
+      ["http://localhost:8000/api/configs/tags/rename", "POST", { tag: "Production", new_tag: "Prod" }],
+      ["http://localhost:8000/api/configs/tags/color", "PUT", { tag: "Prod", color: "#abcdef" }],
+      ["http://localhost:8000/api/configs/tags/delete", "POST", { tag: "Prod" }],
+    ]);
   });
 
   it("loads the SSH idle policy and closes the current user's SSH connections", async () => {
