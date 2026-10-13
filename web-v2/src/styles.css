@@ -3533,3 +3533,8 @@ table,
 .site-link-row small { color: var(--muted); }
 
 .site-link-group > .site-link-add { margin-top: 20px; }
+
+.site-link-drag-handle { cursor: grab; touch-action: none; user-select: none; font-size: 22px; min-width: 42px; margin-left: auto; }
+.site-link-drag-handle:active { cursor: grabbing; }
+.site-link-dragging { opacity: .55; outline: 2px dashed var(--border); outline-offset: 6px; }
+.site-link-drop-target { outline: 2px solid var(--accent, #6366f1); outline-offset: 6px; border-radius: 6px; }
