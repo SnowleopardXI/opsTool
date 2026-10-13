@@ -73,6 +73,7 @@ from .models import (
     SiteRenameRequest,
     SiteTagColorUpdateRequest,
     SiteTagUpdateRequest,
+    SiteLinksUpdateRequest,
     TagColorRequest,
     TagCreateRequest,
     TagInfo,
@@ -742,6 +743,22 @@ async def put_config(
                 changed_vms.add(vm_name)
         _close_sftp_vm_dependencies(site, changed_vms, *configs.values(), existing)
         return saved
+
+
+@app.put("/api/configs/{site}/links", response_model=SiteLinksUpdateRequest, tags=[CONFIGS])
+async def update_site_links(site: str, payload: SiteLinksUpdateRequest, request: Request) -> SiteLinksUpdateRequest:
+    _set_audit_target(request, resource_type="config", site=site, file_path=f"configs/sites/{site}.json")
+    require_dev_user(request)
+    require_site_access(request, site)
+    async with _lock_site_configs(site):
+        try:
+            config = config_store.load_config(site)
+            config_store.save_config(config.model_copy(update={"link_groups": payload.link_groups}))
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except config_store.ConfigStoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return payload
 
 
 @app.put(

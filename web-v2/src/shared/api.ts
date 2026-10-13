@@ -771,3 +771,7 @@ export const renameGlobalKey = (alias: string, newAlias: string) =>
   });
 export const deleteGlobalKey = (alias: string) =>
   request<{ status: string }>(`/api/keys/${encodeURIComponent(alias)}`, { method: "DELETE" });
+
+export function updateSiteLinks(site: string, link_groups: import("./types").SiteLinkGroup[]): Promise<{ link_groups: import("./types").SiteLinkGroup[] }> {
+  return request(`/api/configs/${encodeURIComponent(site)}/links`, { method: "PUT", body: JSON.stringify({ link_groups }) });
+}

@@ -72,6 +72,24 @@ class SQLiteStorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await audit.delete_group(group['id']))
         self.assertFalse(await audit.delete_group(group['id']))
 
+    async def test_user_rwx_persistence_and_session_revocation(self):
+        group = await audit.create_group(name='rwx', all_sites=True, sites=[], allow_remote_access=True)
+        user = await audit.create_ad_user({'dc': 'example', 'sAMAccountName': 'reader'}, False, [group['id']])
+        with patch.object(audit, 'authenticate_with_ad', return_value=True):
+            actor = await audit.authenticate_user('example', 'reader', 'secret')
+        _, token = await audit.create_session(actor)
+        updated = await audit.update_user(user['id'], is_dev=None, enabled=None,
+            password=None, group_ids=None, permissions='r')
+        self.assertEqual(updated['permissions'], 'r')
+        self.assertIsNone(await audit.get_session_user(token))
+        await audit.close()
+        await audit.initialize()
+        with patch.object(audit, 'authenticate_with_ad', return_value=True):
+            actor = await audit.authenticate_user('example', 'reader', 'secret')
+        self.assertEqual(actor.permissions, 'r')
+        self.assertTrue(actor.can_access_site('site'))
+        self.assertFalse(actor.can_remote_access('site'))
+
     async def test_variables_audit_and_concurrency(self):
         user = await audit.authenticate_user('local', 'admin', 'test-password-123')
         await asyncio.gather(*(audit.save_user_action_variable_values(user.id, 'Site', f'vm{i}', 'svc', 'run', {'x': str(i)}) for i in range(12)))

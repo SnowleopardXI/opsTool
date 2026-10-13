@@ -153,7 +153,13 @@ export interface VMConfig {
   services: Record<string, ServiceConfig>;
 }
 
+export interface SiteLinkGroup {
+  name: string;
+  links: { name: string; url: string }[];
+}
+
 export interface SiteConfig {
+  link_groups?: SiteLinkGroup[];
   site: string;
   tag: string;
   vms: Record<string, VMConfig>;

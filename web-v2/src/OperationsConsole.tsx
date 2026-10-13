@@ -34,6 +34,7 @@ import {
   updateActionConfig,
   updateServiceConfig,
   updateSiteTag,
+  updateSiteLinks,
   updateTagColor,
   updateVmConfig,
   vmShellSocket,
@@ -76,6 +77,7 @@ import {
   type VmEditorDraft,
 } from "./siteVmConfig";
 import { ActionExecutionDialog } from "./components/ActionExecutionDialog";
+import { SiteLinks } from "./components/SiteLinks";
 import { TagManagement } from "./components/TagManagement";
 const LazyKeysWorkspace = lazy(() => import("./components/KeysWorkspace").then((module) => ({ default: module.KeysWorkspace })));
 const LazyAccessManagement = lazy(() =>
@@ -1200,6 +1202,10 @@ export function OperationsConsole() {
               onRenameVm={(vmName, newVmName, vm) => renameVm(selectedConfig.site, vmName, newVmName, vm)}
               onDeleteVm={(vmName) => removeVm(selectedConfig.site, vmName)}
               onRename={() => renameSite(selectedConfig.site)}
+              onSaveLinks={async (groups) => {
+                await updateSiteLinks(selectedConfig.site, groups);
+                setData((current) => ({ ...current, configs: { ...current.configs, [selectedConfig.site]: { ...current.configs[selectedConfig.site], link_groups: groups } } }));
+              }}
               onUpdateTag={() => editSiteTag(selectedConfig.site)}
               onManageTags={() => changeWorkspace("tags")}
               onDelete={() => removeSite(selectedConfig.site)}
@@ -1307,6 +1313,7 @@ interface SiteWorkspaceProps {
   onRenameVm: (vmName: string, newVmName: string, vm: VMConfig) => Promise<void>;
   onDeleteVm: (vmName: string) => Promise<void>;
   onRename: () => Promise<void>;
+  onSaveLinks: (groups: import("./shared/types").SiteLinkGroup[]) => Promise<void>;
   onUpdateTag: () => Promise<void>;
   onManageTags: () => Promise<void>;
   onDelete: () => Promise<void>;
@@ -1409,6 +1416,7 @@ function SiteWorkspace({
   onRenameVm,
   onDeleteVm,
   onRename,
+  onSaveLinks,
   onUpdateTag,
   onManageTags,
   onDelete,
@@ -1501,6 +1509,7 @@ function SiteWorkspace({
           <p>{config.tag || "未设置 TAG"} · 可查看站点资源并批量执行已配置的健康检查。</p>
         </div>
         <div className="button-row">
+          <SiteLinks site={config.site} groups={config.link_groups || []} editable={user.is_dev} onSave={onSaveLinks} />
           <button className="button" type="button" disabled={checkingSite} onClick={() => void onCheckAll()}>
             {checking === config.site ? "全部检查中..." : "检查全部 VM"}
           </button>

@@ -53,6 +53,7 @@ def _action_variables(action: object) -> dict[str, str]:
 def public_config(config: SiteConfig, include_remote_details: bool = False) -> SiteConfig:
     return SiteConfig(
         site=config.site,
+        link_groups=config.link_groups,
         tag=config.tag,
         vms={
             vm_name: VMConfig(

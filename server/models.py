@@ -301,7 +301,42 @@ class VMConfig(BaseModel):
         return self
 
 
+class SiteLink(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    url: str = Field(min_length=1, max_length=2048)
+
+    @field_validator("name", "url")
+    @classmethod
+    def validate_text(cls, value: str, info) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be blank")
+        if info.field_name == "url":
+            from urllib.parse import urlsplit
+            parsed = urlsplit(value)
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname or any(c.isspace() for c in value):
+                raise ValueError("URL must be an absolute HTTP or HTTPS URL")
+        return value
+
+
+class SiteLinkGroup(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    links: list[SiteLink] = Field(default_factory=list, max_length=200)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("group name must not be blank")
+        return value.strip()
+
+
+class SiteLinksUpdateRequest(BaseModel):
+    link_groups: list[SiteLinkGroup] = Field(default_factory=list, max_length=100)
+
+
 class SiteConfig(BaseModel):
+    link_groups: list[SiteLinkGroup] = Field(default_factory=list, max_length=100)
     site: str
     tag: str = Field(default="", max_length=100)
     vms: Dict[str, VMConfig] = Field(default_factory=dict)
