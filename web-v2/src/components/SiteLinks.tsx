@@ -14,6 +14,15 @@ export function SiteLinks({ site, groups, editable, onSave }: {
   function changeGroup(index: number, group: SiteLinkGroup) {
     setDraft(draft.map((value, i) => i === index ? group : value));
   }
+  function moveGroup(index: number, direction: -1 | 1) {
+    setDraft((current) => {
+      const target = index + direction;
+      if (target < 0 || target >= current.length) return current;
+      const next = [...current];
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+  }
   async function save() {
     setSaving(true); setError("");
     try { await onSave(draft); setEditing(false); }
@@ -30,7 +39,12 @@ export function SiteLinks({ site, groups, editable, onSave }: {
       {error && <p role="alert" className="danger-copy">{error}</p>}
       <fieldset disabled={saving} className="site-links-content">
         {(editing ? draft : groups).map((group, index) => <section className="panel site-link-group" key={index}>
-          {editing ? <div className="button-row"><input aria-label="分组名称" maxLength={100} required value={group.name} placeholder="分组名称" onChange={(e) => changeGroup(index, { ...group, name: e.target.value })} /><button className="button danger-text" onClick={() => setDraft(draft.filter((_, i) => i !== index))}>删除分组及链接</button></div> : <h3>{group.name}</h3>}
+          {editing ? <div className="button-row">
+            <label>分组名称 <input aria-label="分组名称" maxLength={100} required value={group.name} placeholder="分组名称" onChange={(e) => changeGroup(index, { ...group, name: e.target.value })} /></label>
+            <button className="button" type="button" disabled={index === 0} aria-label={`上移分组 ${group.name}`} onClick={() => moveGroup(index, -1)}>上移</button>
+            <button className="button" type="button" disabled={index === draft.length - 1} aria-label={`下移分组 ${group.name}`} onClick={() => moveGroup(index, 1)}>下移</button>
+            <button className="button danger-text" onClick={() => setDraft(draft.filter((_, i) => i !== index))}>删除分组及链接</button>
+          </div> : <h3>{group.name}</h3>}
           {group.links.map((link, linkIndex) => editing ? <div className="site-link-row" key={linkIndex}>
             <input aria-label="链接名称" maxLength={100} value={link.name} placeholder="链接名称" onChange={(e) => changeGroup(index, { ...group, links: group.links.map((l, i) => i === linkIndex ? { ...l, name: e.target.value } : l) })} />
             <input aria-label="链接 URL" maxLength={2048} type="url" value={link.url} placeholder="https://example.com" onChange={(e) => changeGroup(index, { ...group, links: group.links.map((l, i) => i === linkIndex ? { ...l, url: e.target.value } : l) })} />
