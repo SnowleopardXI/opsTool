@@ -3522,10 +3522,14 @@ table,
 .file-version-row > div { min-width: 0; }
 .file-version-row small { display: block; overflow-wrap: anywhere; }
 
-.site-links-dialog { width: min(850px, calc(100vw - 32px)); max-height: 85vh; padding: 24px; border: 1px solid var(--border, #d8dee8); border-radius: 16px; background: var(--panel, #fff); color: inherit; overflow: auto; }
+.site-links-dialog { width: min(1100px, calc(100vw - 32px)); max-height: 85vh; padding: 24px; border: 1px solid var(--border, #d8dee8); border-radius: 16px; background: var(--panel, #fff); color: inherit; overflow: auto; }
 .site-links-dialog::backdrop { background: rgb(15 23 42 / 45%); }
 .site-links-content { border: 0; padding: 0; min-width: 0; }
-.site-link-group { padding: 16px; margin: 16px 0; }
-.site-link-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 12px 0; overflow-wrap: anywhere; }
+.site-links-dialog .button-row { gap: 16px; }
+.site-links-dialog .vm-editor-heading { gap: 24px; margin-bottom: 24px; }
+.site-link-group { padding: 24px; margin: 20px 0; }
+.site-link-row { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin: 20px 0; overflow-wrap: anywhere; }
 .site-link-row input { flex: 1; min-width: 160px; }
 .site-link-row small { color: var(--muted); }
+
+.site-link-group > .site-link-add { margin-top: 20px; }

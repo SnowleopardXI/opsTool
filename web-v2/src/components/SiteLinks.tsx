@@ -36,7 +36,7 @@ export function SiteLinks({ site, groups, editable, onSave }: {
             <input aria-label="链接 URL" maxLength={2048} type="url" value={link.url} placeholder="https://example.com" onChange={(e) => changeGroup(index, { ...group, links: group.links.map((l, i) => i === linkIndex ? { ...l, url: e.target.value } : l) })} />
             <button className="button danger-text" onClick={() => changeGroup(index, { ...group, links: group.links.filter((_, i) => i !== linkIndex) })}>删除</button>
           </div> : <div className="site-link-row" key={linkIndex}>{/^https?:\/\//i.test(link.url) && <a href={link.url} target="_blank" rel="noopener noreferrer">{link.name} ↗</a>}<small>{link.url}</small></div>)}
-          {editing && <button className="button" onClick={() => changeGroup(index, { ...group, links: [...group.links, { name: "", url: "" }] })}>添加链接</button>}
+          {editing && <button className="button site-link-add" onClick={() => changeGroup(index, { ...group, links: [...group.links, { name: "", url: "" }] })}>添加链接</button>}
           {!editing && group.links.length === 0 && <p>暂无链接</p>}
         </section>)}
         {(editing ? draft : groups).length === 0 && <p>暂无链接分组{editable ? "，点击管理链接开始添加。" : "。"}</p>}
