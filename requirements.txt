@@ -1,8 +1,19 @@
-fastapi
+# HTTP API and ASGI server (standard extras include WebSocket support).
+fastapi>=0.100,<1
+starlette
 uvicorn[standard]
+
+# Models use Pydantic v2 validators and serializers.
+pydantic>=2,<3
+typing_extensions
+
+# SSH/SFTP connections and private-key conversion.
 paramiko
 cryptography
-pydantic
-typing_extensions
+
+# PostgreSQL audit storage and HTTP authentication service client.
 asyncpg
 httpx
+
+# Site handover Excel export.
+openpyxl>=3.1,<4
