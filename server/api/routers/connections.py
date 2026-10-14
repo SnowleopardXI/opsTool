@@ -24,6 +24,28 @@ from ..tags import CONNECTIONS
 router = APIRouter(tags=[CONNECTIONS])
 
 
+@router.get("/api/exports/sites.zip", summary="Export all Site inventories, URLs and referenced private keys", response_class=Response)
+def export_sites_zip(request: Request) -> Response:
+    from ...site_exports import inventory_zip
+
+    set_audit_target(request, resource_type="site_inventory_export")
+    user = require_local_admin(request)
+    if not user.is_dev and not config_store.load_ssh_config().allow_private_key_export:
+        raise HTTPException(403, "Private-key export is disabled in configs/ssh.json.")
+    configs = config_store.load_all_configs()
+    for site in configs:
+        require_site_access(request, site)
+    try:
+        content = inventory_zip(configs)
+    except ConnectionExportError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return Response(content, media_type="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="site-inventory.zip"',
+        "Cache-Control": "no-store, private",
+        "Pragma": "no-cache",
+    })
+
+
 @router.get("/api/connections/ssh/session-policy", summary="Get browser SSH inactivity policy")
 def ssh_session_policy(request: Request) -> dict[str, int]:
     request_user(request)
