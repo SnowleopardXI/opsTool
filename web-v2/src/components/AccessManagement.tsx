@@ -18,8 +18,8 @@ import type {
   AdUserProfile,
   ManagedUser,
 } from "../shared/types";
-import { showUiConfirm, showUiPrompt } from "../dialogs";
-import { fixedContext } from "../resourceContext";
+import { showEnglishUiConfirm, showEnglishUiPrompt } from "../dialogs";
+import { englishFixedContext as fixedContext } from "../resourceContext";
 
 interface AccessManagementProps {
   sites: string[];
@@ -30,7 +30,7 @@ function toggle<T>(values: T[], value: T, checked: boolean) {
 }
 
 function formatDate(value?: string | null) {
-  if (!value) return "从未登录";
+  if (!value) return "Never";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
@@ -87,7 +87,7 @@ export function AccessManagement({ sites }: AccessManagementProps) {
         is_dev: user.is_dev,
         group_ids: user.group_ids,
       }));
-      setMessage(`已保存 ${user.dc}\\${user.name}`);
+      setMessage(`Saved ${user.dc}\\${user.name}`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
       await load();
@@ -97,8 +97,8 @@ export function AccessManagement({ sites }: AccessManagementProps) {
   }
 
   async function removeUser(user: ManagedUser) {
-    const context = fixedContext("系统管理", `用户：${user.dc}\\${user.name}`);
-    if (!(await showUiConfirm(`确认删除用户 ${user.dc}\\${user.name}？`, { danger: true, context }))) return;
+    const context = fixedContext("Administration", `User: ${user.dc}\\${user.name}`);
+    if (!(await showEnglishUiConfirm(`Delete user ${user.dc}\\${user.name}?`, { danger: true, context }))) return;
     setBusy(user.id);
     try {
       await deleteUser(user.id);
@@ -111,16 +111,16 @@ export function AccessManagement({ sites }: AccessManagementProps) {
   }
 
   async function resetPassword(user: ManagedUser) {
-    const password = await showUiPrompt("输入至少 8 位的新密码", "", {
+    const password = await showEnglishUiPrompt("Enter a new password with at least 8 characters", "", {
       inputType: "password",
-      placeholder: "新密码",
-      context: fixedContext("系统管理", `用户：${user.dc}\\${user.name}`),
+      placeholder: "New password",
+      context: fixedContext("Administration", `User: ${user.dc}\\${user.name}`),
     });
     if (!password) return;
     setBusy(user.id);
     try {
       await updateUser(user.id, { password });
-      setMessage("Local Admin密码已更新，请重新登录。");
+      setMessage("Local Admin password updated. Please sign in again.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
@@ -135,7 +135,7 @@ export function AccessManagement({ sites }: AccessManagementProps) {
       setUsers((current) => [...current, created]);
       setNewUser({ dc: "", name: "", isDev: false, groupIds: [] });
       setProfile(undefined);
-      setMessage("用户已授权。");
+      setMessage("User authorized.");
       await load();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
@@ -188,9 +188,9 @@ export function AccessManagement({ sites }: AccessManagementProps) {
   }
 
   async function removeGroup(group: AccessGroup) {
-    if (!(await showUiConfirm(`Delete permission group ${group.name}?`, {
+    if (!(await showEnglishUiConfirm(`Delete permission group ${group.name}?`, {
       danger: true,
-      context: fixedContext("系统管理", `Permission Groups：${group.name}`),
+      context: fixedContext("Administration", `Permission group: ${group.name}`),
     }))) return;
     setBusy(group.id);
     try {
@@ -211,13 +211,13 @@ export function AccessManagement({ sites }: AccessManagementProps) {
           <h1>Users & Permissions</h1>
           <p>Developer has full access. Permission groups apply to ordinary users; grants from multiple groups are combined.</p>
         </div>
-        <button className="button" type="button" onClick={() => void load()} disabled={loading}>刷新</button>
+        <button className="button" type="button" onClick={() => void load()} disabled={loading}>Refresh</button>
       </div>
 
       {message && <div className="notice">{message}</div>}
 
       <div className="tabs" role="tablist">
-        <button className={tab === "users" ? "active" : ""} type="button" onClick={() => setTab("users")}>用户</button>
+        <button className={tab === "users" ? "active" : ""} type="button" onClick={() => setTab("users")}>Users</button>
         <button className={tab === "groups" ? "active" : ""} type="button" onClick={() => setTab("groups")}>Permission Groups</button>
       </div>
 
@@ -225,15 +225,15 @@ export function AccessManagement({ sites }: AccessManagementProps) {
         <>
           <section className="panel compact-form-panel">
             <div className="panel-heading">
-              <div><h3>授权 AD 用户</h3><p>Query the directory profile, then assign at least one permission group.</p></div>
+              <div><h3>Authorize AD User</h3><p>Query the directory profile, then assign at least one permission group.</p></div>
             </div>
             <div className="form-grid four-columns">
-              <label>AD 域<input value={newUser.dc} onChange={(event) => { setNewUser({ ...newUser, dc: event.target.value }); setProfile(undefined); }} /></label>
-              <label>用户名<input value={newUser.name} onChange={(event) => { setNewUser({ ...newUser, name: event.target.value }); setProfile(undefined); }} /></label>
+              <label>AD Domain<input value={newUser.dc} onChange={(event) => { setNewUser({ ...newUser, dc: event.target.value }); setProfile(undefined); }} /></label>
+              <label>Username<input value={newUser.name} onChange={(event) => { setNewUser({ ...newUser, name: event.target.value }); setProfile(undefined); }} /></label>
               <label className="checkbox-control form-checkbox"><input type="checkbox" checked={newUser.isDev} onChange={(event) => setNewUser({ ...newUser, isDev: event.target.checked })} />Developer</label>
               <div className="button-row form-actions">
-                <button className="button" type="button" onClick={() => void lookupUser()} disabled={!newUser.dc.trim() || !newUser.name.trim()}>查询</button>
-                <button className="button primary" type="button" onClick={() => void addUser()} disabled={!newUser.dc.trim() || !newUser.name.trim() || newUser.groupIds.length === 0}>授权</button>
+                <button className="button" type="button" onClick={() => void lookupUser()} disabled={!newUser.dc.trim() || !newUser.name.trim()}>Look Up</button>
+                <button className="button primary" type="button" onClick={() => void addUser()} disabled={!newUser.dc.trim() || !newUser.name.trim() || newUser.groupIds.length === 0}>Authorize</button>
               </div>
             </div>
             <div className="permission-picker">
@@ -250,9 +250,9 @@ export function AccessManagement({ sites }: AccessManagementProps) {
           <section className="panel">
             <div className="table-wrap">
               <table>
-                <thead><tr><th>用户</th><th>目录资料</th><th>Permission Groups</th><th>Permissions</th><th>状态</th><th>最近登录</th><th>操作</th></tr></thead>
+                <thead><tr><th>Users</th><th>Directory Profile</th><th>Permission Groups</th><th>Permissions</th><th>Status</th><th>Last Login</th><th>Actions</th></tr></thead>
                 <tbody>
-                  {loading ? <tr><td colSpan={7} className="empty-cell">正在加载用户...</td></tr> : users.map((user) => (
+                  {loading ? <tr><td colSpan={7} className="empty-cell">Loading users...</td></tr> : users.map((user) => (
                     <tr key={user.id}>
                       <td><strong>{user.dc}\{user.name}</strong><small>{user.display_name || "—"}</small>{user.is_local_admin && <span className="mini-badge">Local Admin</span>}</td>
                       <td><span>{user.department || "—"}</span><small>{user.company || "—"}</small><small>{user.mail || "—"}</small></td>
@@ -262,12 +262,12 @@ export function AccessManagement({ sites }: AccessManagementProps) {
                         </div>
                       </td>
                       <td><label className="checkbox-control"><input type="checkbox" checked={user.is_dev} disabled={user.is_local_admin || busy === user.id} onChange={(event) => patchUser(user.id, { is_dev: event.target.checked })} />Developer</label></td>
-                      <td><label className="checkbox-control"><input type="checkbox" checked={user.enabled} disabled={user.is_local_admin || busy === user.id} onChange={(event) => patchUser(user.id, { enabled: event.target.checked })} />启用</label></td>
+                      <td><label className="checkbox-control"><input type="checkbox" checked={user.enabled} disabled={user.is_local_admin || busy === user.id} onChange={(event) => patchUser(user.id, { enabled: event.target.checked })} />Enabled</label></td>
                       <td>{formatDate(user.last_login_at)}</td>
                       <td><div className="row-actions">
-                        <button className="text-button" type="button" disabled={busy === user.id} onClick={() => void saveUser(user)}>保存</button>
-                        {!user.is_local_admin && <button className="text-button" type="button" disabled={busy === user.id} onClick={() => void refreshUser(user.id).then((updated) => patchUser(user.id, updated)).catch((error) => setMessage(error instanceof Error ? error.message : String(error)))}>刷新资料</button>}
-                        {user.is_local_admin ? <button className="text-button" type="button" disabled={busy === user.id} onClick={() => void resetPassword(user)}>改密码</button> : <button className="text-button danger-text" type="button" disabled={busy === user.id} onClick={() => void removeUser(user)}>删除</button>}
+                        <button className="text-button" type="button" disabled={busy === user.id} onClick={() => void saveUser(user)}>Save</button>
+                        {!user.is_local_admin && <button className="text-button" type="button" disabled={busy === user.id} onClick={() => void refreshUser(user.id).then((updated) => patchUser(user.id, updated)).catch((error) => setMessage(error instanceof Error ? error.message : String(error)))}>Refresh Profile</button>}
+                        {user.is_local_admin ? <button className="text-button" type="button" disabled={busy === user.id} onClick={() => void resetPassword(user)}>Change Password</button> : <button className="text-button danger-text" type="button" disabled={busy === user.id} onClick={() => void removeUser(user)}>Delete</button>}
                       </div></td>
                     </tr>
                   ))}
@@ -281,7 +281,7 @@ export function AccessManagement({ sites }: AccessManagementProps) {
           <section className="panel compact-form-panel">
             <div className="panel-heading"><div><h3>New Permission Group</h3><p>Navigation grants read-only site links. Operations grants VM access. Grants from multiple groups are combined.</p></div></div>
             <div className="form-grid four-columns">
-              <label>组名<input value={newGroup.name} onChange={(event) => setNewGroup({ ...newGroup, name: event.target.value })} /></label>
+              <label>Group Name<input value={newGroup.name} onChange={(event) => setNewGroup({ ...newGroup, name: event.target.value })} /></label>
               <label>Access mode<select value={newGroup.navigation_only ? "navigation" : "operations"} onChange={(event) => setNewGroup({ ...newGroup, navigation_only: event.target.value === "navigation", allow_remote_access: event.target.value === "navigation" ? false : newGroup.allow_remote_access })}><option value="operations">Operations</option><option value="navigation">Navigation</option></select></label>
               <label className="checkbox-control form-checkbox"><input type="checkbox" checked={newGroup.all_sites} onChange={(event) => setNewGroup({ ...newGroup, all_sites: event.target.checked })} />All Sites</label>
               <label className="checkbox-control form-checkbox"><input type="checkbox" checked={newGroup.allow_remote_access} disabled={newGroup.navigation_only} onChange={(event) => setNewGroup({ ...newGroup, allow_remote_access: event.target.checked })} />Files & SSH</label>
@@ -292,7 +292,7 @@ export function AccessManagement({ sites }: AccessManagementProps) {
           <section className="panel">
             <div className="table-wrap">
               <table>
-                <thead><tr><th>Permission Groups</th><th>用户数</th><th>Site access</th><th>Access mode</th><th>Remote access</th><th>操作</th></tr></thead>
+                <thead><tr><th>Permission Groups</th><th>User Count</th><th>Site access</th><th>Access mode</th><th>Remote access</th><th>Actions</th></tr></thead>
                 <tbody>
                   {groups.map((group) => (
                     <tr key={group.id}>
@@ -304,7 +304,7 @@ export function AccessManagement({ sites }: AccessManagementProps) {
                       </td>
                       <td><select aria-label={`Access mode for ${group.name}`} disabled={busy === group.id} value={group.navigation_only ? "navigation" : "operations"} onChange={(event) => patchGroup(group.id, { navigation_only: event.target.value === "navigation", allow_remote_access: event.target.value === "navigation" ? false : group.allow_remote_access })}><option value="operations">Operations</option><option value="navigation">Navigation</option></select></td>
                       <td><label className="checkbox-control"><input type="checkbox" checked={group.allow_remote_access} disabled={busy === group.id || group.navigation_only} onChange={(event) => patchGroup(group.id, { allow_remote_access: event.target.checked })} />Files & SSH</label></td>
-                      <td><div className="row-actions"><button className="text-button" type="button" disabled={busy === group.id} onClick={() => void saveGroup(group)}>保存</button><button className="text-button danger-text" type="button" disabled={busy === group.id} onClick={() => void removeGroup(group)}>删除</button></div></td>
+                      <td><div className="row-actions"><button className="text-button" type="button" disabled={busy === group.id} onClick={() => void saveGroup(group)}>Save</button><button className="text-button danger-text" type="button" disabled={busy === group.id} onClick={() => void removeGroup(group)}>Delete</button></div></td>
                     </tr>
                   ))}
                 </tbody>

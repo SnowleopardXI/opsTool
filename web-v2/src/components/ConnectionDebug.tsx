@@ -7,8 +7,8 @@ import {
   type DebugConnection,
   type DebugConnectionsResponse,
 } from "../shared/api";
-import { showUiConfirm } from "../dialogs";
-import { fixedContext, resourceContext } from "../resourceContext";
+import { showEnglishUiConfirm } from "../dialogs";
+import { englishFixedContext as fixedContext, englishResourceContext as resourceContext } from "../resourceContext";
 
 const EMPTY_CONNECTIONS: DebugConnectionsResponse = { ssh: [], sftp: [] };
 
@@ -27,7 +27,7 @@ function duration(value?: string | null) {
   const start = new Date(value).getTime();
   if (!Number.isFinite(start)) return "—";
   const seconds = Math.max(0, Math.floor((Date.now() - start) / 1000));
-  return `${Math.floor(seconds / 3600)}小时 ${Math.floor(seconds % 3600 / 60)}分 ${seconds % 60}秒`;
+  return `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m ${seconds % 60}s`;
 }
 
 function targetLabel(connection: DebugConnection, siteTags: Record<string, string>) {
@@ -49,8 +49,8 @@ function connectionContext(
 ) {
   const target = targetLabel(connection, siteTags);
   return target === "—"
-    ? fixedContext("连接调试", `连接：${source.toUpperCase()}`)
-    : `${target} / 连接：${source.toUpperCase()}`;
+    ? fixedContext("Connection Debug", `Connection: ${source.toUpperCase()}`)
+    : `${target} / Connection: ${source.toUpperCase()}`;
 }
 
 function ConnectionTable({
@@ -70,35 +70,35 @@ function ConnectionTable({
     <section className="panel debug-table-panel">
       <div className="panel-heading">
         <div>
-          <h3>{source === "ssh" ? "SSH / 动作连接" : "SFTP 连接池"}</h3>
-          <p>{source === "ssh" ? "包含动作执行、VM Shell 与服务 Shell。" : "文件浏览和远程编辑复用的 SFTP 客户端。"}</p>
+          <h3>{source === "ssh" ? "SSH / Action Connections" : "SFTP Connection Pool"}</h3>
+          <p>{source === "ssh" ? "Includes action execution, VM shells, and service shells." : "SFTP clients reused for file browsing and remote editing."}</p>
         </div>
-        <span>{connections.length} 个连接</span>
+        <span>{connections.length} connections</span>
       </div>
       <div className="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>状态</th>
-              <th>类型</th>
-              <th>目标</th>
-              <th>登录用户</th>
-              <th>远端</th>
-              <th>连接开始 / 持续时长</th>
-              <th>连接信息</th>
-              <th>更新时间</th>
-              <th>操作</th>
+              <th>State</th>
+              <th>Type</th>
+              <th>Target</th>
+              <th>Signed-in User</th>
+              <th>Remote</th>
+              <th>Started / Duration</th>
+              <th>Details</th>
+              <th>Updated</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             {connections.length === 0 ? (
-              <tr><td colSpan={9} className="empty-cell">当前没有 {source.toUpperCase()} 连接</td></tr>
+              <tr><td colSpan={9} className="empty-cell">No active {source.toUpperCase()} connections</td></tr>
             ) : connections.map((connection) => (
               <tr key={connection.id}>
                 <td><span className={`debug-state state-${connection.state}`}>{connection.state}</span></td>
                 <td>{connection.kind || "—"}</td>
                 <td><strong>{targetLabel(connection, siteTags)}</strong><small className="monospace">{connection.id}</small></td>
-                <td><strong>{connection.owner_display_name || connection.owner_username || "—"}</strong><small>{connection.owner_username || (connection.owner_user_id != null ? `用户 #${connection.owner_user_id}` : "系统连接")}</small></td>
+                <td><strong>{connection.owner_display_name || connection.owner_username || "—"}</strong><small>{connection.owner_username || (connection.owner_user_id != null ? `User #${connection.owner_user_id}` : "System connection")}</small></td>
                 <td className="monospace">{connection.user}@{connection.host}:{connection.port}</td>
                 <td>{formatDate(connection.started_at)}<small>{duration(connection.started_at)}</small></td>
                 <td>{connection.message || "—"}</td>
@@ -110,7 +110,7 @@ function ConnectionTable({
                     disabled={closingId === connection.id}
                     onClick={() => onClose(source, connection)}
                   >
-                    {closingId === connection.id ? "终止中..." : "强制终止"}
+                    {closingId === connection.id ? "Terminating..." : "Force Terminate"}
                   </button>
                 </td>
               </tr>
@@ -159,8 +159,8 @@ export function ConnectionDebug({ siteTags }: ConnectionDebugProps) {
   }
 
   async function forceClose(source: "ssh" | "sftp", connection: DebugConnection) {
-    if (!(await showUiConfirm(
-      `确认强制终止该连接？\n\n${targetLabel(connection, siteTags)}\n${connection.user}@${connection.host}:${connection.port}`,
+    if (!(await showEnglishUiConfirm(
+      `Force terminate this connection?\n\n${targetLabel(connection, siteTags)}\n${connection.user}@${connection.host}:${connection.port}`,
       { danger: true, context: connectionContext(source, connection, siteTags) },
     ))) return;
     setClosingId(connection.id);
@@ -168,7 +168,7 @@ export function ConnectionDebug({ siteTags }: ConnectionDebugProps) {
     setError("");
     try {
       const result = await closeDebugConnection(source, connection.id);
-      setMessage(result.closed ? "连接已终止。" : "连接已经关闭或无法再次终止。");
+      setMessage(result.closed ? "Connection terminated." : "The connection is already closed or cannot be terminated again.");
       await loadConnections();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -181,9 +181,9 @@ export function ConnectionDebug({ siteTags }: ConnectionDebugProps) {
     const total = connections.ssh.length + connections.sftp.length;
     if (
       total === 0
-      || !(await showUiConfirm(
-        `确认强制终止当前可见的 ${total} 个连接？\n\n这会中断正在执行的动作、Shell 和文件连接。`,
-        { danger: true, context: fixedContext("连接调试", "连接：当前可见的全部连接") },
+      || !(await showEnglishUiConfirm(
+        `Force terminate all ${total} visible connections?\n\nThis will interrupt running actions, shells, and file connections.`,
+        { danger: true, context: fixedContext("Connection Debug", "Connections: All visible connections") },
       ))
     ) return;
     setClosingAll(true);
@@ -191,7 +191,7 @@ export function ConnectionDebug({ siteTags }: ConnectionDebugProps) {
     setError("");
     try {
       const result = await closeAllDebugConnections();
-      setMessage(`已终止 ${result.closed_ssh} 个 SSH/动作连接${result.closed_sftp_pool ? "，并清空 SFTP 连接池" : ""}。`);
+      setMessage(`Terminated ${result.closed_ssh} SSH/action connections${result.closed_sftp_pool ? " and cleared the SFTP connection pool" : ""}.`);
       await loadConnections();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -210,13 +210,13 @@ export function ConnectionDebug({ siteTags }: ConnectionDebugProps) {
       <div className="page-heading">
         <div>
           <span className="eyebrow">Dev Tools</span>
-          <h1>连接调试</h1>
-          <p>实时显示后端当前可见的 SSH、动作与 SFTP 连接，每 2 秒自动刷新。</p>
+          <h1>Connection Debug</h1>
+          <p>Live SSH, action, and SFTP connections visible to you. Refreshes automatically every 2 seconds.</p>
         </div>
         <div className="button-row">
-          <button className="button" type="button" onClick={() => void loadConnections()} disabled={loading}>刷新</button>
+          <button className="button" type="button" onClick={() => void loadConnections()} disabled={loading}>Refresh</button>
           <button className="button danger-text" type="button" onClick={() => void forceCloseAll()} disabled={closingAll || total === 0}>
-            {closingAll ? "全部终止中..." : "强制终止全部"}
+            {closingAll ? "Terminating all..." : "Force Terminate All"}
           </button>
         </div>
       </div>
@@ -225,10 +225,10 @@ export function ConnectionDebug({ siteTags }: ConnectionDebugProps) {
       {error && <div className="error-banner">{error}</div>}
 
       <div className="debug-summary">
-        <div><span>连接总数</span><strong>{total}</strong></div>
-        <div><span>运行中</span><strong className="success-text">{running}</strong></div>
-        <div><span>SSH / 动作</span><strong>{connections.ssh.length}</strong></div>
-        <div><span>SFTP 连接池</span><strong>{connections.sftp.length}</strong></div>
+        <div><span>Total Connections</span><strong>{total}</strong></div>
+        <div><span>Running</span><strong className="success-text">{running}</strong></div>
+        <div><span>SSH / Actions</span><strong>{connections.ssh.length}</strong></div>
+        <div><span>SFTP Connection Pool</span><strong>{connections.sftp.length}</strong></div>
       </div>
 
       <ConnectionTable source="ssh" connections={connections.ssh} siteTags={siteTags} closingId={closingId} onClose={(source, connection) => void forceClose(source, connection)} />

@@ -5,10 +5,10 @@ import { shell } from "@codemirror/legacy-modes/mode/shell";
 
 import { saveScripts } from "../shared/api";
 import type { ScriptsConfig, SharedScript } from "../shared/types";
-import { showUiConfirm, showUiPrompt } from "../dialogs";
-import { fixedContext } from "../resourceContext";
+import { showEnglishUiConfirm, showEnglishUiPrompt } from "../dialogs";
+import { englishFixedContext as fixedContext } from "../resourceContext";
 
-const SCRIPTS_CONTEXT = fixedContext("开发配置", "工作区：共享脚本");
+const SCRIPTS_CONTEXT = fixedContext("Developer Configuration", "Workspace: Shared Scripts");
 
 interface ScriptsWorkspaceProps {
   scriptsConfig: ScriptsConfig;
@@ -51,13 +51,13 @@ export function ScriptsWorkspace({ scriptsConfig, onChange, onDirtyChange, theme
 
   async function create() {
     if (saving) return;
-    const id = await showUiPrompt("共享脚本 ID", "", {
-      placeholder: "请输入唯一脚本 ID",
+    const id = await showEnglishUiPrompt("Shared Script ID", "", {
+      placeholder: "Enter a unique script ID",
       context: SCRIPTS_CONTEXT,
     });
     if (!id?.trim()) return;
     if (draft.scripts.some((script) => script.id === id.trim())) {
-      setMessage("该脚本 ID 已存在。");
+      setMessage("This script ID already exists.");
       return;
     }
     const script = { id: id.trim(), name: id.trim(), body: "#!/usr/bin/env bash\n" };
@@ -67,9 +67,9 @@ export function ScriptsWorkspace({ scriptsConfig, onChange, onDirtyChange, theme
 
   async function remove() {
     if (saving) return;
-    if (!selected || !(await showUiConfirm(`确认删除共享脚本 ${selected.name}？`, {
+    if (!selected || !(await showEnglishUiConfirm(`Delete shared script ${selected.name}?`, {
       danger: true,
-      context: fixedContext("开发配置", `共享脚本：${selected.name}`),
+      context: fixedContext("Developer Configuration", `Shared script: ${selected.name}`),
     }))) return;
     const next = draft.scripts.filter((script) => script.id !== selected.id);
     changeDraft({ scripts: next });
@@ -85,7 +85,7 @@ export function ScriptsWorkspace({ scriptsConfig, onChange, onDirtyChange, theme
       setDirty(false);
       onChange(saved);
       onDirtyChange(false);
-      setMessage("共享脚本已保存。");
+      setMessage("Shared scripts saved.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
@@ -96,21 +96,21 @@ export function ScriptsWorkspace({ scriptsConfig, onChange, onDirtyChange, theme
   return (
     <div className="scripts-workspace">
       <div className="page-heading">
-        <div><span className="eyebrow">Developer Configuration</span><h1>共享脚本</h1><p>维护现有动作可引用的共享 Shell 脚本。</p></div>
-        <div className="button-row"><button className="button" type="button" onClick={() => void create()} disabled={saving}>新建脚本</button><button className="button primary" type="button" onClick={() => void save()} disabled={saving || !dirty}>{saving ? "保存中..." : "保存全部"}</button></div>
+        <div><span className="eyebrow">Developer Configuration</span><h1>Shared Scripts</h1><p>Manage shared shell scripts referenced by actions.</p></div>
+        <div className="button-row"><button className="button" type="button" onClick={() => void create()} disabled={saving}>New Script</button><button className="button primary" type="button" onClick={() => void save()} disabled={saving || !dirty}>{saving ? "Saving..." : "Save All"}</button></div>
       </div>
       {message && <div className="notice">{message}</div>}
       <section className="panel scripts-grid">
         <aside className="script-list">
           {draft.scripts.map((script) => <button className={script.id === selectedId ? "active" : ""} type="button" key={script.id} onClick={() => setSelectedId(script.id)} disabled={saving}><strong>{script.name || script.id}</strong><small>{script.id}</small></button>)}
-          {draft.scripts.length === 0 && <div className="empty-cell">暂无共享脚本</div>}
+          {draft.scripts.length === 0 && <div className="empty-cell">No shared scripts yet</div>}
         </aside>
         <div className="script-editor">
           {selected ? <>
-            <div className="form-grid two-columns"><label>脚本 ID<input value={selected.id} readOnly /></label><label>显示名称<input value={selected.name} disabled={saving} onChange={(event) => update({ name: event.target.value })} /></label></div>
+            <div className="form-grid two-columns"><label>Script ID<input value={selected.id} readOnly /></label><label>Display Name<input value={selected.name} disabled={saving} onChange={(event) => update({ name: event.target.value })} /></label></div>
             <CodeMirror value={selected.body} height="520px" theme={theme} editable={!saving} extensions={[StreamLanguage.define(shell)]} onChange={(body) => update({ body })} />
-            <button className="button danger-text" type="button" onClick={() => void remove()} disabled={saving}>删除脚本</button>
-          </> : <div className="empty-state">选择或新建一个共享脚本。</div>}
+            <button className="button danger-text" type="button" onClick={() => void remove()} disabled={saving}>Delete Script</button>
+          </> : <div className="empty-state">Select or create a shared script.</div>}
         </div>
       </section>
     </div>

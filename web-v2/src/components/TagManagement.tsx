@@ -25,26 +25,26 @@ function TagRow({ tag, saving, onRename, onDelete, onColor }: {
 
   return <div className="tag-management-row">
     <div className="tag-management-preview" style={tag.color ? { backgroundColor: tag.color, color: tagTextColor(tag.color) } : undefined}>
-      <strong>{tag.name}</strong><small>{tag.site_count} 个 Site</small>
+      <strong>{tag.name}</strong><small>{tag.site_count} sites</small>
     </div>
-    <label>颜色<input type="color" aria-label={`${tag.name} 的颜色`} value={draft} disabled={saving} onChange={(event) => setDraft(event.target.value)} /></label>
-    <button className="button" type="button" disabled={saving || draft.toLowerCase() === tag.color.toLowerCase()} onClick={() => onColor(draft)}>保存颜色</button>
-    {tag.color && <button className="text-button" type="button" disabled={saving} onClick={() => onColor("")}>恢复默认</button>}
-    <button className="button" type="button" disabled={saving} onClick={onRename}>重命名</button>
-    <button className="button danger-text" type="button" disabled={saving || tag.site_count > 0} title={tag.site_count ? "已关联 Site 的 TAG 不可删除" : undefined} onClick={onDelete}>删除</button>
+    <label>Color<input type="color" aria-label={`${tag.name} color`} value={draft} disabled={saving} onChange={(event) => setDraft(event.target.value)} /></label>
+    <button className="button" type="button" disabled={saving || draft.toLowerCase() === tag.color.toLowerCase()} onClick={() => onColor(draft)}>Save Color</button>
+    {tag.color && <button className="text-button" type="button" disabled={saving} onClick={() => onColor("")}>Reset to Default</button>}
+    <button className="button" type="button" disabled={saving} onClick={onRename}>Rename</button>
+    <button className="button danger-text" type="button" disabled={saving || tag.site_count > 0} title={tag.site_count ? "Tags assigned to sites cannot be deleted" : undefined} onClick={onDelete}>Delete</button>
   </div>;
 }
 
 export function TagManagement({ tags, saving, onCreate, onRename, onDelete, onColor }: TagManagementProps) {
   return <div className="tag-management">
     <div className="page-heading">
-      <div><span className="eyebrow">Tag Management</span><h1>TAG 管理</h1><p>集中管理站点分类、名称与左侧资源树的显示颜色。</p></div>
-      <button className="button primary" type="button" disabled={saving} onClick={onCreate}>新增 TAG</button>
+      <div><span className="eyebrow">Tag Management</span><h1>Tag Management</h1><p>Manage site categories, names, and colors in the resource tree.</p></div>
+      <button className="button primary" type="button" disabled={saving} onClick={onCreate}>Add Tag</button>
     </div>
     <section className="panel tag-management-list">
       {tags.map((tag) => <TagRow key={tag.name} tag={tag} saving={saving}
         onRename={() => onRename(tag)} onDelete={() => onDelete(tag)} onColor={(color) => onColor(tag.name, color)} />)}
-      {tags.length === 0 && <div className="empty-state">暂无 TAG，点击「新增 TAG」创建。</div>}
+      {tags.length === 0 && <div className="empty-state">No tags yet. Click Add Tag to create one.</div>}
     </section>
   </div>;
 }

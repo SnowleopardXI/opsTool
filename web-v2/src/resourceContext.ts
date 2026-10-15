@@ -29,3 +29,16 @@ export function resourceContext(
 export function fixedContext(category: string, ...parts: string[]): string {
   return [`分类：${category}`, ...parts.filter(Boolean)].join(" / ");
 }
+
+export function englishFixedContext(category: string, ...parts: string[]): string {
+  return [`Category: ${category}`, ...parts.filter(Boolean)].join(" / ");
+}
+
+export function englishResourceContext(config: Pick<SiteConfig, "site" | "tag">, parts: ResourceContextParts = {}): string {
+  const segments = [`Category: ${config.tag.trim() || "Uncategorized"}`, `Site: ${config.site}`];
+  if (parts.vm) segments.push(`VM: ${parts.vm}`);
+  if (parts.service) segments.push(`Service: ${parts.service}`);
+  if (parts.action) segments.push(`Action: ${parts.action}`);
+  if (parts.path) segments.push(`Path: ${parts.path}`);
+  return segments.join(" / ");
+}

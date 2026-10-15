@@ -62,9 +62,9 @@ import {
   reserveConsoleWorkspaceWindow,
 } from "./consoleWorkspaceLoader";
 import { releaseActiveConnections } from "./connectionCleanup";
-import { showUiAlert, showUiConfirm, showUiPrompt } from "./dialogs";
+import { showEnglishUiConfirm, showEnglishUiPrompt, showUiAlert, showUiConfirm, showUiPrompt } from "./dialogs";
 import { matchesFuzzySearch } from "./fuzzySearch";
-import { fixedContext, resourceContext, siteCategory } from "./resourceContext";
+import { englishFixedContext, fixedContext, resourceContext, siteCategory } from "./resourceContext";
 import { buildSidebarTree, isSidebarNodeExpanded, tagTextColor, UNTAGGED_SIDEBAR_GROUP } from "./sidebarTree";
 import {
   createServiceEditorDraft,
@@ -327,6 +327,7 @@ export function OperationsConsole() {
   const [data, setData] = useState<CombinedConfigsResponse>({ configs: {}, scripts: { scripts: [] }, tag_colors: {}, tags: [] });
   const [actionValues, setActionValues] = useState<Record<string, Record<string, string>>>({});
   const [workspace, setWorkspace] = useState<Workspace>("dashboard");
+  const englishWorkspace = ["tags", "users", "debug", "keys", "scripts"].includes(workspace);
   const [vmTab, setVmTab] = useState<VmTab>("overview");
   const [selection, setSelection] = useState<Selection>({});
   const [expandedSites, setExpandedSites] = useState<Record<string, boolean>>({});
@@ -704,24 +705,24 @@ export function OperationsConsole() {
   }
 
   async function addTag() {
-    const tag = (await showUiPrompt("新 TAG 名称", "", { context: fixedContext("TAG 管理", "资源分类") }))?.trim();
+    const tag = (await showEnglishUiPrompt("New tag name", "", { context: englishFixedContext("Tag Management", "Resource Categories") }))?.trim();
     if (!tag) return;
     await saveTagChange(() => createTag(tag, "#8b5cf6"));
   }
 
   async function editTagName(tag: TagInfo) {
-    const newTag = (await showUiPrompt("新 TAG 名称", tag.name, { context: fixedContext("TAG 管理", tag.name) }))?.trim();
+    const newTag = (await showEnglishUiPrompt("New tag name", tag.name, { context: englishFixedContext("Tag Management", tag.name) }))?.trim();
     if (!newTag || newTag === tag.name) return;
-    if (tag.site_count && !(await showUiConfirm(`将 ${tag.site_count} 个 Site 的分类同步改为 ${newTag}？`, {
-      context: fixedContext("TAG 管理", tag.name),
+    if (tag.site_count && !(await showEnglishUiConfirm(`Update the category of ${tag.site_count} sites to ${newTag}?`, {
+      context: englishFixedContext("Tag Management", tag.name),
     }))) return;
     await saveTagChange(() => renameTag(tag.name, newTag));
   }
 
   async function removeTag(tag: TagInfo) {
-    if (!(await showUiConfirm(`确认删除 TAG ${tag.name}？`, {
+    if (!(await showEnglishUiConfirm(`Delete tag ${tag.name}?`, {
       danger: true,
-      context: fixedContext("TAG 管理", tag.name),
+      context: englishFixedContext("Tag Management", tag.name),
     }))) return;
     await saveTagChange(() => deleteTag(tag.name));
   }
@@ -971,6 +972,11 @@ export function OperationsConsole() {
   }
 
   async function confirmDiscard() {
+    if (editorDirty && ["tags", "users", "debug", "keys", "scripts"].includes(workspace)) {
+      return showEnglishUiConfirm("This page has unsaved changes. Discard them?", {
+        danger: true, confirmLabel: "Discard Changes", context: currentWorkspaceContext(),
+      });
+    }
     return !editorDirty || showUiConfirm("当前页面有未保存修改，确定放弃这些修改吗？", {
       danger: true,
       confirmLabel: "放弃修改",
@@ -979,11 +985,11 @@ export function OperationsConsole() {
   }
 
   function currentWorkspaceContext() {
-    if (workspace === "tags") return fixedContext("TAG 管理", "工作区：资源分类");
-    if (workspace === "keys") return fixedContext("全局配置", "工作区：密钥管理");
-    if (workspace === "scripts") return fixedContext("开发配置", "工作区：共享脚本");
-    if (workspace === "users") return fixedContext("系统管理", "工作区：Users & Permissions");
-    if (workspace === "debug") return fixedContext("连接调试", "工作区：连接调试");
+    if (workspace === "tags") return englishFixedContext("Tag Management", "Workspace: Resource Categories");
+    if (workspace === "keys") return englishFixedContext("Global Configuration", "Workspace: Global Keys");
+    if (workspace === "scripts") return englishFixedContext("Developer Configuration", "Workspace: Shared Scripts");
+    if (workspace === "users") return englishFixedContext("Administration", "Workspace: Users & Permissions");
+    if (workspace === "debug") return englishFixedContext("Connection Debug", "Workspace: Connection Debug");
     if (selectedConfig) {
       return resourceContext(selectedConfig, {
         vm: selection.vm,
@@ -1131,24 +1137,24 @@ export function OperationsConsole() {
           </div>
         </div>
         <div className="sidebar-system">
-          {user.is_dev && <button className={workspace === "tags" ? "active" : ""} type="button" onClick={() => void changeWorkspace("tags")}>TAG 管理</button>}
+          {user.is_dev && <button className={workspace === "tags" ? "active" : ""} type="button" onClick={() => void changeWorkspace("tags")}>Tag Management</button>}
           {(user.is_dev || user.is_local_admin) && <button className={workspace === "users" ? "active" : ""} type="button" onClick={() => void changeWorkspace("users")}>Users & Permissions</button>}
-          {user.is_dev && <button className={workspace === "debug" ? "active" : ""} type="button" onClick={() => void changeWorkspace("debug")}>连接调试</button>}
-          {(user.is_local_admin || user.is_dev) && <button className={workspace === "keys" ? "active" : ""} type="button" onClick={() => void changeWorkspace("keys")}>全局密钥</button>}
-          {user.is_dev && <button className={workspace === "scripts" ? "active" : ""} type="button" onClick={() => void changeWorkspace("scripts")}>共享脚本</button>}
+          {user.is_dev && <button className={workspace === "debug" ? "active" : ""} type="button" onClick={() => void changeWorkspace("debug")}>Connection Debug</button>}
+          {(user.is_local_admin || user.is_dev) && <button className={workspace === "keys" ? "active" : ""} type="button" onClick={() => void changeWorkspace("keys")}>Global Keys</button>}
+          {user.is_dev && <button className={workspace === "scripts" ? "active" : ""} type="button" onClick={() => void changeWorkspace("scripts")}>Shared Scripts</button>}
         </div>
       </aside>
 
       <main className="main-area">
         <header className="top-header">
           <div className="header-context">
-            <span>{workspace === "dashboard" ? "全局资源" : workspace === "site" ? selection.site : workspace === "tags" ? "TAG 管理" : workspace === "users" ? "系统管理" : workspace === "debug" ? "连接调试" : workspace === "scripts" ? "开发配置" : workspace === "keys" ? "全局密钥" : `${selection.site} / ${selection.vm}`}</span>
+            <span>{workspace === "dashboard" ? "全局资源" : workspace === "site" ? selection.site : workspace === "tags" ? "Tag Management" : workspace === "users" ? "Users & Permissions" : workspace === "debug" ? "Connection Debug" : workspace === "scripts" ? "Shared Scripts" : workspace === "keys" ? "Global Keys" : `${selection.site} / ${selection.vm}`}</span>
             {user.is_dev && <span className="mode-badge">DEV</span>}
           </div>
           <div className="header-actions">
-            {user.is_dev && <button className="button" type="button" onClick={() => void createSite()}>新建站点</button>}
-            <button className="button" type="button" onClick={() => void reloadData()} disabled={loading}>{loading ? "刷新中..." : "刷新配置"}</button>
-            <button className="theme-toggle" type="button" onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}>{theme === "dark" ? "亮色模式" : "暗色模式"}</button>
+            {user.is_dev && <button className="button" type="button" onClick={() => void createSite()}>{englishWorkspace ? "New Site" : "新建站点"}</button>}
+            <button className="button" type="button" onClick={() => void reloadData()} disabled={loading}>{englishWorkspace ? (loading ? "Refreshing..." : "Refresh Configuration") : (loading ? "刷新中..." : "刷新配置")}</button>
+            <button className="theme-toggle" type="button" onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}>{englishWorkspace ? (theme === "dark" ? "Light Mode" : "Dark Mode") : (theme === "dark" ? "亮色模式" : "暗色模式")}</button>
             {versionInfo && (
               <button
                 type="button"
@@ -1159,7 +1165,7 @@ export function OperationsConsole() {
                 {versionInfo.version}
               </button>
             )}
-            <div className="user-menu"><span className="avatar">{(user.display_name || user.name).slice(0, 1).toUpperCase()}</span><div><strong>{user.display_name || user.name}</strong><small>{user.dc}\{user.name}</small></div><button className="text-button" type="button" onClick={() => void endSession()}>退出</button></div>
+            <div className="user-menu"><span className="avatar">{(user.display_name || user.name).slice(0, 1).toUpperCase()}</span><div><strong>{user.display_name || user.name}</strong><small>{user.dc}\{user.name}</small></div><button className="text-button" type="button" onClick={() => void endSession()}>{englishWorkspace ? "Sign Out" : "退出"}</button></div>
           </div>
         </header>
         {error && <div className="global-error"><span>{error}</span><button type="button" onClick={() => setError("")}>×</button></div>}
@@ -1178,7 +1184,7 @@ export function OperationsConsole() {
             />
           )}
           {workspace === "debug" && user.is_dev && (
-            <Suspense fallback={<div className="panel empty-state">正在加载连接信息...</div>}>
+            <Suspense fallback={<div className="panel empty-state">Loading Connection Debug...</div>}>
               <LazyConnectionDebug siteTags={siteTags} />
             </Suspense>
           )}
@@ -1249,17 +1255,17 @@ export function OperationsConsole() {
             />
           )}
           {workspace === "users" && (user.is_dev || user.is_local_admin) && (
-            <Suspense fallback={<div className="panel empty-state">正在加载Users & Permissions...</div>}>
+            <Suspense fallback={<div className="panel empty-state">Loading Users & Permissions...</div>}>
               <LazyAccessManagement sites={Object.keys(data.configs)} />
             </Suspense>
           )}
           {workspace === "keys" && (user.is_local_admin || user.is_dev) && (
-            <Suspense fallback={<div className="panel empty-state">正在加载全局密钥...</div>}>
+            <Suspense fallback={<div className="panel empty-state">Loading Global Keys...</div>}>
               <LazyKeysWorkspace onDirtyChange={setEditorDirty} />
             </Suspense>
           )}
           {workspace === "scripts" && user.is_dev && (
-            <Suspense fallback={<div className="panel empty-state">正在加载共享脚本...</div>}>
+            <Suspense fallback={<div className="panel empty-state">Loading Shared Scripts...</div>}>
               <LazyScriptsWorkspace scriptsConfig={data.scripts} onChange={(scripts: ScriptsConfig) => setData((current) => ({ ...current, scripts }))} onDirtyChange={setEditorDirty} theme={theme} />
             </Suspense>
           )}
@@ -1277,18 +1283,18 @@ export function OperationsConsole() {
             <div className="about-heading">
               <div>
                 <span className="eyebrow">Operations Console</span>
-                <h2 id="about-dialog-title">关于</h2>
+                <h2 id="about-dialog-title">{englishWorkspace ? "About" : "关于"}</h2>
               </div>
-              <button className="icon-close" type="button" onClick={() => setAboutOpen(false)} aria-label="关闭关于窗口">×</button>
+              <button className="icon-close" type="button" onClick={() => setAboutOpen(false)} aria-label={englishWorkspace ? "Close About" : "关闭关于窗口"}>×</button>
             </div>
             <dl className="about-version-list">
-              <div><dt>版本</dt><dd>{versionInfo.version}</dd></div>
-              <div><dt>前端 Hash</dt><dd>{versionInfo.frontend_hash}</dd></div>
-              <div><dt>后端 Hash</dt><dd>{versionInfo.backend_hash}</dd></div>
-              <div><dt>编译时间</dt><dd>{versionInfo.build_time}</dd></div>
+              <div><dt>{englishWorkspace ? "Version" : "版本"}</dt><dd>{versionInfo.version}</dd></div>
+              <div><dt>{englishWorkspace ? "Frontend Hash" : "前端 Hash"}</dt><dd>{versionInfo.frontend_hash}</dd></div>
+              <div><dt>{englishWorkspace ? "Backend Hash" : "后端 Hash"}</dt><dd>{versionInfo.backend_hash}</dd></div>
+              <div><dt>{englishWorkspace ? "Build Time" : "编译时间"}</dt><dd>{versionInfo.build_time}</dd></div>
             </dl>
             <div className="about-actions">
-              <button className="button primary" type="button" onClick={() => setAboutOpen(false)}>关闭</button>
+              <button className="button primary" type="button" onClick={() => setAboutOpen(false)}>{englishWorkspace ? "Close" : "关闭"}</button>
             </div>
           </section>
         </div>

@@ -54,3 +54,26 @@ export function showUiPrompt(message: string, defaultValue = "", options: UiProm
     title: contextualTitle(dialogOptions.title || "请输入", context),
   });
 }
+
+export function showEnglishUiAlert(message: string, options: UiAlertOptions = {}) {
+  const { context, ...rest } = options;
+  return showAlert(context ? `Target: ${context}\n\n${message}` : message, {
+    confirmLabel: "OK", ...rest, title: contextualTitle(rest.title || "Notice", context),
+  });
+}
+
+export function showEnglishUiConfirm(message: string, options: UiConfirmOptions = {}) {
+  const { context, ...rest } = options;
+  return showConfirm(context ? `Target: ${context}\n\n${message}` : message, {
+    confirmLabel: rest.danger ? "Confirm" : "OK", cancelLabel: "Cancel", ...rest,
+    title: contextualTitle(rest.title || (rest.danger ? "Confirm Destructive Action" : "Confirm Action"), context),
+  });
+}
+
+export function showEnglishUiPrompt(message: string, defaultValue = "", options: UiPromptOptions = {}) {
+  const { context, ...rest } = options;
+  return showPrompt(context ? `Target: ${context}\n\n${message}` : message, defaultValue, {
+    confirmLabel: "OK", cancelLabel: "Cancel", ...rest,
+    title: contextualTitle(rest.title || "Enter Value", context),
+  });
+}

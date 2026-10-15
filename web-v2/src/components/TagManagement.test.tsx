@@ -17,10 +17,10 @@ describe("TAG management page", () => {
       onColor={vi.fn()}
     />);
 
-    expect(html).toContain("TAG 管理");
+    expect(html).toContain("Tag Management");
     expect(html).toContain("background-color:#ffffff;color:#000000");
-    expect(html).toContain("2 个 Site");
-    expect(html).toMatch(/disabled="" title="已关联 Site 的 TAG 不可删除">删除/);
-    expect(html).toContain("新增 TAG");
+    expect(html).toContain("2 sites");
+    expect(html).toMatch(/disabled="" title="Tags assigned to sites cannot be deleted">Delete/);
+    expect(html).toContain("Add Tag");
   });
 });
