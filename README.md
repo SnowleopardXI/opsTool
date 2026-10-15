@@ -103,7 +103,13 @@ python -m venv .venv
 # source .venv/bin/activate
 
 pip install -r requirements.txt
+python -m pip check
 ```
+
+`requirements.txt` 包含后端运行和现有自动化测试所需的全部第三方 Python 依赖。
+模型代码使用 Pydantic 2；Starlette 版本由 FastAPI 的依赖约束共同解析；
+`uvicorn[standard]` 包含 WebSocket 支持，`openpyxl` 用于交接 Excel 导出。
+SQLite、文件锁和 `unittest` 使用 Python 标准库，无需额外安装；前端依赖由 `package.json` 管理。
 
 ## 5.2 构建前端
 

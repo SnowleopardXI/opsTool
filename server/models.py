@@ -113,6 +113,8 @@ class AuthUserResponse(BaseModel):
     remote_access_all_sites: bool
     sites: list[str] = Field(default_factory=list)
     remote_access_sites: list[str] = Field(default_factory=list)
+    navigation_all_sites: bool = False
+    navigation_sites: list[str] = Field(default_factory=list)
 
 
 class LoginResponse(AuthUserResponse):
@@ -174,6 +176,7 @@ class GroupCreateRequest(BaseModel):
     all_sites: bool = False
     sites: list[str] = Field(default_factory=list)
     allow_remote_access: bool = False
+    navigation_only: bool = False
 
 
 class GroupUpdateRequest(GroupCreateRequest):
@@ -186,6 +189,7 @@ class GroupResponse(BaseModel):
     all_sites: bool
     sites: list[str] = Field(default_factory=list)
     allow_remote_access: bool
+    navigation_only: bool = False
     user_count: int = 0
     created_at: datetime
     updated_at: datetime

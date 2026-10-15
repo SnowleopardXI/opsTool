@@ -286,10 +286,10 @@ def _visible_combined_configs(
     configs: dict[str, SiteConfig],
     scripts: ScriptsConfig,
 ) -> CombinedConfigsResponse:
-    visible = {site: config for site, config in configs.items() if user.can_access_site(site)}
+    visible = {site: config for site, config in configs.items() if user.can_navigate_site(site)}
     if not user.is_dev:
         visible = {
-            site: public_config(config, include_remote_details=user.can_remote_access(site))
+            site: visible_config(config, user)
             for site, config in visible.items()
         }
         scripts = ScriptsConfig()
@@ -540,7 +540,8 @@ def version() -> dict[str, str]:
 )
 def list_configs(request: Request) -> list[ConfigSummary]:
     user = _request_user(request)
-    return [summary for summary in config_store.list_configs() if user.can_access_site(summary.site)]
+    return [summary if user.can_access_site(summary.site) else summary.model_copy(update={"vm_count": 0, "service_count": 0, "action_count": 0})
+            for summary in config_store.list_configs() if user.can_navigate_site(summary.site)]
 
 
 @app.get(
@@ -589,7 +590,9 @@ def get_config(
     request: Request,
 ) -> SiteConfig:
     _set_audit_target(request, resource_type="config", site=site, file_path=f"configs/sites/{site}.json")
-    user = require_site_access(request, site)
+    user = _request_user(request)
+    if not user.can_navigate_site(site):
+        raise HTTPException(status_code=403, detail="Site access denied.")
     try:
         return visible_config(config_store.load_config(site), user)
     except FileNotFoundError as exc:

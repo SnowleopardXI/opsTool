@@ -1,0 +1,1 @@
+ALTER TABLE maintain_tool_groups ADD COLUMN IF NOT EXISTS navigation_only BOOLEAN NOT NULL DEFAULT FALSE;

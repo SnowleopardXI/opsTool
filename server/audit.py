@@ -66,6 +66,12 @@ class AuditUser:
     remote_access_all_sites: bool
     remote_access_sites: frozenset[str]
 
+    navigation_all_sites: bool = False
+    navigation_sites: frozenset[str] = frozenset()
+
+    def can_navigate_site(self, site: str) -> bool:
+        return self.can_access_site(site) or self.navigation_all_sites or site.casefold() in self.navigation_sites
+
     def can_access_site(self, site: str) -> bool:
         return self.is_dev or self.is_local_admin or self.all_sites or site.casefold() in self.sites
 
@@ -241,6 +247,7 @@ async def initialize() -> None:
                     "001_tables.sql",
                     "002_legacy_schema.sql",
                     "003_indexes.sql",
+                    "006_navigation_permission.sql",
                 )
                 existing_admin = await connection.fetchrow(
                     """
@@ -490,31 +497,45 @@ _AUTH_USER_COLUMNS = """
         SELECT BOOL_OR(groups.all_sites)
         FROM maintain_tool_user_groups AS memberships
         JOIN maintain_tool_groups AS groups ON groups.id = memberships.group_id
-        WHERE memberships.user_id = users.id
+        WHERE memberships.user_id = users.id AND groups.navigation_only = FALSE
     ), FALSE) AS all_sites,
     COALESCE(ARRAY(
         SELECT DISTINCT sites.site_key
         FROM maintain_tool_user_groups AS memberships
         JOIN maintain_tool_groups AS groups ON groups.id = memberships.group_id
         JOIN maintain_tool_group_sites AS sites ON sites.group_id = groups.id
-        WHERE memberships.user_id = users.id
+        WHERE memberships.user_id = users.id AND groups.navigation_only = FALSE
         ORDER BY sites.site_key
     ), ARRAY[]::TEXT[]) AS sites,
     COALESCE((
         SELECT BOOL_OR(groups.all_sites AND groups.allow_remote_access)
         FROM maintain_tool_user_groups AS memberships
         JOIN maintain_tool_groups AS groups ON groups.id = memberships.group_id
-        WHERE memberships.user_id = users.id
+        WHERE memberships.user_id = users.id AND groups.navigation_only = FALSE
     ), FALSE) AS remote_access_all_sites,
     COALESCE(ARRAY(
         SELECT DISTINCT sites.site_key
         FROM maintain_tool_user_groups AS memberships
         JOIN maintain_tool_groups AS groups ON groups.id = memberships.group_id
         JOIN maintain_tool_group_sites AS sites ON sites.group_id = groups.id
-        WHERE memberships.user_id = users.id
+        WHERE memberships.user_id = users.id AND groups.navigation_only = FALSE
           AND groups.allow_remote_access = TRUE
         ORDER BY sites.site_key
-    ), ARRAY[]::TEXT[]) AS remote_access_sites
+    ), ARRAY[]::TEXT[]) AS remote_access_sites,
+    COALESCE((
+        SELECT BOOL_OR(groups.all_sites)
+        FROM maintain_tool_user_groups AS memberships
+        JOIN maintain_tool_groups AS groups ON groups.id = memberships.group_id
+        WHERE memberships.user_id = users.id AND groups.navigation_only = TRUE
+    ), FALSE) AS navigation_all_sites,
+    COALESCE(ARRAY(
+        SELECT DISTINCT sites.site_key
+        FROM maintain_tool_user_groups AS memberships
+        JOIN maintain_tool_groups AS groups ON groups.id = memberships.group_id
+        JOIN maintain_tool_group_sites AS sites ON sites.group_id = groups.id
+        WHERE memberships.user_id = users.id AND groups.navigation_only = TRUE
+        ORDER BY sites.site_key
+    ), ARRAY[]::TEXT[]) AS navigation_sites
 """
 
 
@@ -530,6 +551,8 @@ def _user_from_record(record: asyncpg.Record) -> AuditUser:
         sites=frozenset(str(site).casefold() for site in record["sites"]),
         remote_access_all_sites=bool(record["remote_access_all_sites"]),
         remote_access_sites=frozenset(str(site).casefold() for site in record["remote_access_sites"]),
+        navigation_all_sites=bool(record["navigation_all_sites"]),
+        navigation_sites=frozenset(str(site).casefold() for site in record["navigation_sites"]),
     )
 
 
@@ -944,6 +967,7 @@ _GROUP_COLUMNS = """
     groups.name,
     groups.all_sites,
     groups.allow_remote_access,
+    groups.navigation_only,
     ARRAY(
         SELECT sites.site
         FROM maintain_tool_group_sites AS sites
@@ -967,6 +991,7 @@ def _group_from_record(record: asyncpg.Record) -> dict[str, Any]:
         "all_sites": bool(record["all_sites"]),
         "sites": [str(site) for site in record["sites"]],
         "allow_remote_access": bool(record["allow_remote_access"]),
+        "navigation_only": bool(record["navigation_only"]),
         "user_count": int(record["user_count"]),
         "created_at": record["created_at"],
         "updated_at": record["updated_at"],
@@ -1237,6 +1262,7 @@ async def create_group(
     all_sites: bool,
     sites: list[str],
     allow_remote_access: bool,
+    navigation_only: bool = False,
 ) -> dict[str, Any]:
     normalized_name = name.strip()
     if not normalized_name:
@@ -1252,15 +1278,16 @@ async def create_group(
                         name,
                         name_key,
                         all_sites,
-                        allow_remote_access
+                        allow_remote_access, navigation_only
                     )
-                    VALUES ($1, $2, $3, $4)
+                    VALUES ($1, $2, $3, $4, $5)
                     RETURNING id
                     """,
                     normalized_name,
                     normalized_name.casefold(),
                     all_sites,
-                    allow_remote_access,
+                    allow_remote_access and not navigation_only,
+                    navigation_only,
                 )
                 await _replace_group_sites(connection, int(group_id), normalized_sites)
                 record = await connection.fetchrow(
@@ -1285,6 +1312,7 @@ async def update_group(
     all_sites: bool,
     sites: list[str],
     allow_remote_access: bool,
+    navigation_only: bool = False,
 ) -> Optional[dict[str, Any]]:
     normalized_name = name.strip()
     if not normalized_name:
@@ -1301,6 +1329,7 @@ async def update_group(
                         name_key = $3,
                         all_sites = $4,
                         allow_remote_access = $5,
+                        navigation_only = $6,
                         updated_at = NOW()
                     WHERE id = $1
                     RETURNING id
@@ -1309,7 +1338,8 @@ async def update_group(
                     normalized_name,
                     normalized_name.casefold(),
                     all_sites,
-                    allow_remote_access,
+                    allow_remote_access and not navigation_only,
+                    navigation_only,
                 )
                 if updated_id is None:
                     return None

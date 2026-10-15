@@ -98,6 +98,10 @@ def public_config(config: SiteConfig, include_remote_details: bool = False) -> S
 
 
 def visible_config(config: SiteConfig, user: audit.AuditUser) -> SiteConfig:
+    if not user.can_access_site(config.site):
+        if not user.can_navigate_site(config.site):
+            raise HTTPException(status_code=403, detail="Site access denied.")
+        return SiteConfig(site=config.site, tag=config.tag, link_groups=config.link_groups)
     if user.is_dev:
         return config
     return public_config(config, include_remote_details=user.can_remote_access(config.site))

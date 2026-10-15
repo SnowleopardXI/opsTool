@@ -53,13 +53,13 @@ def inventory_zip(configs: dict[str, SiteConfig]) -> bytes:
     inventory, urls = Workbook(), Workbook()
     inventory.remove(inventory.active)
     urls.remove(urls.active)
-    mapping = _sheet(inventory, "Key映射", ["Site", "VM", "格式", "Key别名", "ZIP文件路径"])
-    url_sheet = _sheet(urls, "Site URLs", ["Site", "分组", "名称", "URL"])
+    mapping = _sheet(inventory, "Key Config", ["Site", "VM", "Format", "Key alias", "ZIP path"])
+    url_sheet = _sheet(urls, "Site URLs", ["Site", "group", "name", "URL"])
     files: dict[tuple[str, str, str], str] = {}
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         for site, config in sorted(configs.items()):
-            sheet = _sheet(inventory, site, ["Site", "VM", "主机", "端口", "用户", "连接协议", "认证方式", "跳板Site", "跳板VM", "OpenSSH Key别名", "PuTTY Key别名", "服务名", "路径", "sudo", "明文密码"])
+            sheet = _sheet(inventory, site, ["Site", "VM", "Host", "Port", "User", "Protocol", "Auth method", "Jump Site", "Jump VM", "OpenSSH Key alias", "PuTTY Key alias", "Service", "Path", "IS sudo", "Password"])
             for vm_name, vm in config.vms.items():
                 aliases = []
                 for field, fmt in (("key", "openssh"), ("putty_key", "putty")):

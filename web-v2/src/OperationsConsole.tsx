@@ -982,7 +982,7 @@ export function OperationsConsole() {
     if (workspace === "tags") return fixedContext("TAG 管理", "工作区：资源分类");
     if (workspace === "keys") return fixedContext("全局配置", "工作区：密钥管理");
     if (workspace === "scripts") return fixedContext("开发配置", "工作区：共享脚本");
-    if (workspace === "users") return fixedContext("系统管理", "工作区：用户与权限");
+    if (workspace === "users") return fixedContext("系统管理", "工作区：Users & Permissions");
     if (workspace === "debug") return fixedContext("连接调试", "工作区：连接调试");
     if (selectedConfig) {
       return resourceContext(selectedConfig, {
@@ -1132,7 +1132,7 @@ export function OperationsConsole() {
         </div>
         <div className="sidebar-system">
           {user.is_dev && <button className={workspace === "tags" ? "active" : ""} type="button" onClick={() => void changeWorkspace("tags")}>TAG 管理</button>}
-          {(user.is_dev || user.is_local_admin) && <button className={workspace === "users" ? "active" : ""} type="button" onClick={() => void changeWorkspace("users")}>用户与权限</button>}
+          {(user.is_dev || user.is_local_admin) && <button className={workspace === "users" ? "active" : ""} type="button" onClick={() => void changeWorkspace("users")}>Users & Permissions</button>}
           {user.is_dev && <button className={workspace === "debug" ? "active" : ""} type="button" onClick={() => void changeWorkspace("debug")}>连接调试</button>}
           {(user.is_local_admin || user.is_dev) && <button className={workspace === "keys" ? "active" : ""} type="button" onClick={() => void changeWorkspace("keys")}>全局密钥</button>}
           {user.is_dev && <button className={workspace === "scripts" ? "active" : ""} type="button" onClick={() => void changeWorkspace("scripts")}>共享脚本</button>}
@@ -1249,7 +1249,7 @@ export function OperationsConsole() {
             />
           )}
           {workspace === "users" && (user.is_dev || user.is_local_admin) && (
-            <Suspense fallback={<div className="panel empty-state">正在加载用户与权限...</div>}>
+            <Suspense fallback={<div className="panel empty-state">正在加载Users & Permissions...</div>}>
               <LazyAccessManagement sites={Object.keys(data.configs)} />
             </Suspense>
           )}
@@ -1500,6 +1500,18 @@ function SiteWorkspace({
     }
   }
 
+  const canOperate = user.is_dev || user.is_local_admin || user.all_sites || user.sites.some((site) => site.toLowerCase() === config.site.toLowerCase());
+  if (!canOperate) return <div className="site-workspace">
+    <div className="page-heading"><div><span className="eyebrow">Navigation</span><h1>{config.site}</h1><p>{config.tag || ""}</p></div>
+      <SiteLinks site={config.site} groups={config.link_groups || []} editable={false} onSave={onSaveLinks} />
+    </div>
+    <section className="panel" style={{ padding: 24 }}>
+      {(config.link_groups || []).map((group, index) => <section className="site-link-group" key={index}><h3>{group.name}</h3>
+        {group.links.map((link, i) => <div className="site-link-row" key={i}>{/^https?:\/\//i.test(link.url) && <a href={link.url} target="_blank" rel="noopener noreferrer">{link.name} ↗</a>}<small>{link.url}</small></div>)}
+      </section>)}
+      {!config.link_groups?.length && <p>暂无常用链接</p>}
+    </section>
+  </div>;
   return (
     <div className="site-workspace">
       <div className="page-heading">

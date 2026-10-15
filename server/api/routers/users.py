@@ -80,6 +80,7 @@ async def create_access_group(payload: GroupCreateRequest, request: Request) -> 
             all_sites=payload.all_sites,
             sites=_canonical_group_sites(payload.all_sites, payload.sites),
             allow_remote_access=payload.allow_remote_access,
+            navigation_only=payload.navigation_only,
         )
     except audit.GroupAlreadyExistsError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -107,6 +108,7 @@ async def update_access_group(
             all_sites=payload.all_sites,
             sites=_canonical_group_sites(payload.all_sites, payload.sites),
             allow_remote_access=payload.allow_remote_access,
+            navigation_only=payload.navigation_only,
         )
     except audit.GroupAlreadyExistsError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

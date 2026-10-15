@@ -31,6 +31,8 @@ export interface AuthUser {
   remote_access_all_sites: boolean;
   sites: string[];
   remote_access_sites: string[];
+  navigation_all_sites?: boolean;
+  navigation_sites?: string[];
 }
 
 export interface AdUserProfile {
@@ -68,6 +70,7 @@ export interface AccessGroup {
   all_sites: boolean;
   sites: string[];
   allow_remote_access: boolean;
+  navigation_only?: boolean;
   user_count: number;
   created_at: string;
   updated_at: string;
@@ -78,6 +81,7 @@ export interface AccessGroupInput {
   all_sites: boolean;
   sites: string[];
   allow_remote_access: boolean;
+  navigation_only?: boolean;
 }
 
 export interface ActionConfig {
