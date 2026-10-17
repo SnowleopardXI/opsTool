@@ -4,6 +4,7 @@ import type { SftpEntry } from "../shared/types";
 import { formatFileSize, versionDate } from "../shared/remoteFileUtils";
 
 interface Props {
+  readOnly?: boolean;
   file: SftpEntry;
   versions: SftpEntry[];
   busy: boolean;
@@ -15,7 +16,7 @@ interface Props {
   onAction: (version: SftpEntry, action: "load" | "diff" | "delete") => void;
 }
 
-export function FileVersionsPanel({ file, versions, busy, status, diff, compareLabel, onClose, onRefresh, onAction }: Props) {
+export function FileVersionsPanel({ readOnly = false, file, versions, busy, status, diff, compareLabel, onClose, onRefresh, onAction }: Props) {
   const titleId = useId();
   const dialogRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -67,7 +68,7 @@ export function FileVersionsPanel({ file, versions, busy, status, diff, compareL
       <div className="button-row">
         <button className="button" disabled={busy} onClick={() => onAction(version, "load")}>加载</button>
         <button className="button" disabled={busy} onClick={() => onAction(version, "diff")}>对比</button>
-        <button className="button danger-text" disabled={busy} onClick={() => onAction(version, "delete")}>删除</button>
+        <button className="button danger-text" disabled={busy || readOnly} onClick={() => onAction(version, "delete")}>删除</button>
       </div>
     </div>)}
     {diff && <pre className="diff-preview" aria-label="版本差异">{diff}</pre>}

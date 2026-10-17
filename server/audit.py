@@ -66,6 +66,7 @@ class AuditUser:
     remote_access_all_sites: bool
     remote_access_sites: frozenset[str]
 
+    read_only: bool = False
     file_access_all_sites: bool = False
     file_access_sites: frozenset[str] = frozenset()
     navigation_all_sites: bool = False
@@ -77,11 +78,18 @@ class AuditUser:
     def can_access_site(self, site: str) -> bool:
         return self.is_dev or self.is_local_admin or self.all_sites or site.casefold() in self.sites
 
+    @property
+    def is_read_only(self) -> bool:
+        return self.read_only and not (self.is_dev or self.is_local_admin)
+
+    def can_execute(self, site: str) -> bool:
+        return self.can_access_site(site) and not self.is_read_only
+
     def can_file_access(self, site: str) -> bool:
         return self.can_access_site(site) and (self.is_dev or self.is_local_admin or self.file_access_all_sites or site.casefold() in self.file_access_sites)
 
     def can_remote_access(self, site: str) -> bool:
-        return self.is_dev or self.is_local_admin or self.remote_access_all_sites or site.casefold() in self.remote_access_sites
+        return not self.is_read_only and (self.is_dev or self.is_local_admin or self.remote_access_all_sites or site.casefold() in self.remote_access_sites)
 
 
 @dataclass
@@ -254,6 +262,7 @@ async def initialize() -> None:
                     "003_indexes.sql",
                     "006_navigation_permission.sql",
                     "007_split_remote_permissions.sql",
+                    "008_read_only_groups.sql",
                 )
                 existing_admin = await connection.fetchrow(
                     """
@@ -500,6 +509,12 @@ _AUTH_USER_COLUMNS = """
     users.is_dev,
     users.is_local_admin,
     COALESCE((
+        SELECT BOOL_OR(groups.read_only)
+        FROM maintain_tool_user_groups AS memberships
+        JOIN maintain_tool_groups AS groups ON groups.id = memberships.group_id
+        WHERE memberships.user_id = users.id
+    ), FALSE) AS read_only,
+    COALESCE((
         SELECT BOOL_OR(groups.all_sites)
         FROM maintain_tool_user_groups AS memberships
         JOIN maintain_tool_groups AS groups ON groups.id = memberships.group_id
@@ -572,6 +587,7 @@ def _user_from_record(record: asyncpg.Record) -> AuditUser:
         sites=frozenset(str(site).casefold() for site in record["sites"]),
         remote_access_all_sites=bool(record["remote_access_all_sites"]),
         remote_access_sites=frozenset(str(site).casefold() for site in record["remote_access_sites"]),
+        read_only=bool(record["read_only"]),
         file_access_all_sites=bool(record["file_access_all_sites"]),
         file_access_sites=frozenset(str(site).casefold() for site in record["file_access_sites"]),
         navigation_all_sites=bool(record["navigation_all_sites"]),
@@ -991,6 +1007,7 @@ _GROUP_COLUMNS = """
     groups.all_sites,
     groups.allow_remote_access,
     groups.allow_file_access,
+    groups.read_only,
     groups.navigation_only,
     ARRAY(
         SELECT sites.site
@@ -1016,6 +1033,7 @@ def _group_from_record(record: asyncpg.Record) -> dict[str, Any]:
         "sites": [str(site) for site in record["sites"]],
         "allow_remote_access": bool(record["allow_remote_access"]),
         "allow_file_access": bool(record["allow_file_access"]),
+        "read_only": bool(record["read_only"]),
         "navigation_only": bool(record["navigation_only"]),
         "user_count": int(record["user_count"]),
         "created_at": record["created_at"],
@@ -1289,6 +1307,7 @@ async def create_group(
     allow_remote_access: bool,
     navigation_only: bool = False,
     allow_file_access: bool = False,
+    read_only: bool = False,
 ) -> dict[str, Any]:
     normalized_name = name.strip()
     if not normalized_name:
@@ -1304,9 +1323,9 @@ async def create_group(
                         name,
                         name_key,
                         all_sites,
-                        allow_remote_access, navigation_only, allow_file_access
+                        allow_remote_access, navigation_only, allow_file_access, read_only
                     )
-                    VALUES ($1, $2, $3, $4, $5, $6)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7)
                     RETURNING id
                     """,
                     normalized_name,
@@ -1315,6 +1334,7 @@ async def create_group(
                     allow_remote_access and not navigation_only,
                     navigation_only,
                     allow_file_access and not navigation_only,
+                    read_only,
                 )
                 await _replace_group_sites(connection, int(group_id), normalized_sites)
                 record = await connection.fetchrow(
@@ -1341,6 +1361,7 @@ async def update_group(
     allow_remote_access: bool,
     navigation_only: bool = False,
     allow_file_access: bool = False,
+    read_only: bool = False,
 ) -> Optional[dict[str, Any]]:
     normalized_name = name.strip()
     if not normalized_name:
@@ -1359,6 +1380,7 @@ async def update_group(
                         allow_remote_access = $5,
                         navigation_only = $6,
                         allow_file_access = $7,
+                        read_only = $8,
                         updated_at = NOW()
                     WHERE id = $1
                     RETURNING id
@@ -1370,6 +1392,7 @@ async def update_group(
                     allow_remote_access and not navigation_only,
                     navigation_only,
                     allow_file_access and not navigation_only,
+                    read_only,
                 )
                 if updated_id is None:
                     return None

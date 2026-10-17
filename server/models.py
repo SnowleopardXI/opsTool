@@ -111,6 +111,7 @@ class AuthUserResponse(BaseModel):
     is_local_admin: bool
     all_sites: bool
     remote_access_all_sites: bool
+    read_only: bool = False
     file_access_all_sites: bool = False
     file_access_sites: list[str] = Field(default_factory=list)
     sites: list[str] = Field(default_factory=list)
@@ -179,6 +180,7 @@ class GroupCreateRequest(BaseModel):
     sites: list[str] = Field(default_factory=list)
     allow_remote_access: bool = False
     allow_file_access: bool = False
+    read_only: bool = False
     navigation_only: bool = False
 
 
@@ -193,6 +195,7 @@ class GroupResponse(BaseModel):
     sites: list[str] = Field(default_factory=list)
     allow_remote_access: bool
     allow_file_access: bool = False
+    read_only: bool = False
     navigation_only: bool = False
     user_count: int = 0
     created_at: datetime

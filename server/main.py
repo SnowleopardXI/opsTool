@@ -35,7 +35,7 @@ from typing import Awaitable, Union
 from typing_extensions import Annotated
 
 from .api.session_auth import session_token, websocket_token_protocol
-from fastapi import FastAPI, HTTPException, Path as ApiPath, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Path as ApiPath, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -47,6 +47,7 @@ from .api.audit_context import (
     set_audit_target as _set_audit_target,
 )
 from .api.dependencies import (
+    enforce_read_only,
     public_config,
     request_user as _request_user,
     require_dev_user,
@@ -379,6 +380,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
+    dependencies=[Depends(enforce_read_only)],
     title="Ops Tool",
     docs_url="/swagger",
     lifespan=lifespan,
@@ -1740,7 +1742,7 @@ async def _authorize_websocket_site(
     remote_access: bool,
 ) -> bool:
     site = target.site or ""
-    allowed = user.can_remote_access(site) if remote_access else user.can_access_site(site)
+    allowed = user.can_remote_access(site) if remote_access else user.can_execute(site)
     if allowed:
         return True
     message = (
@@ -1780,7 +1782,8 @@ async def _run_websocket_with_session_guard(
     async def watch_session() -> None:
         while True:
             await asyncio.sleep(WEBSOCKET_SESSION_CHECK_SECONDS)
-            if await audit.get_session_user(token) is None:
+            current_user = await audit.get_session_user(token)
+            if current_user is None or current_user.is_read_only:
                 return
 
     session_task = asyncio.create_task(watch_session())

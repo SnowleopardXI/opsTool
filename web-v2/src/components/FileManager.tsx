@@ -28,6 +28,7 @@ import { showUiConfirm, showUiPrompt } from "../dialogs";
 import { resourceContext } from "../resourceContext";
 
 interface FileManagerProps {
+  readOnly?: boolean;
   tag: string;
   site: string;
   vm: string;
@@ -55,7 +56,7 @@ function sortedVisibleEntries(entries: SftpEntry[] | undefined) {
   return sortEntries(visibleEntries(entries ?? []), { key: "name", direction: "asc" });
 }
 
-export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, theme, onDirtyChange }: FileManagerProps) {
+export function FileManager({ readOnly = false, tag, site, vm, initialPath, serviceName, useSudo, theme, onDirtyChange }: FileManagerProps) {
   const uploadRef = useRef<HTMLInputElement | null>(null);
   const uploadTargetRef = useRef("");
   const requestSerialRef = useRef(0);
@@ -287,6 +288,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
   }
 
   async function manageVersion(version: SftpEntry, action: "load" | "diff" | "delete") {
+    if (readOnly && action === "delete") return;
     if (busy || !versionFile) return;
     const target = versionFile;
     const serial = requestSerialRef.current;
@@ -361,6 +363,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
   }
 
   async function saveFile() {
+    if (readOnly) return;
     if (!openedPath || !dirty || busy) return;
     const requestSerial = requestSerialRef.current;
     setBusyLabel(`正在保存 ${directoryLabel(openedPath)}...`);
@@ -402,6 +405,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
   }
 
   async function createEntry(kind: "file" | "directory", targetPath = path) {
+    if (readOnly) return;
     if (busy) return;
     setContextMenu(null);
     const name = await showUiPrompt(kind === "directory" ? "新目录名称" : "新文件名称", "", {
@@ -428,6 +432,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
   }
 
   async function renameEntry(entry: SftpEntry) {
+    if (readOnly) return;
     if (busy) return;
     setContextMenu(null);
     const name = await showUiPrompt("新名称", entry.name, { context: fileContext(entry.path) });
@@ -467,6 +472,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
   }
 
   async function removeEntry(entry: SftpEntry) {
+    if (readOnly) return;
     if (busy) return;
     setContextMenu(null);
     if (
@@ -534,6 +540,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
   }
 
   function chooseUpload(targetPath: string) {
+    if (readOnly) return;
     if (busy) return;
     setContextMenu(null);
     uploadTargetRef.current = targetPath;
@@ -541,6 +548,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
   }
 
   async function upload(file: File | undefined, targetPath: string) {
+    if (readOnly) return;
     if (!file || busy) return;
     const requestSerial = requestSerialRef.current;
     setBusyLabel(`正在检查 ${file.name}...`);
@@ -748,14 +756,15 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
               <input type="checkbox" checked={useSudo} disabled readOnly />
               {useSudo ? "sudo 文件操作" : "普通权限文件操作"}
             </label>
-            <button className="button" type="button" onClick={() => void previewDiff()} disabled={!openedPath || !dirty || busy}>
+            <button className="button" type="button" onClick={() => void previewDiff()} disabled={readOnly || !openedPath || !dirty || busy}>
               预览差异
             </button>
-            <button className="button primary" type="button" onClick={() => void saveFile()} disabled={!openedPath || !dirty || busy}>
+            <button className="button primary" type="button" onClick={() => void saveFile()} disabled={readOnly || !openedPath || !dirty || busy}>
               保存
             </button>
           </div>
         </div>
+        {readOnly && <div className="inline-message">只读模式：可以查看和下载文件，不能修改。</div>}
         {message && <div className="inline-message file-manager-message">{message}</div>}
         {serviceName && <div className={useSudo ? "file-permission-note sudo" : "file-permission-note"}>
           当前使用服务 <strong>{serviceName}</strong> 的权限策略：{useSudo ? "浏览、读写、上传下载及删除等文件操作使用 sudo" : "所有文件操作使用 SSH 用户权限"}。
@@ -764,6 +773,7 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
           file={versionFile}
           versions={fileVersions(directoryEntries[parentRemotePath(versionFile.path) || "."] ?? [], versionFile.name)}
           busy={busy}
+          readOnly={readOnly}
           status={busyLabel || message}
           diff={versionDiff}
           compareLabel={openedPath === versionFile.path ? "当前编辑内容" : "服务器当前文件"}
@@ -776,7 +786,8 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
             value={content}
             height="100%"
             theme={theme}
-            editable={Boolean(openedPath) && !busy}
+            editable={Boolean(openedPath) && !busy && !readOnly}
+            readOnly={readOnly}
             basicSetup={{
               lineNumbers: true,
               foldGutter: true,
@@ -815,12 +826,12 @@ export function FileManager({ tag, site, vm, initialPath, serviceName, useSudo, 
           {contextMenu.entry && !contextMenu.entry.is_dir && <button type="button" role="menuitem" onClick={() => void downloadEntry(contextMenu.entry as SftpEntry)}>下载</button>}
           {contextMenu.entry && !contextMenu.entry.is_dir && <button type="button" role="menuitem" onClick={() => void showVersions(contextMenu.entry as SftpEntry)}>版本管理</button>}
           <button type="button" role="menuitem" onClick={() => void loadDirectory(contextTargetPath, { activate: contextTargetPath === path })}>刷新</button>
-          {(contextMenu.entry?.is_dir || !contextMenu.entry) && <button type="button" role="menuitem" onClick={() => void createEntry("directory", contextTargetPath)}>新建目录</button>}
-          {(contextMenu.entry?.is_dir || !contextMenu.entry) && <button type="button" role="menuitem" onClick={() => void createEntry("file", contextTargetPath)}>新建文件</button>}
-          {(contextMenu.entry?.is_dir || !contextMenu.entry) && <button type="button" role="menuitem" onClick={() => chooseUpload(contextTargetPath)}>上传文件</button>}
+          {(contextMenu.entry?.is_dir || !contextMenu.entry) && <button disabled={readOnly} type="button" role="menuitem" onClick={() => void createEntry("directory", contextTargetPath)}>新建目录</button>}
+          {(contextMenu.entry?.is_dir || !contextMenu.entry) && <button disabled={readOnly} type="button" role="menuitem" onClick={() => void createEntry("file", contextTargetPath)}>新建文件</button>}
+          {(contextMenu.entry?.is_dir || !contextMenu.entry) && <button disabled={readOnly} type="button" role="menuitem" onClick={() => chooseUpload(contextTargetPath)}>上传文件</button>}
           {contextMenu.entry && <div className="file-context-separator" />}
-          {contextMenu.entry && <button type="button" role="menuitem" onClick={() => void renameEntry(contextMenu.entry as SftpEntry)}>重命名</button>}
-          {contextMenu.entry && <button className="danger-text" type="button" role="menuitem" onClick={() => void removeEntry(contextMenu.entry as SftpEntry)}>删除</button>}
+          {contextMenu.entry && <button disabled={readOnly} type="button" role="menuitem" onClick={() => void renameEntry(contextMenu.entry as SftpEntry)}>重命名</button>}
+          {contextMenu.entry && <button disabled={readOnly} className="danger-text" type="button" role="menuitem" onClick={() => void removeEntry(contextMenu.entry as SftpEntry)}>删除</button>}
         </div>
       )}
 

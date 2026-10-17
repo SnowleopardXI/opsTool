@@ -106,6 +106,10 @@ class _Connection(SQLitePool):
         # PostgreSQL legacy upgrades apply only to existing PostgreSQL databases.
         if filename in {'002_legacy_schema.sql', '004_legacy_group_backfill.sql'}:
             return
+        if filename == '008_read_only_groups.sql':
+            columns = await self.fetch('PRAGMA table_info(maintain_tool_groups)')
+            if any(column['name'] == 'read_only' for column in columns):
+                return
         if filename == '007_split_remote_permissions.sql':
             columns = await self.fetch('PRAGMA table_info(maintain_tool_groups)')
             if any(column['name'] == 'allow_file_access' for column in columns):

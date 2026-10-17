@@ -1,0 +1,1 @@
+ALTER TABLE maintain_tool_groups ADD COLUMN read_only BOOLEAN NOT NULL DEFAULT FALSE;

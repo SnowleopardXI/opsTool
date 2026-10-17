@@ -248,8 +248,8 @@ function errorMessage(error: unknown) {
 function canRemoteAccess(user: AuthUser, site: string) {
   return (
     user.is_dev || user.is_local_admin ||
-    user.remote_access_all_sites ||
-    user.remote_access_sites.some((allowed) => allowed.toLocaleLowerCase() === site.toLocaleLowerCase())
+    !user.read_only && (user.remote_access_all_sites ||
+    user.remote_access_sites.some((allowed) => allowed.toLocaleLowerCase() === site.toLocaleLowerCase()))
   );
 }
 
@@ -569,6 +569,7 @@ export function OperationsConsole() {
   }
 
   async function checkSite(site: string) {
+    if (user?.read_only) return;
     setChecking(site);
     setError("");
     try {
@@ -583,6 +584,7 @@ export function OperationsConsole() {
   }
 
   async function checkVm(site: string, vm: string) {
+    if (user?.read_only) return;
     const key = vmKey(site, vm);
     setChecking(key);
     setError("");
@@ -598,6 +600,7 @@ export function OperationsConsole() {
   }
 
   async function checkVms(site: string, vms: string[]) {
+    if (user?.read_only) return;
     if (vms.length === 0) return;
     setChecking(`batch:${site}`);
     setError("");
@@ -1174,6 +1177,7 @@ export function OperationsConsole() {
         <div className={`workspace-content${workspace === "vm" && vmTab === "files" ? " files-workspace" : ""}`}>
           {workspace === "dashboard" && (
             <Dashboard
+              readOnly={Boolean(user.read_only)}
               rows={filteredRows}
               allRows={vmRows}
               search={search}
@@ -1531,10 +1535,10 @@ function SiteWorkspace({
         </div>
         <div className="button-row">
           <SiteLinks site={config.site} groups={config.link_groups || []} editable={user.is_dev} onSave={onSaveLinks} />
-          <button className="button" type="button" disabled={checkingSite} onClick={() => void onCheckAll()}>
+          <button className="button" type="button" disabled={user.read_only || checkingSite} onClick={() => void onCheckAll()}>
             {checking === config.site ? "全部检查中..." : "检查全部 VM"}
           </button>
-          <button className="button primary-soft" type="button" disabled={checkingSite || selectedVms.length === 0} onClick={() => void onCheckSelected(selectedVms)}>
+          <button className="button primary-soft" type="button" disabled={user.read_only || checkingSite || selectedVms.length === 0} onClick={() => void onCheckSelected(selectedVms)}>
             {checking === `batch:${config.site}` ? "批量检查中..." : `检查已选 (${selectedVms.length})`}
           </button>
           {user.is_dev && <button className="button primary" type="button" disabled={saving || checkingSite} onClick={() => setVmEditor({ originalName: null, draft: createVmEditorDraft(), error: "" })}>新建 VM</button>}
@@ -1642,6 +1646,7 @@ function SiteWorkspace({
 }
 
 interface DashboardProps {
+  readOnly: boolean;
   rows: VmRow[];
   allRows: VmRow[];
   search: string;
@@ -1653,7 +1658,7 @@ interface DashboardProps {
   onCheckSite: (site: string) => Promise<void>;
 }
 
-function Dashboard({ rows, allRows, search, statusFilter, checking, onSearch, onStatusFilter, onOpenVm, onCheckSite }: DashboardProps) {
+function Dashboard({ readOnly, rows, allRows, search, statusFilter, checking, onSearch, onStatusFilter, onOpenVm, onCheckSite }: DashboardProps) {
   const siteCount = new Set(allRows.map((row) => row.site)).size;
   const serviceCount = allRows.reduce((total, row) => total + Object.keys(row.vm.services).length, 0);
   const healthy = allRows.filter((row) => row.status === "healthy").length;
@@ -1689,7 +1694,7 @@ function Dashboard({ rows, allRows, search, statusFilter, checking, onSearch, on
                   <td><span className={`status-pill ${row.status}`} title={row.statusTitle}><i className={`status-dot ${row.status}`} />{statusText[row.status]}</span></td>
                   <td>{Object.keys(row.vm.services).length}</td>
                   <td>{row.vm.user || "—"}</td>
-                  <td><div className="row-actions"><button className="button table-action-button" type="button" onClick={() => onOpenVm(row.site, row.name)}>详情</button><button className="button table-action-button" type="button" onClick={() => onOpenVm(row.site, row.name, "services")}>服务</button><button className="button table-action-button" type="button" onClick={() => void onCheckSite(row.site)} disabled={checking === row.site}>检查分组</button></div></td>
+                  <td><div className="row-actions"><button className="button table-action-button" type="button" onClick={() => onOpenVm(row.site, row.name)}>详情</button><button className="button table-action-button" type="button" onClick={() => onOpenVm(row.site, row.name, "services")}>服务</button><button className="button table-action-button" type="button" onClick={() => void onCheckSite(row.site)} disabled={readOnly || checking === row.site}>检查分组</button></div></td>
                 </tr>
               ))}
             </tbody>
@@ -1970,7 +1975,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
   }
 
   function requestActionRun() {
-    if (!selectedAction || effectiveAction === undefined || actionLaunching) return;
+    if (user.read_only || !selectedAction || effectiveAction === undefined || actionLaunching) return;
     const consoleKey = `action:${actionValueKey}`;
     if (isLoadedConsoleSessionActive(consoleKey)) {
       setActionNotice("该动作已经在终端工作区中准备或执行，请先查看现有虚拟标签。");
@@ -1981,7 +1986,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
   }
 
   async function runSelectedAction() {
-    if (!selectedAction || effectiveAction === undefined || actionLaunching) return;
+    if (user.read_only || !selectedAction || effectiveAction === undefined || actionLaunching) return;
     setActionConfirmOpen(false);
     const consoleKey = `action:${actionValueKey}`;
     if (isLoadedConsoleSessionActive(consoleKey)) {
@@ -2074,7 +2079,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
           <div><span className="eyebrow">{config.site}{config.tag ? ` · ${config.tag}` : ""}</span><div className="title-line"><h1>{vmName}</h1><span className={`status-pill ${summary.status}`} title={summary.title}><i className={`status-dot ${summary.status}`} />{statusText[summary.status]}</span></div><p>{vm.ip || "无远程详情权限"}{vm.user ? ` · ${vm.user}@SSH:${vm.port}` : ""}</p></div>
         </div>
         <div className="button-row">
-          <button className="button" type="button" onClick={onCheck} disabled={checking}>{checking ? "检查中..." : "运行健康检查"}</button>
+          <button className="button" type="button" onClick={onCheck} disabled={user.read_only || checking}>{checking ? "检查中..." : "运行健康检查"}</button>
         </div>
       </section>
       <div className="tabs vm-tabs" role="tablist">
@@ -2155,7 +2160,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
                   <span>›_</span>
                   <div><strong>外部终端工作区</strong><small>动作输出将在独立浏览器标签页中打开，并作为一个虚拟终端标签保留。</small></div>
                 </div>
-                <button className="button primary action-run-button" type="button" onClick={requestActionRun} disabled={actionLaunching}>
+                <button className="button primary action-run-button" type="button" onClick={requestActionRun} disabled={user.read_only || actionLaunching}>
                   {actionLaunching ? "正在准备..." : "在终端标签页执行"}
                 </button>
               </div>
@@ -2190,6 +2195,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
             vm={vmName}
             initialPath={defaultFilePath}
             serviceName={shellTarget === "vm" ? undefined : shellTarget}
+            readOnly={Boolean(user.read_only)}
             useSudo={Boolean(fileService?.use_sudo)}
             theme={theme}
             onDirtyChange={onEditorDirty}

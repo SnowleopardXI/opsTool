@@ -29,6 +29,7 @@ export interface AuthUser {
   is_local_admin: boolean;
   all_sites: boolean;
   remote_access_all_sites: boolean;
+  read_only?: boolean;
   file_access_all_sites?: boolean;
   file_access_sites?: string[];
   sites: string[];
@@ -73,6 +74,7 @@ export interface AccessGroup {
   sites: string[];
   allow_remote_access: boolean;
   allow_file_access: boolean;
+  read_only: boolean;
   navigation_only?: boolean;
   user_count: number;
   created_at: string;
@@ -85,6 +87,7 @@ export interface AccessGroupInput {
   sites: string[];
   allow_remote_access: boolean;
   allow_file_access: boolean;
+  read_only: boolean;
   navigation_only?: boolean;
 }
 

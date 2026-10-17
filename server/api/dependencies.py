@@ -1,6 +1,7 @@
 """Shared authentication, authorization, and config-view dependencies."""
 
 from fastapi import HTTPException, Request
+from starlette.requests import HTTPConnection
 
 from .. import audit
 from ..models import ActionConfig, HealthCheckConfig, ServiceConfig, SiteConfig, VMConfig
@@ -112,3 +113,23 @@ def visible_config(config: SiteConfig, user: audit.AuditUser) -> SiteConfig:
     if user.is_dev:
         return config
     return public_config(config, include_remote_details=user.can_remote_access(config.site) or user.can_file_access(config.site))
+
+# POST endpoints that only inspect remote content or release the caller's resources.
+READ_ONLY_POST_PATHS = frozenset({
+    "/api/auth/logout", "/api/sftp/list", "/api/sftp/download",
+    "/api/sftp/disconnect", "/api/remote-file/read", "/api/remote-file/diff",
+    "/api/remote-file/diff-content", "/api/connections/ssh/close-all",
+    "/api/connections/sftp/close-all",
+})
+
+async def enforce_read_only(request: HTTPConnection) -> None:
+    if request.scope["type"] != "http":
+        return
+    user = getattr(request.state, "audit_user", None)
+    if not isinstance(user, audit.AuditUser) or not user.is_read_only:
+        return
+    if request.method in {"GET", "HEAD", "OPTIONS"}:
+        return
+    if request.method == "POST" and request.url.path in READ_ONLY_POST_PATHS:
+        return
+    raise HTTPException(status_code=403, detail="Read-only access: changes and execution are disabled.")
