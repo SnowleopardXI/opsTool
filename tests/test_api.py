@@ -158,7 +158,7 @@ class ApiDependencyTests(unittest.TestCase):
             "query_string": b"",
         })
         user = make_user(id=7)
-        with patch("server.api.routers.files.require_remote_access", return_value=user):
+        with patch("server.api.routers.files.require_file_access", return_value=user):
             owner = files._sftp_pool_owner(request, "lab")
         self.assertTrue(owner.startswith("user:7:"))
         self.assertNotIn("test-token", owner)

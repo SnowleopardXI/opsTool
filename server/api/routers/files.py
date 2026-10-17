@@ -48,7 +48,7 @@ from ...sftp import (
 )
 from ...sftp_pool import close_sftp_pool_target
 from ..audit_context import set_audit_target
-from ..dependencies import require_remote_access
+from ..dependencies import require_file_access
 from ..tags import FILES
 
 
@@ -98,7 +98,7 @@ def _file_sudo(site: str, vm: str, service: Union[str, None], legacy: bool = Fal
 
 
 def _sftp_pool_owner(request: Request, site: str) -> str:
-    user = require_remote_access(request, site)
+    user = require_file_access(request, site)
     token = (session_token(request) or "")
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
     return f"user:{user.id}:{token_hash}"

@@ -1744,7 +1744,7 @@ async def _authorize_websocket_site(
     if allowed:
         return True
     message = (
-        f"File browsing and standalone SSH are not enabled for site '{site}'."
+        f"SSH are not enabled for site '{site}'."
         if remote_access
         else f"You do not have access to site '{site}'."
     )

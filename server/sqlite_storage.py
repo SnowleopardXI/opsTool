@@ -106,6 +106,10 @@ class _Connection(SQLitePool):
         # PostgreSQL legacy upgrades apply only to existing PostgreSQL databases.
         if filename in {'002_legacy_schema.sql', '004_legacy_group_backfill.sql'}:
             return
+        if filename == '007_split_remote_permissions.sql':
+            columns = await self.fetch('PRAGMA table_info(maintain_tool_groups)')
+            if any(column['name'] == 'allow_file_access' for column in columns):
+                return
         if filename == '006_navigation_permission.sql':
             columns = await self.fetch('PRAGMA table_info(maintain_tool_groups)')
             if any(column['name'] == 'navigation_only' for column in columns):
@@ -164,7 +168,7 @@ class _Connection(SQLitePool):
             for row in rows:
                 record = dict(row)
                 for key, value in record.items():
-                    if value is not None and key in {'sites', 'remote_access_sites', 'navigation_sites', 'group_ids', 'variable_names'}:
+                    if value is not None and key in {'sites', 'remote_access_sites', 'file_access_sites', 'navigation_sites', 'group_ids', 'variable_names'}:
                         record[key] = json.loads(value)
                     elif value is not None and key.endswith('_at'):
                         record[key] = datetime.fromisoformat(value)

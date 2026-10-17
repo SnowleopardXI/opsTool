@@ -46,7 +46,7 @@ export function AccessManagement({ sites }: AccessManagementProps) {
     name: "",
     all_sites: false,
     sites: [],
-    allow_remote_access: false,
+    allow_remote_access: false, allow_file_access: false,
     navigation_only: false,
   });
   const [newUser, setNewUser] = useState({ dc: "", name: "", isDev: false, groupIds: [] as number[] });
@@ -160,7 +160,7 @@ export function AccessManagement({ sites }: AccessManagementProps) {
         sites: newGroup.all_sites ? [] : newGroup.sites,
       });
       setGroups((current) => [...current, created]);
-      setNewGroup({ name: "", all_sites: false, sites: [], allow_remote_access: false, navigation_only: false });
+      setNewGroup({ name: "", all_sites: false, sites: [], allow_remote_access: false, allow_file_access: false, navigation_only: false });
       setMessage("Permission group created.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
@@ -176,6 +176,7 @@ export function AccessManagement({ sites }: AccessManagementProps) {
         all_sites: group.all_sites,
         sites: group.all_sites ? [] : group.sites,
         allow_remote_access: group.allow_remote_access,
+        allow_file_access: group.allow_file_access,
         navigation_only: group.navigation_only ?? false,
       }));
       setMessage(`Permission group ${group.name} saved.`);
@@ -282,9 +283,10 @@ export function AccessManagement({ sites }: AccessManagementProps) {
             <div className="panel-heading"><div><h3>New Permission Group</h3><p>Navigation grants read-only site links. Operations grants VM access. Grants from multiple groups are combined.</p></div></div>
             <div className="form-grid four-columns">
               <label>Group Name<input value={newGroup.name} onChange={(event) => setNewGroup({ ...newGroup, name: event.target.value })} /></label>
-              <label>Access mode<select value={newGroup.navigation_only ? "navigation" : "operations"} onChange={(event) => setNewGroup({ ...newGroup, navigation_only: event.target.value === "navigation", allow_remote_access: event.target.value === "navigation" ? false : newGroup.allow_remote_access })}><option value="operations">Operations</option><option value="navigation">Navigation</option></select></label>
+              <label>Access mode<select value={newGroup.navigation_only ? "navigation" : "operations"} onChange={(event) => setNewGroup({ ...newGroup, navigation_only: event.target.value === "navigation", allow_file_access: event.target.value === "navigation" ? false : newGroup.allow_file_access, allow_remote_access: event.target.value === "navigation" ? false : newGroup.allow_remote_access })}><option value="operations">Operations</option><option value="navigation">Navigation</option></select></label>
               <label className="checkbox-control form-checkbox"><input type="checkbox" checked={newGroup.all_sites} onChange={(event) => setNewGroup({ ...newGroup, all_sites: event.target.checked })} />All Sites</label>
-              <label className="checkbox-control form-checkbox"><input type="checkbox" checked={newGroup.allow_remote_access} disabled={newGroup.navigation_only} onChange={(event) => setNewGroup({ ...newGroup, allow_remote_access: event.target.checked })} />Files & SSH</label>
+              <label className="checkbox-control form-checkbox"><input type="checkbox" checked={newGroup.allow_remote_access} disabled={newGroup.navigation_only} onChange={(event) => setNewGroup({ ...newGroup, allow_remote_access: event.target.checked })} />SSH</label>
+              <label className="checkbox-control form-checkbox"><input type="checkbox" checked={newGroup.allow_file_access} disabled={newGroup.navigation_only} onChange={(event) => setNewGroup({ ...newGroup, allow_file_access: event.target.checked })} />文件管理</label>
               <div className="form-actions"><button className="button primary" type="button" onClick={() => void addGroup()} disabled={!newGroup.name.trim() || (!newGroup.all_sites && newGroup.sites.length === 0)}>Create Permission Group</button></div>
             </div>
             {!newGroup.all_sites && <div className="permission-picker">{sites.map((site) => <label className="checkbox-control" key={site}><input type="checkbox" checked={newGroup.sites.includes(site)} onChange={(event) => setNewGroup({ ...newGroup, sites: toggle(newGroup.sites, site, event.target.checked) })} />{site}</label>)}</div>}
@@ -292,7 +294,7 @@ export function AccessManagement({ sites }: AccessManagementProps) {
           <section className="panel">
             <div className="table-wrap">
               <table>
-                <thead><tr><th>Permission Groups</th><th>User Count</th><th>Site access</th><th>Access mode</th><th>Remote access</th><th>Actions</th></tr></thead>
+                <thead><tr><th>Permission Groups</th><th>User Count</th><th>Site access</th><th>Access mode</th><th>SSH</th><th>文件管理</th><th>Actions</th></tr></thead>
                 <tbody>
                   {groups.map((group) => (
                     <tr key={group.id}>
@@ -302,8 +304,9 @@ export function AccessManagement({ sites }: AccessManagementProps) {
                         <label className="checkbox-control"><input type="checkbox" checked={group.all_sites} disabled={busy === group.id} onChange={(event) => patchGroup(group.id, { all_sites: event.target.checked })} />All Sites</label>
                         {!group.all_sites && <div className="permission-picker table-picker">{sites.map((site) => <label className="checkbox-control" key={site}><input type="checkbox" checked={group.sites.includes(site)} disabled={busy === group.id} onChange={(event) => patchGroup(group.id, { sites: toggle(group.sites, site, event.target.checked) })} />{site}</label>)}</div>}
                       </td>
-                      <td><select aria-label={`Access mode for ${group.name}`} disabled={busy === group.id} value={group.navigation_only ? "navigation" : "operations"} onChange={(event) => patchGroup(group.id, { navigation_only: event.target.value === "navigation", allow_remote_access: event.target.value === "navigation" ? false : group.allow_remote_access })}><option value="operations">Operations</option><option value="navigation">Navigation</option></select></td>
-                      <td><label className="checkbox-control"><input type="checkbox" checked={group.allow_remote_access} disabled={busy === group.id || group.navigation_only} onChange={(event) => patchGroup(group.id, { allow_remote_access: event.target.checked })} />Files & SSH</label></td>
+                      <td><select aria-label={`Access mode for ${group.name}`} disabled={busy === group.id} value={group.navigation_only ? "navigation" : "operations"} onChange={(event) => patchGroup(group.id, { navigation_only: event.target.value === "navigation", allow_file_access: event.target.value === "navigation" ? false : group.allow_file_access, allow_remote_access: event.target.value === "navigation" ? false : group.allow_remote_access })}><option value="operations">Operations</option><option value="navigation">Navigation</option></select></td>
+                      <td><label className="checkbox-control"><input type="checkbox" checked={group.allow_remote_access} disabled={busy === group.id || group.navigation_only} onChange={(event) => patchGroup(group.id, { allow_remote_access: event.target.checked })} />SSH</label></td>
+                      <td><label className="checkbox-control"><input type="checkbox" checked={group.allow_file_access} disabled={busy === group.id || group.navigation_only} onChange={(event) => patchGroup(group.id, { allow_file_access: event.target.checked })} />文件管理</label></td>
                       <td><div className="row-actions"><button className="text-button" type="button" disabled={busy === group.id} onClick={() => void saveGroup(group)}>Save</button><button className="text-button danger-text" type="button" disabled={busy === group.id} onClick={() => void removeGroup(group)}>Delete</button></div></td>
                     </tr>
                   ))}

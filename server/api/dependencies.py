@@ -32,8 +32,15 @@ def require_remote_access(request: Request, site: str) -> audit.AuditUser:
     if not user.can_remote_access(site):
         raise HTTPException(
             status_code=403,
-            detail=f"File browsing and standalone SSH are not enabled for site '{site}'.",
+            detail=f"SSH are not enabled for site '{site}'.",
         )
+    return user
+
+
+def require_file_access(request: Request, site: str) -> audit.AuditUser:
+    user = require_site_access(request, site)
+    if not user.can_file_access(site):
+        raise HTTPException(status_code=403, detail=f"File management is not enabled for site '{site}'.")
     return user
 
 
@@ -104,4 +111,4 @@ def visible_config(config: SiteConfig, user: audit.AuditUser) -> SiteConfig:
         return SiteConfig(site=config.site, tag=config.tag, link_groups=config.link_groups)
     if user.is_dev:
         return config
-    return public_config(config, include_remote_details=user.can_remote_access(config.site))
+    return public_config(config, include_remote_details=user.can_remote_access(config.site) or user.can_file_access(config.site))

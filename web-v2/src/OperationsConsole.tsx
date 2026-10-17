@@ -498,6 +498,7 @@ export function OperationsConsole() {
 
   const selectedConfig = selection.site ? data.configs[selection.site] : undefined;
   const selectedVm = selection.vm ? selectedConfig?.vms[selection.vm] : undefined;
+  const selectedFileAccess = Boolean(user && selectedConfig && (user.is_dev || user.is_local_admin || user.file_access_all_sites || user.file_access_sites?.some((site) => site.toLocaleLowerCase() === selectedConfig.site.toLocaleLowerCase())));
   const selectedRemoteAccess = Boolean(user && selectedConfig && canRemoteAccess(user, selectedConfig.site));
   const siteTags = useMemo(
     () => Object.fromEntries(Object.values(data.configs).map((config) => [config.site, config.tag])),
@@ -876,6 +877,7 @@ export function OperationsConsole() {
         ...current,
         sites: renameSiteInList(current.sites, site, renamed.site),
         remote_access_sites: renameSiteInList(current.remote_access_sites, site, renamed.site),
+        file_access_sites: renameSiteInList(current.file_access_sites ?? [], site, renamed.site),
       } : current);
       setHealthByVm((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(`${site}/`))));
       setHealthByService((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(`${site}/`))));
@@ -1228,6 +1230,7 @@ export function OperationsConsole() {
               healthByService={healthByService}
               checking={checking === vmKey(selectedConfig.site, selection.vm as string)}
               canRemote={selectedRemoteAccess}
+              canFiles={selectedFileAccess}
               selectedAction={selectedAction}
               serviceFilter={serviceFilter}
               actionValues={actionValues}
@@ -1707,6 +1710,7 @@ interface VmWorkspaceProps {
   healthByService: Record<string, ServiceHealthDisplay>;
   checking: boolean;
   canRemote: boolean;
+  canFiles: boolean;
   selectedAction: Required<Pick<Selection, "site" | "vm" | "service" | "action">> | null;
   serviceFilter: string;
   actionValues: Record<string, Record<string, string>>;
@@ -1745,7 +1749,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
   const [actionNotice, setActionNotice] = useState("");
   const [serviceEditor, setServiceEditor] = useState<ServiceEditorSession | null>(null);
   const {
-    user, config, vmName, vm, tab, healthByVm, healthByService, checking, canRemote, selectedAction,
+    user, config, vmName, vm, tab, healthByVm, healthByService, checking, canRemote, canFiles, selectedAction,
     serviceFilter, actionValues, scripts, shellTarget, saving, onTab, onCheck, onSelectAction, onServiceFilter,
     onActionValue, onShellTarget,
     onSaveConfig, onSaveAction, onCreateAction, onRenameAction, onDeleteAction,
@@ -2077,7 +2081,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
         <button className={tab === "overview" ? "active" : ""} type="button" onClick={() => onTab("overview")}>概览</button>
         <button className={tab === "services" ? "active" : ""} type="button" onClick={() => onTab("services")}>服务与动作</button>
         {canRemote && <button className={tab === "shell" ? "active" : ""} type="button" onClick={() => onTab("shell")}>Shell</button>}
-        {canRemote && <button className={tab === "files" ? "active" : ""} type="button" onClick={() => onTab("files")}>文件</button>}
+        {canFiles && <button className={tab === "files" ? "active" : ""} type="button" onClick={() => onTab("files")}>文件</button>}
         {(user.is_local_admin || user.is_dev) && <button className={tab === "config" ? "active" : ""} type="button" onClick={() => onTab("config")}>配置</button>}
       </div>
 
@@ -2178,7 +2182,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
           </div>
         </section>
       )}
-      {tab === "files" && canRemote && (
+      {tab === "files" && canFiles && (
         <Suspense fallback={<div className="panel empty-state">正在加载文件管理器...</div>}>
           <LazyFileManager
             tag={config.tag}

@@ -111,6 +111,8 @@ class AuthUserResponse(BaseModel):
     is_local_admin: bool
     all_sites: bool
     remote_access_all_sites: bool
+    file_access_all_sites: bool = False
+    file_access_sites: list[str] = Field(default_factory=list)
     sites: list[str] = Field(default_factory=list)
     remote_access_sites: list[str] = Field(default_factory=list)
     navigation_all_sites: bool = False
@@ -176,6 +178,7 @@ class GroupCreateRequest(BaseModel):
     all_sites: bool = False
     sites: list[str] = Field(default_factory=list)
     allow_remote_access: bool = False
+    allow_file_access: bool = False
     navigation_only: bool = False
 
 
@@ -189,6 +192,7 @@ class GroupResponse(BaseModel):
     all_sites: bool
     sites: list[str] = Field(default_factory=list)
     allow_remote_access: bool
+    allow_file_access: bool = False
     navigation_only: bool = False
     user_count: int = 0
     created_at: datetime
@@ -340,10 +344,10 @@ class SiteLinksUpdateRequest(BaseModel):
 
 
 class SiteConfig(BaseModel):
-    link_groups: list[SiteLinkGroup] = Field(default_factory=list, max_length=100)
     site: str
     tag: str = Field(default="", max_length=100)
     vms: Dict[str, VMConfig] = Field(default_factory=dict)
+    link_groups: list[SiteLinkGroup] = Field(default_factory=list, max_length=100)
 
     @field_validator("tag")
     @classmethod

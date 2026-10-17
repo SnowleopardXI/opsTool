@@ -80,6 +80,7 @@ async def create_access_group(payload: GroupCreateRequest, request: Request) -> 
             all_sites=payload.all_sites,
             sites=_canonical_group_sites(payload.all_sites, payload.sites),
             allow_remote_access=payload.allow_remote_access,
+            allow_file_access=payload.allow_file_access,
             navigation_only=payload.navigation_only,
         )
     except audit.GroupAlreadyExistsError as exc:
@@ -108,6 +109,7 @@ async def update_access_group(
             all_sites=payload.all_sites,
             sites=_canonical_group_sites(payload.all_sites, payload.sites),
             allow_remote_access=payload.allow_remote_access,
+            allow_file_access=payload.allow_file_access,
             navigation_only=payload.navigation_only,
         )
     except audit.GroupAlreadyExistsError as exc:

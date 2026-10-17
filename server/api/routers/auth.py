@@ -26,6 +26,8 @@ def _auth_user_response(user: audit.AuditUser) -> AuthUserResponse:
         is_local_admin=user.is_local_admin,
         all_sites=user.all_sites,
         remote_access_all_sites=user.remote_access_all_sites,
+        file_access_all_sites=user.file_access_all_sites,
+        file_access_sites=sorted(user.file_access_sites),
         sites=sorted(user.sites),
         navigation_all_sites=user.navigation_all_sites,
         navigation_sites=sorted(user.navigation_sites),
