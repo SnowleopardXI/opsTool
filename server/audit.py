@@ -71,6 +71,23 @@ class AuditUser:
     file_access_sites: frozenset[str] = frozenset()
     navigation_all_sites: bool = False
     navigation_sites: frozenset[str] = frozenset()
+    oss_access_all_sites: bool = False
+    oss_access_sites: frozenset[str] = frozenset()
+    oss_read_only_all_sites: bool = False
+    oss_read_only_sites: frozenset[str] = frozenset()
+
+    def can_oss_access(self, site: str) -> bool:
+        return self.can_access_site(site) and (
+            self.is_dev or self.is_local_admin or self.oss_access_all_sites
+            or site.casefold() in self.oss_access_sites
+        )
+
+    def can_oss_write(self, site: str) -> bool:
+        if self.is_dev or self.is_local_admin:
+            return True
+        return (self.can_oss_access(site) and not self.is_read_only
+                and not self.oss_read_only_all_sites
+                and site.casefold() not in self.oss_read_only_sites)
 
     def can_navigate_site(self, site: str) -> bool:
         return self.can_access_site(site) or self.navigation_all_sites or site.casefold() in self.navigation_sites
@@ -263,6 +280,7 @@ async def initialize() -> None:
                     "006_navigation_permission.sql",
                     "007_split_remote_permissions.sql",
                     "008_read_only_groups.sql",
+                    "009_oss_permissions.sql",
                 )
                 existing_admin = await connection.fetchrow(
                     """
@@ -509,6 +527,36 @@ _AUTH_USER_COLUMNS = """
     users.is_dev,
     users.is_local_admin,
     COALESCE((
+        SELECT BOOL_OR(groups.all_sites AND groups.allow_oss_access)
+        FROM maintain_tool_user_groups AS memberships
+        JOIN maintain_tool_groups AS groups ON groups.id = memberships.group_id
+        WHERE memberships.user_id = users.id AND groups.navigation_only = FALSE
+    ), FALSE) AS oss_access_all_sites,
+    COALESCE(ARRAY(
+        SELECT DISTINCT sites.site_key
+        FROM maintain_tool_user_groups AS memberships
+        JOIN maintain_tool_groups AS groups ON groups.id = memberships.group_id
+        JOIN maintain_tool_group_sites AS sites ON sites.group_id = groups.id
+        WHERE memberships.user_id = users.id AND groups.navigation_only = FALSE
+          AND groups.allow_oss_access = TRUE
+        ORDER BY sites.site_key
+    ), ARRAY[]::TEXT[]) AS oss_access_sites,
+    COALESCE((
+        SELECT BOOL_OR(groups.all_sites AND groups.allow_oss_access AND groups.oss_read_only)
+        FROM maintain_tool_user_groups AS memberships
+        JOIN maintain_tool_groups AS groups ON groups.id = memberships.group_id
+        WHERE memberships.user_id = users.id AND groups.navigation_only = FALSE
+    ), FALSE) AS oss_read_only_all_sites,
+    COALESCE(ARRAY(
+        SELECT DISTINCT sites.site_key
+        FROM maintain_tool_user_groups AS memberships
+        JOIN maintain_tool_groups AS groups ON groups.id = memberships.group_id
+        JOIN maintain_tool_group_sites AS sites ON sites.group_id = groups.id
+        WHERE memberships.user_id = users.id AND groups.navigation_only = FALSE
+          AND groups.allow_oss_access = TRUE AND groups.oss_read_only = TRUE
+        ORDER BY sites.site_key
+    ), ARRAY[]::TEXT[]) AS oss_read_only_sites,
+    COALESCE((
         SELECT BOOL_OR(groups.read_only)
         FROM maintain_tool_user_groups AS memberships
         JOIN maintain_tool_groups AS groups ON groups.id = memberships.group_id
@@ -592,6 +640,10 @@ def _user_from_record(record: asyncpg.Record) -> AuditUser:
         file_access_sites=frozenset(str(site).casefold() for site in record["file_access_sites"]),
         navigation_all_sites=bool(record["navigation_all_sites"]),
         navigation_sites=frozenset(str(site).casefold() for site in record["navigation_sites"]),
+        oss_access_all_sites=bool(record["oss_access_all_sites"]),
+        oss_access_sites=frozenset(str(site).casefold() for site in record["oss_access_sites"]),
+        oss_read_only_all_sites=bool(record["oss_read_only_all_sites"]),
+        oss_read_only_sites=frozenset(str(site).casefold() for site in record["oss_read_only_sites"]),
     )
 
 
@@ -1007,6 +1059,8 @@ _GROUP_COLUMNS = """
     groups.all_sites,
     groups.allow_remote_access,
     groups.allow_file_access,
+    groups.allow_oss_access,
+    groups.oss_read_only,
     groups.read_only,
     groups.navigation_only,
     ARRAY(
@@ -1033,6 +1087,8 @@ def _group_from_record(record: asyncpg.Record) -> dict[str, Any]:
         "sites": [str(site) for site in record["sites"]],
         "allow_remote_access": bool(record["allow_remote_access"]),
         "allow_file_access": bool(record["allow_file_access"]),
+        "allow_oss_access": bool(record["allow_oss_access"]),
+        "oss_read_only": bool(record["oss_read_only"]),
         "read_only": bool(record["read_only"]),
         "navigation_only": bool(record["navigation_only"]),
         "user_count": int(record["user_count"]),
@@ -1308,6 +1364,8 @@ async def create_group(
     navigation_only: bool = False,
     allow_file_access: bool = False,
     read_only: bool = False,
+    allow_oss_access: bool = False,
+    oss_read_only: bool = False,
 ) -> dict[str, Any]:
     normalized_name = name.strip()
     if not normalized_name:
@@ -1323,9 +1381,10 @@ async def create_group(
                         name,
                         name_key,
                         all_sites,
-                        allow_remote_access, navigation_only, allow_file_access, read_only
+                        allow_remote_access, navigation_only, allow_file_access, read_only,
+                        allow_oss_access, oss_read_only
                     )
-                    VALUES ($1, $2, $3, $4, $5, $6, $7)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
                     RETURNING id
                     """,
                     normalized_name,
@@ -1335,6 +1394,8 @@ async def create_group(
                     navigation_only,
                     allow_file_access and not navigation_only,
                     read_only,
+                    allow_oss_access and not navigation_only,
+                    oss_read_only and allow_oss_access and not navigation_only,
                 )
                 await _replace_group_sites(connection, int(group_id), normalized_sites)
                 record = await connection.fetchrow(
@@ -1362,6 +1423,8 @@ async def update_group(
     navigation_only: bool = False,
     allow_file_access: bool = False,
     read_only: bool = False,
+    allow_oss_access: bool = False,
+    oss_read_only: bool = False,
 ) -> Optional[dict[str, Any]]:
     normalized_name = name.strip()
     if not normalized_name:
@@ -1381,6 +1444,8 @@ async def update_group(
                         navigation_only = $6,
                         allow_file_access = $7,
                         read_only = $8,
+                        allow_oss_access = $9,
+                        oss_read_only = $10,
                         updated_at = NOW()
                     WHERE id = $1
                     RETURNING id
@@ -1393,6 +1458,8 @@ async def update_group(
                     navigation_only,
                     allow_file_access and not navigation_only,
                     read_only,
+                    allow_oss_access and not navigation_only,
+                    oss_read_only and allow_oss_access and not navigation_only,
                 )
                 if updated_id is None:
                     return None

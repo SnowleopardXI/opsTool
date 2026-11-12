@@ -39,6 +39,10 @@ import type {
   UserActionVariableValues,
   VersionInfo,
   VMConfig,
+  OssInstanceInput,
+  OssInstanceInfo,
+  OssInstances,
+  OssObjects,
 } from "./types";
 
 export interface SftpTransferProgress {
@@ -774,4 +778,53 @@ export const deleteGlobalKey = (alias: string) =>
 
 export function updateSiteLinks(site: string, link_groups: import("./types").SiteLinkGroup[]): Promise<{ link_groups: import("./types").SiteLinkGroup[] }> {
   return request(`/api/configs/${encodeURIComponent(site)}/links`, { method: "PUT", body: JSON.stringify({ link_groups }) });
+}
+
+function ossPath(site: string, instance?: string) {
+  return `/api/oss/${encodeURIComponent(site)}${instance === undefined ? "" : `/${encodeURIComponent(instance)}`}`;
+}
+
+export const getOssInstances = (site: string) => request<OssInstances>(`${ossPath(site)}/instances`);
+export const saveOssInstance = (site: string, instance: string, input: OssInstanceInput) =>
+  request<OssInstanceInfo>(`/api/configs/${encodeURIComponent(site)}/oss/${encodeURIComponent(instance)}`, {
+    method: "PUT", body: JSON.stringify(input),
+  });
+export const deleteOssInstance = (site: string, instance: string) =>
+  request(`/api/configs/${encodeURIComponent(site)}/oss/${encodeURIComponent(instance)}`, { method: "DELETE" });
+export const getOssBuckets = (site: string, instance: string) =>
+  request<{ buckets: string[] }>(`${ossPath(site, instance)}/buckets`);
+export const createOssBucket = (site: string, instance: string, bucket: string) =>
+  request(`${ossPath(site, instance)}/buckets`, { method: "POST", body: JSON.stringify({ bucket }) });
+export const deleteOssBucket = (site: string, instance: string, bucket: string) =>
+  request(`${ossPath(site, instance)}/buckets?${new URLSearchParams({ bucket })}`, { method: "DELETE" });
+export const getOssObjects = (site: string, instance: string, bucket: string, prefix: string, continuation = "") =>
+  request<OssObjects>(`${ossPath(site, instance)}/objects?${new URLSearchParams({ bucket, prefix, continuation })}`);
+export const deleteOssObject = (site: string, instance: string, bucket: string, key: string) =>
+  request(`${ossPath(site, instance)}/objects?${new URLSearchParams({ bucket, key })}`, { method: "DELETE" });
+export const uploadOssObject = (site: string, instance: string, bucket: string, key: string, file: File) =>
+  request(`${ossPath(site, instance)}/objects?${new URLSearchParams({ bucket, key })}`, {
+    method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: file,
+  });
+export const disconnectOss = (site: string, instance: string, keepalive = false) =>
+  request<{ closed: number }>("/api/oss/disconnect", {
+    method: "POST", body: JSON.stringify({ site, instance }), keepalive,
+  }, false);
+
+export async function downloadOssObject(site: string, instance: string, bucket: string, key: string) {
+  const path = `${ossPath(site, instance)}/download?${new URLSearchParams({ bucket, key })}`;
+  const generation = authenticationGeneration;
+  const response = await fetch(`${API_BASE}${path}`, { credentials: "omit", headers: authenticationHeaders() });
+  if (!response.ok) {
+    notifyAuthenticationRequired(path, response.status, generation);
+    const payload = await response.json().catch(() => undefined);
+    throw new ApiError(payload?.detail ?? response.statusText, response.status);
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = contentDispositionFileName(response.headers.get("Content-Disposition")) ?? fallbackFileName(key);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

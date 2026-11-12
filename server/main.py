@@ -40,7 +40,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import audit, config_store
+from . import audit, config_store, oss_pool
 from .api.audit_context import (
     client_ip as _client_ip,
     populate_ssh_audit_target as _populate_ssh_audit_target,
@@ -55,7 +55,7 @@ from .api.dependencies import (
     visible_config,
 )
 from .api.middleware import AuthenticationAuditMiddleware
-from .api.routers import auth, connections, files, users, keys
+from .api.routers import auth, connections, files, users, keys, oss
 from .api.tags import AUDIT, CONFIGS, HEALTH, OPENAPI_TAGS, SYSTEM
 from .executor import StreamResult, stream_action, stream_service_shell, stream_vm_shell
 from .health_checks import run_site_health_checks, run_vm_health_checks
@@ -75,6 +75,9 @@ from .models import (
     SiteTagColorUpdateRequest,
     SiteTagUpdateRequest,
     SiteLinksUpdateRequest,
+    OssInstanceConfig,
+    OssInstanceInfo,
+    OssInstanceUpdate,
     TagColorRequest,
     TagCreateRequest,
     TagInfo,
@@ -365,6 +368,7 @@ async def lifespan(_app: FastAPI):
             await asyncio.sleep(SFTP_POOL_REAPER_SECONDS)
             try:
                 await asyncio.to_thread(close_idle_sftp_pool_connections)
+                await asyncio.to_thread(oss_pool.close_idle_clients)
             except Exception:
                 logger.exception("Failed to reap idle SFTP connections.")
 
@@ -376,6 +380,7 @@ async def lifespan(_app: FastAPI):
         with contextlib.suppress(asyncio.CancelledError):
             await reaper_task
         close_sftp_pool()
+        oss_pool.close_clients()
         await audit.close()
 
 
@@ -450,6 +455,7 @@ app.include_router(files.router)
 app.include_router(auth.router)
 app.include_router(users.router)
 app.include_router(keys.router)
+app.include_router(oss.router)
 
 
 async def _send_ws_error(websocket: WebSocket, message: str) -> None:
@@ -747,7 +753,60 @@ async def put_config(
             if new_vm is None or any(getattr(old_vm, field) != getattr(new_vm, field) for field in connection_fields):
                 changed_vms.add(vm_name)
         _close_sftp_vm_dependencies(site, changed_vms, *configs.values(), existing)
+        if existing.oss_instances != saved.oss_instances:
+            await asyncio.to_thread(oss_pool.close_clients, site=site)
         return saved
+
+
+@app.put("/api/configs/{site}/oss/{instance}", response_model=OssInstanceInfo, tags=[CONFIGS])
+async def save_oss_instance(site: str, instance: str, payload: OssInstanceUpdate, request: Request) -> OssInstanceInfo:
+    require_dev_user(request)
+    require_site_access(request, site)
+    _validate_resource_name(instance, "OSS instance")
+    if len(instance) > 100 or "\\" in instance:
+        raise HTTPException(status_code=400, detail="Invalid OSS instance name.")
+    _set_audit_target(request, resource_type="oss", site=site, target_action=instance)
+    async with _lock_site_configs(site):
+        try:
+            config = config_store.load_config(site)
+            previous = config.oss_instances.get(instance)
+            access_key = payload.access_key or (previous.access_key if previous else "")
+            secret_key = payload.secret_key or (previous.secret_key if previous else "")
+            if not access_key.strip() or not secret_key:
+                raise HTTPException(status_code=400, detail="Access key and secret key are required for a new instance.")
+            if previous is None and len(config.oss_instances) >= 100:
+                raise HTTPException(status_code=400, detail="A site can contain at most 100 OSS instances.")
+            value = OssInstanceConfig(**{
+                **payload.model_dump(), "access_key": access_key, "secret_key": secret_key,
+            })
+            updated = {**config.oss_instances, instance: value}
+            config_store.save_config(config.model_copy(update={"oss_instances": updated}))
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Site not found.") from exc
+        except config_store.ConfigStoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await asyncio.to_thread(oss_pool.close_clients, site=site, instance=instance)
+    return OssInstanceInfo(**value.model_dump())
+
+
+@app.delete("/api/configs/{site}/oss/{instance}", tags=[CONFIGS])
+async def delete_oss_instance(site: str, instance: str, request: Request) -> dict:
+    require_dev_user(request)
+    require_site_access(request, site)
+    _set_audit_target(request, resource_type="oss", site=site, target_action=instance)
+    async with _lock_site_configs(site):
+        try:
+            config = config_store.load_config(site)
+            if instance not in config.oss_instances:
+                raise HTTPException(status_code=404, detail="OSS instance not found.")
+            updated = {name: value for name, value in config.oss_instances.items() if name != instance}
+            config_store.save_config(config.model_copy(update={"oss_instances": updated}))
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Site not found.") from exc
+        except config_store.ConfigStoreError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await asyncio.to_thread(oss_pool.close_clients, site=site, instance=instance)
+    return {"deleted": instance}
 
 
 @app.put("/api/configs/{site}/links", response_model=SiteLinksUpdateRequest, tags=[CONFIGS])
@@ -1549,6 +1608,7 @@ async def rename_config(
             raise
 
         _close_sftp_vm_dependencies(site, set(original.vms), *original_configs.values())
+        await asyncio.to_thread(oss_pool.close_clients, site=site)
         return configs[new_site]
 
 
@@ -1650,6 +1710,7 @@ async def delete_config(
                 logger.exception("Failed to restore site config %s after reference cleanup failed.", site)
             raise
         close_sftp_pool_site(site)
+        await asyncio.to_thread(oss_pool.close_clients, site=site)
         return {"status": "deleted"}
 
 

@@ -81,6 +81,8 @@ async def create_access_group(payload: GroupCreateRequest, request: Request) -> 
             sites=_canonical_group_sites(payload.all_sites, payload.sites),
             allow_remote_access=payload.allow_remote_access,
             allow_file_access=payload.allow_file_access,
+            allow_oss_access=payload.allow_oss_access,
+            oss_read_only=payload.oss_read_only,
             read_only=payload.read_only,
             navigation_only=payload.navigation_only,
         )
@@ -111,6 +113,8 @@ async def update_access_group(
             sites=_canonical_group_sites(payload.all_sites, payload.sites),
             allow_remote_access=payload.allow_remote_access,
             allow_file_access=payload.allow_file_access,
+            allow_oss_access=payload.allow_oss_access,
+            oss_read_only=payload.oss_read_only,
             read_only=payload.read_only,
             navigation_only=payload.navigation_only,
         )

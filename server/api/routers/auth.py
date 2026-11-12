@@ -1,16 +1,18 @@
 """Bearer-token authentication endpoints."""
 
+import asyncio
 import time
 from datetime import datetime, timezone
 
 from ..session_auth import session_token
 from fastapi import APIRouter, HTTPException, Request, Response
 
-from ... import audit
+from ... import audit, oss_pool
 from ...models import AuthUserResponse, LoginRequest, LoginResponse
 from ..audit_context import client_ip
 from ..dependencies import request_user
 from ..tags import AUTH
+from .oss import pool_owner
 
 
 router = APIRouter(tags=[AUTH])
@@ -29,6 +31,10 @@ def _auth_user_response(user: audit.AuditUser) -> AuthUserResponse:
         read_only=user.is_read_only,
         file_access_all_sites=user.file_access_all_sites,
         file_access_sites=sorted(user.file_access_sites),
+        oss_access_all_sites=user.oss_access_all_sites,
+        oss_access_sites=sorted(user.oss_access_sites),
+        oss_read_only_all_sites=user.oss_read_only_all_sites,
+        oss_read_only_sites=sorted(user.oss_read_only_sites),
         sites=sorted(user.sites),
         navigation_all_sites=user.navigation_all_sites,
         navigation_sites=sorted(user.navigation_sites),
@@ -117,5 +123,7 @@ def get_authenticated_user(request: Request) -> AuthUserResponse:
 
 @router.post("/api/auth/logout", summary="End the current authenticated session")
 async def logout(request: Request, response: Response) -> dict[str, str]:
+    owner = pool_owner(request)
     await audit.revoke_session(session_token(request))
+    await asyncio.to_thread(oss_pool.close_clients, owner=owner)
     return {"status": "logged_out"}

@@ -32,6 +32,10 @@ export interface AuthUser {
   read_only?: boolean;
   file_access_all_sites?: boolean;
   file_access_sites?: string[];
+  oss_access_all_sites?: boolean;
+  oss_access_sites?: string[];
+  oss_read_only_all_sites?: boolean;
+  oss_read_only_sites?: string[];
   sites: string[];
   remote_access_sites: string[];
   navigation_all_sites?: boolean;
@@ -74,6 +78,8 @@ export interface AccessGroup {
   sites: string[];
   allow_remote_access: boolean;
   allow_file_access: boolean;
+  allow_oss_access?: boolean;
+  oss_read_only?: boolean;
   read_only: boolean;
   navigation_only?: boolean;
   user_count: number;
@@ -87,6 +93,8 @@ export interface AccessGroupInput {
   sites: string[];
   allow_remote_access: boolean;
   allow_file_access: boolean;
+  allow_oss_access?: boolean;
+  oss_read_only?: boolean;
   read_only: boolean;
   navigation_only?: boolean;
 }
@@ -167,6 +175,30 @@ export interface VMConfig {
 export interface SiteLinkGroup {
   name: string;
   links: { name: string; url: string }[];
+}
+
+export interface OssInstanceInfo {
+  endpoint: string;
+  region: string;
+  path_style: boolean;
+  verify_ssl: boolean;
+}
+
+export interface OssInstanceInput extends OssInstanceInfo {
+  access_key: string;
+  secret_key: string;
+}
+
+export interface OssInstances {
+  instances: Record<string, OssInstanceInfo>;
+  read_only: boolean;
+  can_manage_instances: boolean;
+}
+
+export interface OssObjects {
+  prefixes: string[];
+  objects: { key: string; size: number; modified_at: string }[];
+  continuation: string;
 }
 
 export interface SiteConfig {

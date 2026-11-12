@@ -8,6 +8,7 @@ CONFIGS = "Configuration"
 HEALTH = "Health Checks"
 CONNECTIONS = "Connection Management"
 FILES = "Remote Files"
+OSS = "Object Storage"
 AUDIT = "Audit Logs"
 SYSTEM = "System"
 
@@ -21,6 +22,7 @@ OPENAPI_TAGS = [
     {"name": HEALTH, "description": "Run site, VM, and service health checks."},
     {"name": CONNECTIONS, "description": "Inspect and close SSH/SFTP connections or export connection details."},
     {"name": FILES, "description": "Browse, transfer, edit, and compare remote files."},
+    {"name": OSS, "description": "Manage per-site S3-compatible instances and isolated user connections."},
     {"name": AUDIT, "description": "Query operation audit records."},
     {"name": SYSTEM, "description": "Inspect service status, feature mode, and version information."},
 ]

@@ -45,6 +45,15 @@ def require_file_access(request: Request, site: str) -> audit.AuditUser:
     return user
 
 
+def require_oss_access(request: Request, site: str, *, write: bool = False) -> audit.AuditUser:
+    user = require_site_access(request, site)
+    if not user.can_oss_access(site):
+        raise HTTPException(status_code=403, detail=f"OSS access is not enabled for site '{site}'.")
+    if write and not user.can_oss_write(site):
+        raise HTTPException(status_code=403, detail="OSS read-only access: changes are disabled.")
+    return user
+
+
 def require_local_admin(request: Request) -> audit.AuditUser:
     user = request_user(request)
     if not (user.is_dev or (user.is_local_admin and user.ad_domain.casefold() == audit.LOCAL_DOMAIN)):
@@ -120,6 +129,7 @@ READ_ONLY_POST_PATHS = frozenset({
     "/api/sftp/disconnect", "/api/remote-file/read", "/api/remote-file/diff",
     "/api/remote-file/diff-content", "/api/connections/ssh/close-all",
     "/api/connections/sftp/close-all",
+    "/api/oss/disconnect",
 })
 
 async def enforce_read_only(request: HTTPConnection) -> None:

@@ -17,3 +17,6 @@ httpx
 
 # Site handover Excel export.
 openpyxl>=3.1,<4
+
+# S3-compatible object storage, including MinIO.
+boto3>=1.35,<2

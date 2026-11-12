@@ -78,6 +78,7 @@ import {
 } from "./siteVmConfig";
 import { ActionExecutionDialog } from "./components/ActionExecutionDialog";
 import { SiteLinks } from "./components/SiteLinks";
+const LazyOssManager = lazy(() => import("./components/OssManager").then((module) => ({ default: module.OssManager })));
 import { TagManagement } from "./components/TagManagement";
 const LazyKeysWorkspace = lazy(() => import("./components/KeysWorkspace").then((module) => ({ default: module.KeysWorkspace })));
 const LazyAccessManagement = lazy(() =>
@@ -1221,6 +1222,7 @@ export function OperationsConsole() {
               onUpdateTag={() => editSiteTag(selectedConfig.site)}
               onManageTags={() => changeWorkspace("tags")}
               onDelete={() => removeSite(selectedConfig.site)}
+              onReload={reloadData}
             />
           )}
           {workspace === "vm" && selectedConfig && selectedVm && (
@@ -1330,6 +1332,7 @@ interface SiteWorkspaceProps {
   onUpdateTag: () => Promise<void>;
   onManageTags: () => Promise<void>;
   onDelete: () => Promise<void>;
+  onReload: () => Promise<void>;
 }
 
 interface VmEditorSession {
@@ -1433,7 +1436,9 @@ function SiteWorkspace({
   onUpdateTag,
   onManageTags,
   onDelete,
+  onReload,
 }: SiteWorkspaceProps) {
+  const [ossOpen, setOssOpen] = useState(false);
   const [selectedVms, setSelectedVms] = useState<string[]>([]);
   const [globalKeys, setGlobalKeys] = useState<GlobalKey[]>([]);
   const [keyLoadError, setKeyLoadError] = useState("");
@@ -1459,6 +1464,7 @@ function SiteWorkspace({
 
   useEffect(() => {
     setVmEditor(null);
+    setOssOpen(false);
   }, [config.site]);
 
   useEffect(() => {
@@ -1514,6 +1520,8 @@ function SiteWorkspace({
   }
 
   const canOperate = user.is_dev || user.is_local_admin || user.all_sites || user.sites.some((site) => site.toLowerCase() === config.site.toLowerCase());
+  const canOss = canOperate && (user.is_dev || user.is_local_admin || user.oss_access_all_sites
+    || user.oss_access_sites?.some((site) => site.toLowerCase() === config.site.toLowerCase()));
   if (!canOperate) return <div className="site-workspace">
     <div className="page-heading"><div><span className="eyebrow">Navigation</span><h1>{config.site}</h1><p>{config.tag || ""}</p></div>
       <SiteLinks site={config.site} groups={config.link_groups || []} editable={false} onSave={onSaveLinks} />
@@ -1535,6 +1543,7 @@ function SiteWorkspace({
         </div>
         <div className="button-row">
           <SiteLinks site={config.site} groups={config.link_groups || []} editable={user.is_dev} onSave={onSaveLinks} />
+          {canOss && <button className="button" aria-expanded={ossOpen} onClick={() => setOssOpen(!ossOpen)}>{ossOpen ? "关闭 OSS 管理" : "OSS 管理"}</button>}
           <button className="button" type="button" disabled={user.read_only || checkingSite} onClick={() => void onCheckAll()}>
             {checking === config.site ? "全部检查中..." : "检查全部 VM"}
           </button>
@@ -1548,6 +1557,10 @@ function SiteWorkspace({
           {user.is_dev && <button className="button danger-text" type="button" disabled={saving || checkingSite} onClick={() => void onDelete()}>删除站点</button>}
         </div>
       </div>
+
+      {ossOpen && canOss && <Suspense fallback={<p role="status">正在加载 OSS 管理…</p>}>
+        <LazyOssManager key={`${config.site}:${user.id}`} site={config.site} onConfigChange={onReload} />
+      </Suspense>}
 
       <div className="summary-strip">
         <div><span>VM</span><strong>{rows.length}</strong><small>{selectedVms.length} 个已选择</small></div>

@@ -5,8 +5,8 @@
 - 通过 Python 后端建立 SSH/SFTP 连接并执行动作。
 - 在浏览器里实时查看执行输出、编辑远程文本文件、上传/下载文件。
 
-从登录开始，按编号框选截图认识页面元素和操作流程，请参阅
-[《Ops Tool 图解使用手册》](docs/系统介绍与用户操作指南.md)，或打开可放大图片的[网页版手册](docs/使用手册.html)。设计理念和权限说明保留在手册附录。
+面向系统使用者的设计理念、对象与权限层级、页面关系和典型操作流程，请参阅
+[《Ops Tool 系统介绍与用户操作指南》](docs/系统介绍与用户操作指南.md)。
 
 数据模型、Inline/Shared Script、变量渲染、执行链路和扩展检查项，请参阅
 [《Ops Tool 二次开发指南》](docs/二次开发指南.md)。
@@ -31,13 +31,12 @@ HTTP、WebSocket、远程退出码和常见故障原因，请参阅
 - **实时日志**：WebSocket 实时输出命令执行日志
 - **交互终端**：支持 Service 级与 VM 级 shell
 - **固定深色 SSH**：独立 SSH/动作终端始终使用深色主题，不跟随系统外观
-- **远程文件编辑**：双击文件打开编辑内容，保存前自动备份，支持 sudo 写入
-- **版本管理**：右键文件选择“版本管理”，在网页内大尺寸对话框中查看保存前自动生成的历史备份（日期、同秒序号、大小），支持加载、对比、删除和刷新。加载只替换编辑器内容，点击保存后才写回原文件并备份；对比使用当前编辑内容（文件已打开时）或服务器当前文件。日期取备份文件名中的服务器时间，读取和删除遵循当前 Service 的 sudo 策略。
+- **远程文件编辑**：单击文件即切换当前编辑内容，保存前自动备份，支持 sudo 写入
 - **文件差异对比**：远程文件 vs 远程文件、远程文件 vs 浏览器草稿
 - **SFTP 文件管理**：目录浏览、上传、下载、重命名、删除（空目录或文件）
 - **连接调试**：查看并手动关闭 SSH/SFTP 连接（Debug 面板）
 - **版本信息**：显示前后端 hash 与构建时间
-- **AD 登录与审计**：通过外部 AD API 校验账号，使用 PostgreSQL 或 SQLite 保存用户、会话摘要和操作日志
+- **AD 登录与审计**：通过外部 AD API 校验账号，使用 PostgreSQL 保存用户、会话摘要和操作日志
 
 ---
 
@@ -46,7 +45,7 @@ HTTP、WebSocket、远程退出码和常见故障原因，请参阅
 ### 后端
 - Python + FastAPI
 - Paramiko（SSH/SFTP）
-- PostgreSQL + asyncpg，或 SQLite（用户、会话和审计日志）
+- PostgreSQL + asyncpg（用户、会话和审计日志）
 - HTTPX（调用外部 AD 认证 API）
 - Uvicorn（服务运行）
 
@@ -75,8 +74,6 @@ maintainTool/
 │  ├─ sql/                   # PostgreSQL 建表与兼容迁移 SQL
 │  └─ version.py            # 版本信息读取
 ├─ web-v2/src/              # React 前端源码
-│  ├─ components/           # 按需加载的功能工作区
-│  └─ shared/               # API、类型、Dialog 与纯前端工具
 ├─ configs/                 # 程序配置
 │  ├─ sites/                # 站点配置（此目录下的 JSON 才会作为 site 加载）
 │  │  └─ rpi.json           # rpi 站点配置
@@ -103,13 +100,7 @@ python -m venv .venv
 # source .venv/bin/activate
 
 pip install -r requirements.txt
-python -m pip check
 ```
-
-`requirements.txt` 包含后端运行和现有自动化测试所需的全部第三方 Python 依赖。
-模型代码使用 Pydantic 2；Starlette 版本由 FastAPI 的依赖约束共同解析；
-`uvicorn[standard]` 包含 WebSocket 支持，`openpyxl` 用于交接 Excel 导出。
-SQLite、文件锁和 `unittest` 使用 Python 标准库，无需额外安装；前端依赖由 `package.json` 管理。
 
 ## 5.2 构建前端
 
@@ -118,12 +109,7 @@ npm install
 npm run build:web
 ```
 
-## 5.3 配置认证与数据库
-
-默认使用 PostgreSQL，原部署配置保持兼容。单机也可选择 SQLite，详见 [数据库切换部署](docs/数据库切换部署.md)。
-通过 `MAINTAIN_TOOL_DB_BACKEND=postgres|sqlite` 选择后重启服务；数据不会自动跨库迁移。
-
-### PostgreSQL 配置
+## 5.3 配置认证与 PostgreSQL
 
 服务启动时会自动创建用户、用户组、组站点、会话和操作日志相关表。运行数据库账号需要当前
 schema 的建表和读写权限。
@@ -180,9 +166,9 @@ export MAINTAIN_TOOL_SESSION_COOKIE_SECURE='true'
 export MAINTAIN_TOOL_ALLOWED_ORIGINS='https://ops.example.com'
 ```
 
-`local` 域由所选数据库中的密码哈希完成认证。其他域登录时，后端向 AD API 发送
+`local` 域由 PostgreSQL 中的密码哈希完成认证。其他域登录时，后端向 AD API 发送
 表单字段 `dc`、`name`、`pwd` 和固定值 `action=auth`；只有已由 local 管理员添加且
-启用的 AD 用户才能登录。数据库不保存 AD 密码或 AD API 返回的令牌。
+启用的 AD 用户才能登录。PostgreSQL 不保存 AD 密码或 AD API 返回的令牌。
 
 ### SSH/SFTP 时长配置
 
@@ -200,9 +186,6 @@ SSH 与 SFTP 的连接、认证、通道和 I/O 时长由 `configs/ssh.json` 控
   "channel_io_timeout_seconds": 60.0,
   "sftp_channel_open_timeout_seconds": 30.0,
   "sftp_channel_timeout_seconds": 60.0,
-  "sftp_pool_idle_seconds": 60,
-  "ssh_page_idle_timeout_seconds": 600,
-  "ssh_page_idle_prompt_timeout_seconds": 60,
   "remote_command_timeout_seconds": 60.0,
   "keygen_timeout_seconds": 15.0,
   "keepalive_seconds": 30,
@@ -212,10 +195,6 @@ SSH 与 SFTP 的连接、认证、通道和 I/O 时长由 `configs/ssh.json` 控
 ```
 
 所有 timeout 字段单位均为秒；`keepalive_seconds` 设为 `0` 可关闭 SSH keepalive。
-每个 SSH 会话独立按焦点计时：切换到其他终端标签或离开终端窗口，连续 `ssh_page_idle_timeout_seconds` 秒未获得焦点时，会显示该会话的继续使用确认；
-在 `ssh_page_idle_prompt_timeout_seconds` 秒内未确认继续，将仅终止提示对应的 SSH 连接，其他会话不受影响。多个会话超时会依次提示。
-SFTP 复用同一个 `ssh_page_idle_timeout_seconds` 空闲时长：从最近一次文件操作结束计时，超时后由后端回收，正在执行的操作不会被空闲回收中断。每次文件操作在同一底层 SSH 连接上配对打开 SFTP 与 SSH 命令子通道；目录元数据扫描、服务器内备份、重命名、创建和删除走 SSH 命令，正文上传、下载和读写走 SFTP。SFTP 租约结束或异常时，配对的命令子通道同时关闭。切换 VM、Service 或离开文件管理页会保留底层连接，返回时可复用。`sftp_pool_idle_seconds` 仅为旧配置兼容字段，不再决定回收时间。关闭浏览器文件管理页或主动退出登录仍执行连接清理。
-连接调试分别显示登录用户、远端账号、连接开始时间、持续时长和最后更新时间。
 
 ## 5.4 启动服务
 
@@ -282,8 +261,8 @@ http://127.0.0.1:5173
 
 ## 6.1 用户与用户组权限
 
-- **local 管理员**：本地密码登录、始终拥有 dev 权限，账号不能删除或禁用。
-- **dev 权限**：超级管理员，拥有全部功能，包括用户与权限管理、全部站点、文件、SSH 和私钥导出；忽略用户组、站点范围、远程访问权限和私钥导出开关。以下用户组限制仅作用于 non-dev 用户。
+- **local 管理员**：本地密码登录、始终拥有 dev 权限，并独占用户增删改查页面。
+- **dev 权限**：控制配置和脚本编辑、连接调试和审计接口，不再单独决定文件或 SSH 权限。
 - **用户组**：每个用户至少加入一个组，可加入多个组；组可授权指定站点或全部站点。
 - **文件 + 独立 SSH**：组内为同一个联合开关。开启后，该组授权站点可使用文件管理、远程文本编辑、
   VM SSH 和 Service SSH；关闭后仍可查看站点、运行已配置动作和执行健康检查。
@@ -293,8 +272,35 @@ http://127.0.0.1:5173
 升级时，已有 dev 用户会自动加入“Legacy dev access”全站组，已有 non-dev 用户会自动加入
 “Legacy standard access”全站组，以保持原有访问行为。
 
-AD 用户由 dev 或 local 管理员通过用户页面添加。创建时后端调用
+AD 用户必须由 local 管理员通过用户页面添加。创建时后端调用
 `GET /auth/getaduser/?dc=...&name=...` 获取显示名、部门、公司和邮箱等资料。
+
+### OSS（S3 兼容存储）
+
+每个站点可通过 **OSS 管理** 配置多个 MinIO / AWS S3 兼容实例。开发者维护实例名称、
+Endpoint、Region、Access Key、Secret Key、寻址方式和 TLS 校验；修改实例时凭据留空表示保留，
+不会清空原凭据。Endpoint 仅填写 HTTP(S) 源地址，不包含 Bucket 或路径。
+
+用户组的 **OSS Access** 与 SSH / 文件管理授权独立，默认关闭；**OSS Read-only**
+开启后仅可浏览 Bucket、对象及下载。完整 OSS 授权支持创建 / 删除空 Bucket、
+上传 / 替换及删除对象。多个组对同一站点存在 OSS 只读授权时，只读限制优先；
+原有全局只读也会禁止 OSS 写入，开发者 / 本地管理员保留既有管理例外。
+导航组不授予 OSS 权限。
+
+客户端按用户、登录会话、站点、实例隔离；断开只影响当前登录会话，空闲 5 分钟后清理，
+退出登录或实例配置变更也会清理对应连接。远端存储本身的数据仍由该实例的凭据共享，
+连接隔离不代表用户对象命名空间隔离。
+
+配置保存在对应站点 JSON 的 `oss_instances` 字段；普通用户的站点视图及 OSS 操作 API
+不返回存储凭据，开发者的原始配置接口遵循现有完整配置权限。含 OSS 凭据的站点文件
+使用私有文件模式写入，请另按部署环境配置目录 ACL，不要提交真实凭据。
+保持 TLS 校验开启；内部证书应安装到服务信任链，避免在生产关闭校验。
+
+本地页面回归使用隔离模拟数据，不连接真实存储：
+
+```powershell
+npx playwright test --config tests\browser\playwright.config.cjs --project=chromium --headed
+```
 
 ---
 
@@ -314,8 +320,6 @@ AD 用户由 dev 或 local 管理员通过用户页面添加。创建时后端�
       "user": "root",
       "password": "password",
       "key": "base64_encoded_private_key",
-      "jump_site": null,
-      "jump_vm": null,
       "services": {
         "service1": {
           "location": "/data/service1",
@@ -336,28 +340,16 @@ AD 用户由 dev 或 local 管理员通过用户页面添加。创建时后端�
 }
 ```
 
-目标 VM 可通过 `jump_site` 和 `jump_vm` 选择任意站点中另一台可直接连接的 VM。省略
-`jump_site` 时保持兼容，表示跳板位于目标 VM 的当前站点。后端会先登录跳板 VM，再通过 SSH
-`direct-tcpip` 通道连接目标 VM；Shell、动作执行、健康检查和 SFTP 均使用该链路。当前仅支持
-一层跳板，不能指向自身，也不能选择已经配置了 `jump_vm` 的 VM。重命名站点或跳板 VM 时，
-跨站点引用会同步迁移；仍被其他 VM 使用的跳板 VM 或站点不能删除。新增或修改跨站点跳板时，
-当前开发用户必须同时具有跳板站点的访问权限和远程访问权限；已有引用可在无跳板站点权限时原样保留。
-
 ### 字段说明
 
 - `site`：站点名，同时用于配置文件名
-- `tag`：站点分组标签；留空时前端归入「未分类」
-- dev 用户可在独立的「TAG 管理」页面新增 TAG、重命名（同步更新关联 Site）、删除未被 Site 使用的 TAG，以及配置或恢复默认颜色。颜色按 TAG 名称共享，左侧资源树的 TAG 标题整行使用对应颜色，并自动调整文字明暗。TAG 名称及颜色保存在 `configs/tag-colors.json`（颜色格式为 `#RRGGBB`）；已有 Site 的 TAG 也会列在管理页。登录后资源树各层默认折叠，搜索时临时展开匹配内容。
+- `tag`：站点分组标签；留空时前端归入 `Untagged`
 - `vms.<vm>.ip/user/port`：远程主机连接信息
 - `password`：SSH 登录密码（可选）
 - `key`：SSH 私钥（优先，建议为 base64）
 - `putty_key`：可选 PuTTY `.ppk` 私钥（原文、base64 或文件路径，仅用于受控导出）
-- `jump_site`：可选跳板站点；省略时表示当前站点
-- `jump_vm`：可选跳板 VM，必须是未配置上级跳板的直连 VM
 - `services.<service>.location`：执行动作时先进入的目录
-- `services.<service>.use_sudo`：是否使用 sudo 执行该 Service 的 Action 及全部文件操作，包括列目录、创建、重命名、删除、上传下载、文本读取、保存和版本对比。前端传入服务名，后端读取配置决定权限；VM 模式未选择服务时使用 SSH 用户权限。
-
-文件操作通过配对的 SSH 命令通道执行 sudo，支持免密 sudo 或使用已配置的 SSH 用户密码响应 sudo 提示；不会自动修改远端 sudoers。sudo 目录扫描需要 GNU find。受保护文件的传输和读取会使用远端 `/tmp` 下的随机私有目录（0700）及临时文件（0600），操作结束或失败后尝试清理；连接断开时临时文件可能需要远端清理。sudo 不改变删除规则：目录仍只能删除空目录。
+- `services.<service>.use_sudo`：是否使用 sudo 执行该 Service 的 Action，并默认使用 sudo 保存其远程文件
 - `actions`：
   - 字符串：直接作为命令执行
   - 对象：`{ script, variables }`，支持 `{{name}}` 占位符
@@ -412,7 +404,8 @@ ENV={{env}}
 
 连接信息接口返回主机、端口、用户、可用认证方式、OpenSSH/PuTTY 命令和脚本下载地址，
 不会返回密码或私钥原文。OpenSSH 脚本会引用同目录的 `.openssh.key`，PuTTY 脚本会引用同目录的 `.ppk`。
-私钥下载允许 dev 和 local 管理员调用；dev 忽略 `allow_private_key_export` 开关（local 管理员始终具有 dev 权限）。接口只导出已配置格式，不会自动把 OpenSSH 私钥
+私钥下载仅允许 local 管理员调用，而且必须先在 `configs/ssh.json` 中将
+`allow_private_key_export` 显式设为 `true`；默认关闭。接口只导出已配置格式，不会自动把 OpenSSH 私钥
 转换为 PPK。
 
 - SFTP：
@@ -450,16 +443,10 @@ API 文档：
 - Swagger UI：`/docs`
 - 兼容入口：`/swagger`（会重定向到 `/docs`）
 
-工具使用自己签发的随机会话 Token，不再读取或写入认证 Cookie。同 IP 的其他端口应用的 Cookie 不会影响本工具。
-登录响应包含 `access_token` 和 `token_type: bearer`；HTTP API 使用 `Authorization: Bearer <access_token>`。
-前端将 Token 保存到 `sessionStorage`，按协议、主机、端口及标签页隔离；刷新保留，关闭标签页后清除。
-文件上传、下载及连接清理请求同样携带此 Header；fetch 请求禁用 Cookie。浏览器可能在同源 XHR 上传或 WebSocket 握手中自动附带 Cookie，后端完全忽略它们。
-WebSocket 通过 `Sec-WebSocket-Protocol: maintain-tool.token.<access_token>` 携带凭据，不将 Token 放进 URL；仍校验来源及会话有效性。
-服务器保留原有会话过期、注销、用户禁用和权限检查，并只存储 Token 哈希。
-
-Swagger UI：在 `/docs` 执行 `POST /login`，复制响应的 `access_token`，点击 **Authorize** 填入 Token。
-Token 缺失、过期、已注销或在数据库中无效时，后端返回 `401`。升级后原 Cookie 登录态不再生效，需要重新登录。
-旧 `MAINTAIN_TOOL_SESSION_COOKIE_SECURE` 配置不再控制认证；生产环境仍应使用 HTTPS。
+Swagger UI 使用与 Web 前端相同的 HttpOnly 会话 Cookie。在 `/docs` 中先执行
+唯一公开的 `POST /login`，成功响应会通过 `Set-Cookie` 写入会话；之后所有其他 Swagger
+接口均要求该 Cookie，浏览器会自动携带，脚本和私钥等导出接口无需再手动填写 token。
+Cookie 缺失、过期、已注销或在数据库中无效时，后端统一返回 `401`。
 
 ### Grafana POST 审计看板
 
@@ -522,5 +509,3 @@ npm run build:web
 如果你希望，我可以继续补一份：
 - **面向使用者的操作手册**（按“新建站点 → 配置 VM → 配置服务 → 执行动作 → 文件编辑”的流程图式说明）
 - **面向开发者的接口文档**（请求/响应字段级说明）
-
-SSH 私钥统一配置与旧站点迁移参见 [统一密钥配置](docs/统一密钥配置.md)。

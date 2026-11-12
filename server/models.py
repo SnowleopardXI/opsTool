@@ -114,6 +114,10 @@ class AuthUserResponse(BaseModel):
     read_only: bool = False
     file_access_all_sites: bool = False
     file_access_sites: list[str] = Field(default_factory=list)
+    oss_access_all_sites: bool = False
+    oss_access_sites: list[str] = Field(default_factory=list)
+    oss_read_only_all_sites: bool = False
+    oss_read_only_sites: list[str] = Field(default_factory=list)
     sites: list[str] = Field(default_factory=list)
     remote_access_sites: list[str] = Field(default_factory=list)
     navigation_all_sites: bool = False
@@ -180,6 +184,8 @@ class GroupCreateRequest(BaseModel):
     sites: list[str] = Field(default_factory=list)
     allow_remote_access: bool = False
     allow_file_access: bool = False
+    allow_oss_access: bool = False
+    oss_read_only: bool = False
     read_only: bool = False
     navigation_only: bool = False
 
@@ -195,6 +201,8 @@ class GroupResponse(BaseModel):
     sites: list[str] = Field(default_factory=list)
     allow_remote_access: bool
     allow_file_access: bool = False
+    allow_oss_access: bool = False
+    oss_read_only: bool = False
     read_only: bool = False
     navigation_only: bool = False
     user_count: int = 0
@@ -346,11 +354,71 @@ class SiteLinksUpdateRequest(BaseModel):
     link_groups: list[SiteLinkGroup] = Field(default_factory=list, max_length=100)
 
 
+class OssInstanceInfo(BaseModel):
+    endpoint: str = Field(min_length=1, max_length=2048)
+    region: str = Field(default="us-east-1", min_length=1, max_length=100)
+    path_style: bool = True
+    verify_ssl: bool = True
+
+    @field_validator("endpoint")
+    @classmethod
+    def validate_endpoint(cls, value: str) -> str:
+        from urllib.parse import urlsplit
+        value = value.strip().rstrip("/")
+        parsed = urlsplit(value)
+        if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+                or parsed.username is not None or parsed.password is not None
+                or parsed.path or parsed.query or parsed.fragment
+                or any(c.isspace() for c in value)):
+            raise ValueError("Endpoint must be an HTTP(S) origin without credentials or a path")
+        try:
+            parsed.port
+        except ValueError as exc:
+            raise ValueError("Endpoint port is invalid") from exc
+        return value
+
+    @field_validator("region")
+    @classmethod
+    def validate_region(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Region must not be blank")
+        return value.strip()
+
+
+class OssInstanceConfig(OssInstanceInfo):
+    access_key: str = Field(min_length=1, max_length=1024, repr=False)
+    secret_key: str = Field(min_length=1, max_length=4096, repr=False)
+
+
+class OssInstanceUpdate(OssInstanceInfo):
+    access_key: str = Field(default="", max_length=1024, repr=False)
+    secret_key: str = Field(default="", max_length=4096, repr=False)
+
+
+class OssDisconnectRequest(BaseModel):
+    site: str
+    instance: str
+
+
+class OssBucketRequest(BaseModel):
+    bucket: str = Field(min_length=3, max_length=63, pattern=r"^[a-z0-9][a-z0-9.-]*[a-z0-9]$")
+
+
 class SiteConfig(BaseModel):
     site: str
     tag: str = Field(default="", max_length=100)
     vms: Dict[str, VMConfig] = Field(default_factory=dict)
     link_groups: list[SiteLinkGroup] = Field(default_factory=list, max_length=100)
+    oss_instances: Dict[str, OssInstanceConfig] = Field(default_factory=dict, max_length=100)
+
+    @field_validator("oss_instances")
+    @classmethod
+    def validate_oss_instance_names(cls, value: Dict[str, OssInstanceConfig]) -> Dict[str, OssInstanceConfig]:
+        for name in value:
+            if (not name.strip() or name != name.strip() or len(name) > 100
+                    or any(c in name for c in "/\\") or name in {".", ".."}):
+                raise ValueError("OSS instance names must be non-empty resource names of at most 100 characters")
+        return value
 
     @field_validator("tag")
     @classmethod

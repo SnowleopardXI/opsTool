@@ -3534,6 +3534,15 @@ table,
 
 .site-link-group > .site-link-add { margin-top: 20px; }
 
+.oss-manager { padding: 24px; }
+.oss-controls { border: 0; padding: 0; min-width: 0; }
+.oss-controls > .button-row { gap: 16px; margin: 20px 0; flex-wrap: wrap; align-items: end; }
+.oss-controls label { display: grid; gap: 6px; min-width: 0; }
+.oss-controls .checkbox-control { display: flex; align-items: center; }
+.oss-instance-form { margin: 20px 0; padding: 20px; border: 1px solid var(--border); border-radius: 12px; }
+.oss-instance-form .button-row { margin-top: 16px; }
+.oss-object-key { overflow-wrap: anywhere; max-width: 380px; }
+
 .site-link-drag-handle { cursor: grab; touch-action: none; user-select: none; font-size: 22px; min-width: 42px; margin-left: auto; }
 .site-link-drag-handle:active { cursor: grabbing; }
 .site-link-dragging { opacity: .55; outline: 2px dashed var(--border); outline-offset: 6px; }

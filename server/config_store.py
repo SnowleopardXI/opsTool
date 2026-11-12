@@ -423,7 +423,7 @@ def save_config(config: SiteConfig) -> SiteConfig:
     _validate_site_name(config.site)
     path = _site_path(config.site)
     payload = _site_payload(config)
-    _write_json_atomically(path, payload)
+    _write_json_atomically(path, payload, private=bool(config.oss_instances))
     return load_config(config.site)
 
 
@@ -432,7 +432,7 @@ def create_config(config: SiteConfig) -> SiteConfig:
     _validate_site_name(config.site)
     path = _site_path(config.site)
     payload = _site_payload(config)
-    _write_json_atomically(path, payload, overwrite=False)
+    _write_json_atomically(path, payload, overwrite=False, private=bool(config.oss_instances))
     return load_config(config.site)
 
 

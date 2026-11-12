@@ -30,6 +30,8 @@ def resource_type_for_path(path: str) -> str:
         return "user"
     if path.startswith("/api/sftp/") or path.startswith("/api/remote-file/"):
         return "remote_file"
+    if path.startswith("/api/oss/"):
+        return "oss"
     if path.startswith("/api/configs"):
         return "config"
     if path.startswith("/api/scripts"):

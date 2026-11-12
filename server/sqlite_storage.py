@@ -106,6 +106,12 @@ class _Connection(SQLitePool):
         # PostgreSQL legacy upgrades apply only to existing PostgreSQL databases.
         if filename in {'002_legacy_schema.sql', '004_legacy_group_backfill.sql'}:
             return
+        if filename == '009_oss_permissions.sql':
+            columns = {column['name'] for column in await self.fetch('PRAGMA table_info(maintain_tool_groups)')}
+            for name in ('allow_oss_access', 'oss_read_only'):
+                if name not in columns:
+                    await self.execute(f'ALTER TABLE maintain_tool_groups ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0')
+            return
         if filename == '008_read_only_groups.sql':
             columns = await self.fetch('PRAGMA table_info(maintain_tool_groups)')
             if any(column['name'] == 'read_only' for column in columns):
@@ -172,7 +178,7 @@ class _Connection(SQLitePool):
             for row in rows:
                 record = dict(row)
                 for key, value in record.items():
-                    if value is not None and key in {'sites', 'remote_access_sites', 'file_access_sites', 'navigation_sites', 'group_ids', 'variable_names'}:
+                    if value is not None and key in {'sites', 'remote_access_sites', 'file_access_sites', 'navigation_sites', 'oss_access_sites', 'oss_read_only_sites', 'group_ids', 'variable_names'}:
                         record[key] = json.loads(value)
                     elif value is not None and key.endswith('_at'):
                         record[key] = datetime.fromisoformat(value)
