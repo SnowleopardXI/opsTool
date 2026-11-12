@@ -1,3 +1,25 @@
+"""
+# code is far away from bugs with Hatsune Miku protecting
+# With Miku's leek and song, bugs fade into silence.
+
+Miku Guardian in VsCode
+              39       39
+             ┏┓       ┏┓
+            ┏┛┻━━━━━━━┛┻┓
+        ♪━━━┫   ◕   ◕   ┣━━━♪
+            ┃     ▽     ┃
+            ┃  ネギ ミク ┃
+            ┗━┓       ┏━┛
+              ┃       ┗━━━━━┓
+              ┃  Sing Code  ┣━┓
+              ┃  Kill BUGs  ┏━┛
+              ┃  Build OK   ┃
+              ┗┓┓┏━━━━━━━┳┓┏┛
+               ┃┫┫       ┃┫┫
+               ┗┻┛       ┗┻┛
+
+        ♪ Miku Miku ni shite ageru ♪
+"""
 """Global key catalog. Uses the same permission as the VM JSON tab."""
 
 import asyncio

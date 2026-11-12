@@ -1,3 +1,25 @@
+/*
+ * code is far away from bugs with Hatsune Miku protecting
+ * With Miku's leek and song, bugs fade into silence.
+ *
+ * Miku Guardian in VSCode
+ *               39       39
+ *              ┏┓       ┏┓
+ *             ┏┛┻━━━━━━━┛┻┓
+ *         ♪━━━┫   ◕   ◕   ┣━━━♪
+ *             ┃     ▽     ┃
+ *             ┃  ネギ ミク ┃
+ *             ┗━┓       ┏━┛
+ *               ┃       ┗━━━━━┓
+ *               ┃  Sing Code  ┣━┓
+ *               ┃  Kill BUGs  ┏━┛
+ *               ┃  Build OK   ┃
+ *               ┗┓┓┏━━━━━━━┳┓┏┛
+ *                ┃┫┫       ┃┫┫
+ *                ┗┻┛       ┗┻┛
+ *
+ *         ♪ Miku Miku ni shite ageru ♪
+ */
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import xtermStyles from "@xterm/xterm/css/xterm.css?inline";

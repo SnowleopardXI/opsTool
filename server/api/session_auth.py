@@ -1,3 +1,25 @@
+"""
+# code is far away from bugs with Hatsune Miku protecting
+# With Miku's leek and song, bugs fade into silence.
+
+Miku Guardian in VsCode
+              39       39
+             ┏┓       ┏┓
+            ┏┛┻━━━━━━━┛┻┓
+        ♪━━━┫   ◕   ◕   ┣━━━♪
+            ┃     ▽     ┃
+            ┃  ネギ ミク ┃
+            ┗━┓       ┏━┛
+              ┃       ┗━━━━━┓
+              ┃  Sing Code  ┣━┓
+              ┃  Kill BUGs  ┏━┛
+              ┃  Build OK   ┃
+              ┗┓┓┏━━━━━━━┳┓┏┛
+               ┃┫┫       ┃┫┫
+               ┗┻┛       ┗┻┛
+
+        ♪ Miku Miku ni shite ageru ♪
+"""
 """Explicit session credentials; cookies are deliberately never accepted."""
 from __future__ import annotations
 
