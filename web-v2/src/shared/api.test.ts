@@ -190,6 +190,21 @@ describe("API client", () => {
     );
   });
 
+  it("requests OSS metadata with the complete encoded object key and session authentication", async () => {
+    window.sessionStorage.setItem("maintain-tool:access-token", "metadata-token");
+    const fetchMock = vi.fn().mockResolvedValue(response(true, 200, { metadata: { project: "fixture" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = await import("./api");
+    const key = "目录/a +%?.txt";
+    await expect(api.getOssObjectDetails("lab", "one", "fixture-bucket", key))
+      .resolves.toEqual({ metadata: { project: "fixture" } });
+    const [url, options] = fetchMock.mock.lastCall!;
+    expect(new URL(url).pathname).toBe("/api/oss/lab/one/objects/metadata");
+    expect(new URL(url).searchParams.get("key")).toBe(key);
+    expect(new URL(url).searchParams.get("bucket")).toBe("fixture-bucket");
+    expect(options).toMatchObject({ credentials: "omit", headers: { Authorization: "Bearer metadata-token" } });
+  });
+
   it("throws ApiError and signals authentication for a current protected request", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(false, 401, { detail: "expired" })));
     const api = await import("./api");

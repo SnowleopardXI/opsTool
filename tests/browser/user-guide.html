@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>使用手册截图演示</title></head>
+<body><div id="root"></div><script type="module">
+const user = {
+  id: 1, dc: 'local', name: 'admin', display_name: '演示管理员',
+  is_dev: true, is_local_admin: true, all_sites: true,
+  remote_access_all_sites: true, file_access_all_sites: true, navigation_all_sites: true,
+  sites: [], remote_access_sites: [], file_access_sites: [], navigation_sites: [],
+};
+const health = { script: 'systemctl is-active nginx', variables: {}, timeout_seconds: 10 };
+const web = {
+  ip: '192.0.2.10', user: 'deploy', port: 22, key_ref: 'production-ops', health_check: health,
+  services: {
+    'web-api': {
+      location: '/srv/web-api', use_sudo: true, health_check: health,
+      actions: {
+        '查看状态': { script: '', script_id: 'service-status', variables: { unit: 'web-api' } },
+        '重启服务': { script: 'systemctl restart web-api', variables: {} },
+        '部署版本': {
+          script: './deploy.sh --version {{version}} --env {{environment}}',
+          variables: { version: '2026.10.19', environment: 'production' },
+        },
+      },
+    },
+    nginx: { location: '/etc/nginx', use_sudo: true, health_check: health, actions: { '检查配置': 'nginx -t' } },
+  },
+};
+const configs = {
+  production: {
+    site: 'production', tag: 'Production',
+    link_groups: [{ name: '监控与发布', links: [
+      { name: '服务监控', url: 'https://monitor.example.com' },
+      { name: '发布记录', url: 'https://release.example.com' },
+    ] }],
+    vms: { 'web-01': web, 'web-02': { ...web, ip: '192.0.2.11', services: { nginx: web.services.nginx } } },
+  },
+  staging: {
+    site: 'staging', tag: 'Staging', link_groups: [],
+    vms: { 'test-01': { ip: '198.51.100.20', user: 'tester', port: 22, key_ref: 'staging-ops', services: {
+      'web-api': { location: '/srv/web-api', use_sudo: false, actions: { '查看状态': 'systemctl status web-api --no-pager' } },
+    } } },
+  },
+};
+const scripts = { scripts: [
+  { id: 'service-status', name: '服务状态检查', body: 'systemctl status {{unit}} --no-pager' },
+  { id: 'disk-usage', name: '磁盘使用率检查', body: 'df -h /' },
+] };
+const combined = {
+  configs, scripts, tag_colors: { Production: '#d1fae5', Staging: '#dbeafe' },
+  tags: [{ name: 'Production', color: '#d1fae5', site_count: 1 }, { name: 'Staging', color: '#dbeafe', site_count: 1 }],
+};
+const groupDefaults = { created_at: '2026-10-19T00:00:00Z', updated_at: '2026-10-19T00:00:00Z' };
+let authenticated = new URLSearchParams(location.search).has('authenticated');
+window.fetch = async (url, options = {}) => {
+  const pathname = new URL(url, location.href).pathname;
+  let data;
+  let status = 200;
+  if (pathname === '/api/auth/me') {
+    status = authenticated ? 200 : 401;
+    data = authenticated ? user : { detail: '请登录' };
+  } else if (pathname === '/api/auth/login') {
+    authenticated = true;
+    data = { ...user, access_token: 'guide-demo-token', token_type: 'bearer' };
+  } else if (pathname === '/api/configs/console-state') data = { combined, action_variable_values: [] };
+  else if (pathname === '/api/configs/combined') data = combined;
+  else if (pathname === '/api/action-variable-values') data = [];
+  else if (pathname === '/api/version') data = { version: '2026.10-demo', frontend_hash: 'demo', backend_hash: 'demo', build_time: '2026-10-19T00:00:00Z' };
+  else if (pathname === '/api/keys') data = [{ alias: 'production-ops', format: 'openssh' }, { alias: 'staging-ops', format: 'openssh' }];
+  else if (pathname === '/api/keys/production-ops/references') data = { alias: 'production-ops', format: 'openssh', usages: [
+    { site: 'production', vm: 'web-01', field: 'key_ref' },
+    { site: 'production', vm: 'web-02', field: 'key_ref' },
+  ] };
+  else if (pathname === '/api/scripts') data = scripts;
+  else if (pathname === '/api/debug/connections') data = { ssh: [], sftp: [], oss: [] };
+  else if (pathname === '/api/users') data = [
+    { ...user, ...groupDefaults, department: 'Operations', company: 'Demo', mail: 'admin@example.com', mail_nickname: 'admin', enabled: true, provisioned: true, group_ids: [1] },
+    { ...user, ...groupDefaults, id: 2, dc: 'EXAMPLE', name: 'operator', display_name: '演示值班员', is_dev: false, is_local_admin: false, department: 'Operations', company: 'Demo', mail: 'operator@example.com', enabled: true, provisioned: true, group_ids: [2] },
+  ];
+  else if (pathname === '/api/groups') data = [
+    { ...groupDefaults, id: 1, name: '运维维护组', all_sites: true, sites: [], allow_remote_access: true, allow_file_access: true, read_only: false, navigation_only: false, user_count: 1 },
+    { ...groupDefaults, id: 2, name: '生产值班组', all_sites: false, sites: ['production'], allow_remote_access: false, allow_file_access: true, read_only: false, navigation_only: false, user_count: 1 },
+  ];
+  else if (pathname === '/api/sftp/list') data = [
+    { name: 'config', path: '/srv/web-api/config', is_dir: true, size: 0 },
+    { name: 'app.conf', path: '/srv/web-api/app.conf', is_dir: false, size: 92 },
+    { name: 'deploy.sh', path: '/srv/web-api/deploy.sh', is_dir: false, size: 240 },
+    { name: 'README.md', path: '/srv/web-api/README.md', is_dir: false, size: 128 },
+  ];
+  else if (pathname === '/api/remote-file/read') data = { path: '/srv/web-api/app.conf', content: '[server]\nhost = 127.0.0.1\nport = 8080\nenvironment = production\nlog_level = info\n', size: 92, is_utf8: true };
+  else if (pathname === '/api/connections/ssh/session-policy') data = { idle_timeout_seconds: 1800, max_lifetime_seconds: 28800 };
+  else if (pathname === '/api/configs' && (!options.method || options.method === 'GET')) data = Object.values(configs).map(config => ({ site: config.site, tag: config.tag, vm_count: Object.keys(config.vms).length, service_count: 3, action_count: 4 }));
+  else if (/^\/api\/configs\/[^/]+$/.test(pathname) && (!options.method || options.method === 'GET')) data = configs[decodeURIComponent(pathname.split('/')[3])];
+  else { status = 501; data = { detail: '截图演示不支持此操作：' + pathname }; }
+  return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+};
+window.WebSocket = class { constructor() { throw new Error('截图演示禁止建立远程连接'); } };
+await import('/web-v2/src/main.tsx');
+</script></body>
+</html>

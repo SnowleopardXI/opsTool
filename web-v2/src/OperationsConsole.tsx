@@ -78,7 +78,6 @@ import {
 } from "./siteVmConfig";
 import { ActionExecutionDialog } from "./components/ActionExecutionDialog";
 import { SiteLinks } from "./components/SiteLinks";
-const LazyOssManager = lazy(() => import("./components/OssManager").then((module) => ({ default: module.OssManager })));
 import { TagManagement } from "./components/TagManagement";
 const LazyKeysWorkspace = lazy(() => import("./components/KeysWorkspace").then((module) => ({ default: module.KeysWorkspace })));
 const LazyAccessManagement = lazy(() =>
@@ -1438,7 +1437,7 @@ function SiteWorkspace({
   onDelete,
   onReload,
 }: SiteWorkspaceProps) {
-  const [ossOpen, setOssOpen] = useState(false);
+  const [ossOpening, setOssOpening] = useState(false);
   const [selectedVms, setSelectedVms] = useState<string[]>([]);
   const [globalKeys, setGlobalKeys] = useState<GlobalKey[]>([]);
   const [keyLoadError, setKeyLoadError] = useState("");
@@ -1464,7 +1463,6 @@ function SiteWorkspace({
 
   useEffect(() => {
     setVmEditor(null);
-    setOssOpen(false);
   }, [config.site]);
 
   useEffect(() => {
@@ -1519,6 +1517,26 @@ function SiteWorkspace({
     }
   }
 
+  async function openOss() {
+    const popup = reserveConsoleWorkspaceWindow();
+    if (!popup) {
+      await showUiAlert("浏览器阻止了工作区标签页，请允许本站打开新标签页后重试。", { context: config.site });
+      return;
+    }
+    setOssOpening(true);
+    try {
+      const { openOssWorkspace } = await import("./ossWorkspace");
+      if (!await openOssWorkspace(config.site, user.id, onReload, popup)) {
+        throw new Error("无法打开 MinIO / OSS 工作区。");
+      }
+    } catch (reason) {
+      if (!popup.closed && !popup.document.getElementById("console-root")) popup.close();
+      await showUiAlert(`MinIO / OSS 工作区加载失败：${errorMessage(reason)}`, { context: config.site });
+    } finally {
+      setOssOpening(false);
+    }
+  }
+
   const canOperate = user.is_dev || user.is_local_admin || user.all_sites || user.sites.some((site) => site.toLowerCase() === config.site.toLowerCase());
   const canOss = canOperate && (user.is_dev || user.is_local_admin || user.oss_access_all_sites
     || user.oss_access_sites?.some((site) => site.toLowerCase() === config.site.toLowerCase()));
@@ -1543,7 +1561,7 @@ function SiteWorkspace({
         </div>
         <div className="button-row">
           <SiteLinks site={config.site} groups={config.link_groups || []} editable={user.is_dev} onSave={onSaveLinks} />
-          {canOss && <button className="button" aria-expanded={ossOpen} onClick={() => setOssOpen(!ossOpen)}>{ossOpen ? "关闭 OSS 管理" : "OSS 管理"}</button>}
+          {canOss && <button className="button" type="button" disabled={ossOpening} onClick={() => void openOss()}>{ossOpening ? "正在打开 OSS 管理…" : "OSS 管理"}</button>}
           <button className="button" type="button" disabled={user.read_only || checkingSite} onClick={() => void onCheckAll()}>
             {checking === config.site ? "全部检查中..." : "检查全部 VM"}
           </button>
@@ -1557,10 +1575,6 @@ function SiteWorkspace({
           {user.is_dev && <button className="button danger-text" type="button" disabled={saving || checkingSite} onClick={() => void onDelete()}>删除站点</button>}
         </div>
       </div>
-
-      {ossOpen && canOss && <Suspense fallback={<p role="status">正在加载 OSS 管理…</p>}>
-        <LazyOssManager key={`${config.site}:${user.id}`} site={config.site} onConfigChange={onReload} />
-      </Suspense>}
 
       <div className="summary-strip">
         <div><span>VM</span><strong>{rows.length}</strong><small>{selectedVms.length} 个已选择</small></div>

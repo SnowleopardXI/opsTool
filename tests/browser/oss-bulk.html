@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>OSS bulk fixture</title></head>
+<body>
+<div id="root"></div>
+<script type="module">
+  import React from "react";
+  import { createRoot } from "react-dom/client";
+  import { OssManager } from "/web-v2/src/components/OssManager.tsx";
+  import "/web-v2/src/styles.css";
+  import { createBatchFixture } from "./oss-batch-fixture.mjs";
+
+  const state = { objects: { "fixture.txt": "fixture", "reports/a.json": "a", "reports/z.json": "zz" } };
+  const batchResponse = createBatchFixture(state);
+  window.fetch = async (input, options = {}) => {
+    const url = new URL(String(input), location.origin);
+    const method = options.method || "GET";
+    const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    if (url.pathname === "/api/oss/FixtureSite/instances") return json({
+      instances: { primary: { endpoint: "https://s3.example.invalid", bucket: "fixture-bucket", region: "", path_style: true, verify_ssl: true } },
+      read_only: false, can_manage_instances: false,
+    });
+    if (url.pathname === "/api/oss/disconnect") return json({ closed: 1 });
+    if (url.pathname.endsWith("/jobs/fixture-batch/download")) return new Response("mock ZIP", {
+      headers: { "Content-Type": "application/zip", "Content-Disposition": 'attachment; filename="batch-download.zip"' },
+    });
+    const batch = batchResponse(url.pathname, method, options.body ? JSON.parse(options.body) : undefined);
+    if (batch !== undefined) return json(batch);
+    if (url.pathname.endsWith("/objects") && method === "GET") {
+      const prefix = url.searchParams.get("prefix") || "";
+      const folders = new Set(), objects = [];
+      for (const [key, value] of Object.entries(state.objects)) {
+        if (!key.startsWith(prefix)) continue;
+        const relative = key.slice(prefix.length), slash = relative.indexOf("/");
+        if (slash >= 0) folders.add(prefix + relative.slice(0, slash + 1));
+        else objects.push({ key, size: value.length, modified_at: "2026-01-01T00:00:00Z" });
+      }
+      return json({ prefixes: [...folders], objects, continuation: "" });
+    }
+    return json({ detail: "Undeclared fixture API" }, 404);
+  };
+  document.documentElement.dataset.theme = "dark";
+  createRoot(document.getElementById("root")).render(React.createElement(OssManager, {
+    site: "FixtureSite", targetWindow: window, onConfigChange: async () => {},
+  }));
+</script>
+</body>
+</html>

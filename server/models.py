@@ -23,7 +23,7 @@ Miku Guardian in VsCode
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Dict, Optional, Union
+from typing import Dict, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator, model_serializer
 
@@ -356,6 +356,7 @@ class SiteLinksUpdateRequest(BaseModel):
 
 class OssInstanceInfo(BaseModel):
     endpoint: str = Field(min_length=1, max_length=2048)
+    bucket: str = Field(default="", max_length=63, pattern=r"^(?:[a-z0-9][a-z0-9.-]{1,61}[a-z0-9])?$")
     region: str = Field(default="us-east-1", min_length=1, max_length=100)
     path_style: bool = True
     verify_ssl: bool = True
@@ -377,12 +378,12 @@ class OssInstanceInfo(BaseModel):
             raise ValueError("Endpoint port is invalid") from exc
         return value
 
-    @field_validator("region")
+    @field_validator("region", mode="before")
     @classmethod
     def validate_region(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("Region must not be blank")
-        return value.strip()
+        if isinstance(value, str):
+            return value.strip() or "us-east-1"
+        return value
 
 
 class OssInstanceConfig(OssInstanceInfo):
@@ -393,6 +394,34 @@ class OssInstanceConfig(OssInstanceInfo):
 class OssInstanceUpdate(OssInstanceInfo):
     access_key: str = Field(default="", max_length=1024, repr=False)
     secret_key: str = Field(default="", max_length=4096, repr=False)
+
+
+class OssBatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["query", "download", "delete"]
+    bucket: str = Field(min_length=3, max_length=63, pattern=r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
+    keys: list[str] = Field(min_length=1, max_length=10000)
+    prefix: str = Field(default="", max_length=1024)
+    latest_json: bool = True
+    selection: bool = False
+
+    @field_validator("keys")
+    @classmethod
+    def validate_keys(cls, values: list[str]) -> list[str]:
+        if any(not value or "\0" in value or len(value.encode("utf-8")) > 1024 for value in values):
+            raise ValueError("Each object key or folder must be nonempty and at most 1024 bytes")
+        return values
+
+    @model_validator(mode="after")
+    def validate_action(self) -> "OssBatchRequest":
+        if self.action == "delete" and not self.selection:
+            raise ValueError("Bulk deletion requires an explicit object selection")
+        if not self.selection and any(not value.strip() for value in self.keys):
+            raise ValueError("Batch paths must not be blank")
+        if self.prefix and not self.prefix.endswith("/"):
+            self.prefix += "/"
+        return self
 
 
 class OssDisconnectRequest(BaseModel):

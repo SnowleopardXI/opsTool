@@ -16,7 +16,7 @@ function harness() {
     };
     const context = vm.createContext(sandbox);
     vm.runInContext(ts.transpile(policyCode + `
-    globalThis.api = { sessions, updateSessionFocus, promptForIdleConnections,
+    globalThis.api = { sessions, contentSessions, updateSessionFocus, promptForIdleConnections,
       hasActiveConsoleSessions, closeSocketFromClient, confirmConsoleWorkspaceClose,
       setup(popup, id) { consoleWindow = popup; activeSessionId = id;
         suppressConsoleClosePrompt = false;
@@ -125,4 +125,18 @@ it("requests browser confirmation while an SSH session is active", () => {
     api.confirmConsoleWorkspaceClose(event);
     expect(event.preventDefault).toHaveBeenCalledOnce();
     expect(event.returnValue).toBe(true);
+});
+
+it("keeps content tabs outside SSH idle handling and includes them in close confirmation", async () => {
+    vi.useFakeTimers();
+    const { api, confirm } = harness();
+    api.sessions.clear();
+    api.contentSessions.set("oss:lab", { id: "oss:lab", dispose: vi.fn() });
+    expect(api.hasActiveConsoleSessions()).toBe(true);
+    api.select("oss:lab");
+    await vi.advanceTimersByTimeAsync(240_000);
+    expect(confirm).not.toHaveBeenCalled();
+    const event = { preventDefault: vi.fn(), returnValue: undefined };
+    api.confirmConsoleWorkspaceClose(event);
+    expect(event.preventDefault).toHaveBeenCalledOnce();
 });

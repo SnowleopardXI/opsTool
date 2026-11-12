@@ -34,12 +34,21 @@ interface ConsoleSession {
   unfocusedSince: number | null;
 }
 
+interface ContentSession {
+  id: string;
+  title: string;
+  state: "ready";
+  panel: HTMLElement;
+  dispose: () => void;
+}
+
 export interface ConsoleSessionController {
   connect: (socketFactory: () => WebSocket) => void;
   fail: (message: string) => void;
 }
 
 const sessions = new Map<string, ConsoleSession>();
+const contentSessions = new Map<string, ContentSession>();
 let consoleWindow: Window | null = null;
 let activeSessionId = "";
 let idleTimer: number | null = null;
@@ -50,7 +59,8 @@ let sshSessionPolicy: SshSessionPolicy = {
   prompt_timeout_seconds: 60,
 };
 
-const stateText: Record<SessionState, string> = {
+const stateText: Record<SessionState | "ready", string> = {
+  ready: "Ready",
   preparing: "Preparing",
   connecting: "Connecting",
   connected: "Connected",
@@ -68,7 +78,7 @@ function isConnectionActive(session: ConsoleSession) {
 }
 
 export function hasActiveConsoleSessions() {
-  return [...sessions.values()].some(isConnectionActive);
+  return contentSessions.size > 0 || [...sessions.values()].some(isConnectionActive);
 }
 
 function closeSocketFromClient(socket: WebSocket | null, reason: string) {
@@ -272,6 +282,8 @@ function popupStyles() {
     .console-stack { min-height: 0; min-width: 0; overflow: hidden; position: relative; }
     .session-panel { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
     .session-panel[hidden] { display: none; }
+    .content-session-panel { height: 100%; min-width: 0; overflow: auto; padding: 16px; }
+    .content-session-panel[hidden] { display: none; }
     .session-toolbar {
       align-items: center; background: var(--panel); border-bottom: 1px solid var(--border);
       display: flex; justify-content: space-between; padding: 7px 12px; min-height: 48px; gap: 8px; flex-wrap: wrap;
@@ -305,6 +317,14 @@ function popupStyles() {
   `;
 }
 
+function disposeContentSessions() {
+  for (const session of contentSessions.values()) {
+    session.dispose();
+    session.panel.remove();
+  }
+  contentSessions.clear();
+}
+
 function resetClosedWindow() {
   if (!consoleWindow?.closed) return;
   clearIdleTimer();
@@ -321,6 +341,7 @@ function resetClosedWindow() {
     session.terminal.dispose();
   }
   sessions.clear();
+  disposeContentSessions();
   consoleWindow = null;
   activeSessionId = "";
   suppressConsoleClosePrompt = false;
@@ -344,7 +365,7 @@ function ensureConsoleWindow(reservedWindow?: Window) {
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
-    <title>Operations Console · Terminal</title>
+    <title>Operations Console · Workspace</title>
     <style>${popupStyles()}</style>
   </head>
   <body>
@@ -353,12 +374,12 @@ function ensureConsoleWindow(reservedWindow?: Window) {
         <header class="console-header">
           <div class="console-brand">
             <span class="console-mark">OC</span>
-            <div><strong>Terminal Workspace</strong><small>Action execution and remote shells</small></div>
+            <div><strong>Operations Workspace</strong><small>Action execution, remote shells and MinIO / OSS</small></div>
           </div>
           <span class="console-hint">Closing a virtual tab also closes its connection</span>
         </header>
-        <nav class="console-tabs" id="console-tabs" aria-label="Terminal sessions"></nav>
-        <main class="console-stack" id="console-stack"><div class="empty-console" id="empty-console">Open an action or shell session from Operations Console</div></main>
+        <nav class="console-tabs" id="console-tabs" aria-label="Workspace sessions"></nav>
+        <main class="console-stack" id="console-stack"><div class="empty-console" id="empty-console">Open an action, shell or MinIO / OSS session from Operations Console</div></main>
       </div>
     </div>
   </body>
@@ -382,10 +403,13 @@ function ensureConsoleWindow(reservedWindow?: Window) {
       session.resizeObserver.disconnect();
       session.terminal.dispose();
     }
-    void requestAllUserSshConnectionsClose().catch((error) => {
-      console.warn("Failed to close every SSH connection while closing the terminal workspace.", error);
-    });
+    if (sessions.size > 0) {
+      void requestAllUserSshConnectionsClose().catch((error) => {
+        console.warn("Failed to close every SSH connection while closing the terminal workspace.", error);
+      });
+    }
     sessions.clear();
+    disposeContentSessions();
     activeSessionId = "";
   };
   popup.addEventListener("beforeunload", confirmConsoleWorkspaceClose);
@@ -422,9 +446,9 @@ function renderTabs() {
   const empty = popup.document.getElementById("empty-console");
   if (!tabs) return;
   tabs.innerHTML = "";
-  if (empty) empty.hidden = sessions.size > 0;
+  if (empty) empty.hidden = sessions.size + contentSessions.size > 0;
 
-  for (const session of sessions.values()) {
+  for (const session of [...sessions.values(), ...contentSessions.values()]) {
     session.panel.hidden = session.id !== activeSessionId;
     const tab = popup.document.createElement("div");
     tab.className = session.id === activeSessionId ? "console-tab active" : "console-tab";
@@ -449,17 +473,32 @@ function renderTabs() {
 }
 
 function activateSession(id: string) {
-  const session = sessions.get(id);
+  const session = sessions.get(id) ?? contentSessions.get(id);
   if (!session || !consoleWindow || consoleWindow.closed) return;
   activeSessionId = id;
   renderTabs();
-  session.fitAddon.fit();
-  session.terminal.focus();
+  const terminalSession = sessions.get(id);
+  if (terminalSession) {
+    terminalSession.fitAddon.fit();
+    terminalSession.terminal.focus();
+  }
   consoleWindow.focus();
   updateSessionFocus(consoleWindow.document.hasFocus());
 }
 
 function closeSession(id: string) {
+  const content = contentSessions.get(id);
+  if (content) {
+    content.dispose();
+    content.panel.remove();
+    contentSessions.delete(id);
+    if (activeSessionId === id) {
+      activeSessionId = sessions.keys().next().value ?? contentSessions.keys().next().value ?? "";
+    }
+    renderTabs();
+    if (activeSessionId) activateSession(activeSessionId);
+    return;
+  }
   const session = sessions.get(id);
   if (!session) return;
   closeSocketFromClient(session.socket, "session_closed");
@@ -474,11 +513,43 @@ function closeSession(id: string) {
   session.panel.remove();
   sessions.delete(id);
   if (activeSessionId === id) {
-    activeSessionId = sessions.keys().next().value ?? "";
+    activeSessionId = sessions.keys().next().value ?? contentSessions.keys().next().value ?? "";
   }
   renderTabs();
   if (activeSessionId) activateSession(activeSessionId);
   scheduleIdleCheck();
+}
+
+export function openConsoleContent(
+  options: Pick<ConsoleSessionOptions, "key" | "title">,
+  mount: (container: HTMLElement) => () => void,
+  reservedWindow?: Window,
+): boolean {
+  const popup = ensureConsoleWindow(reservedWindow);
+  if (!popup) return false;
+  if (contentSessions.has(options.key)) {
+    activateSession(options.key);
+    return true;
+  }
+  if (sessions.has(options.key)) throw new Error("Workspace tab key is already in use.");
+  const stack = popup.document.getElementById("console-stack");
+  if (!stack) throw new Error("Operations workspace is not ready.");
+  const panel = popup.document.createElement("section");
+  panel.className = "content-session-panel";
+  panel.dataset.sessionId = options.key;
+  stack.appendChild(panel);
+  let dispose: () => void;
+  try {
+    dispose = mount(panel);
+  } catch (error) {
+    panel.remove();
+    throw error;
+  }
+  contentSessions.set(options.key, {
+    id: options.key, title: options.title, state: "ready", panel, dispose,
+  });
+  activateSession(options.key);
+  return true;
 }
 
 function writeMessage(session: ConsoleSession, raw: string) {
@@ -744,5 +815,6 @@ export function closeConsoleWorkspace() {
     session.panel.remove();
   }
   sessions.clear();
+  disposeContentSessions();
   if (popup && !popup.closed) popup.close();
 }

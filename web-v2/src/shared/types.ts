@@ -179,6 +179,7 @@ export interface SiteLinkGroup {
 
 export interface OssInstanceInfo {
   endpoint: string;
+  bucket: string;
   region: string;
   path_style: boolean;
   verify_ssl: boolean;
@@ -199,6 +200,59 @@ export interface OssObjects {
   prefixes: string[];
   objects: { key: string; size: number; modified_at: string }[];
   continuation: string;
+}
+
+export interface OssBatchInput {
+  action: "query" | "download" | "delete";
+  bucket: string;
+  keys: string[];
+  prefix: string;
+  latest_json: boolean;
+  selection: boolean;
+}
+
+export interface OssBatchJob {
+  id: string;
+  action: OssBatchInput["action"];
+  bucket: string;
+  prefix: string;
+  state: "running" | "completed" | "cancelled" | "failed";
+  current: number;
+  total: number;
+  message: string;
+  success: number;
+  failed: number;
+  objects: number;
+  bytes: number;
+  error: string;
+  download: boolean;
+  results: {
+    input: string;
+    key: string;
+    status: "success" | "failed" | "cancelled";
+    exists?: boolean | null;
+    kind?: "file" | "folder" | null;
+    message: string;
+    objects: number;
+    bytes: number;
+  }[];
+}
+
+export interface OssObjectDetails {
+  bucket: string;
+  key: string;
+  size: number;
+  modified_at: string | null;
+  etag: string;
+  content_type: string;
+  content_disposition: string;
+  content_encoding: string;
+  cache_control: string;
+  expires: string | null;
+  storage_class: string;
+  version_id: string;
+  server_side_encryption: string;
+  metadata: Record<string, string>;
 }
 
 export interface SiteConfig {

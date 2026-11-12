@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from ..session_auth import session_token
 from fastapi import APIRouter, HTTPException, Request, Response
 
-from ... import audit, oss_pool
+from ... import audit, oss_jobs, oss_pool
 from ...models import AuthUserResponse, LoginRequest, LoginResponse
 from ..audit_context import client_ip
 from ..dependencies import request_user
@@ -125,5 +125,6 @@ def get_authenticated_user(request: Request) -> AuthUserResponse:
 async def logout(request: Request, response: Response) -> dict[str, str]:
     owner = pool_owner(request)
     await audit.revoke_session(session_token(request))
+    oss_jobs.store.stop(owner=owner)
     await asyncio.to_thread(oss_pool.close_clients, owner=owner)
     return {"status": "logged_out"}

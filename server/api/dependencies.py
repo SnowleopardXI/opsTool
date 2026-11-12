@@ -1,5 +1,7 @@
 """Shared authentication, authorization, and config-view dependencies."""
 
+import re
+
 from fastapi import HTTPException, Request
 from starlette.requests import HTTPConnection
 
@@ -141,5 +143,9 @@ async def enforce_read_only(request: HTTPConnection) -> None:
     if request.method in {"GET", "HEAD", "OPTIONS"}:
         return
     if request.method == "POST" and request.url.path in READ_ONLY_POST_PATHS:
+        return
+    if request.method == "POST" and re.fullmatch(
+        r"/api/oss/[^/]+/[^/]+/(?:batch/(?:query|download)|jobs/[^/]+/stop)", request.url.path,
+    ):
         return
     raise HTTPException(status_code=403, detail="Read-only access: changes and execution are disabled.")

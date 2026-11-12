@@ -2304,7 +2304,7 @@ label {
   border: 1px solid var(--border);
   border-radius: 7px;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .debug-summary > div {
@@ -3534,14 +3534,94 @@ table,
 
 .site-link-group > .site-link-add { margin-top: 20px; }
 
-.oss-manager { padding: 24px; }
-.oss-controls { border: 0; padding: 0; min-width: 0; }
-.oss-controls > .button-row { gap: 16px; margin: 20px 0; flex-wrap: wrap; align-items: end; }
-.oss-controls label { display: grid; gap: 6px; min-width: 0; }
+.oss-manager { padding: 16px; min-width: 0; }
+.oss-heading { gap: 12px; margin-bottom: 12px; }
+.oss-heading h2 { margin: 0; font-size: 20px; }
+.oss-connection-state { align-self: center; flex-shrink: 0; padding: 5px 12px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 12px; }
+.oss-connection-state.connected { color: var(--healthy); border-color: currentColor; }
+.oss-controls { display: grid; gap: 12px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.oss-manager > .oss-controls + .oss-controls, .oss-manager > .oss-batch-section, .oss-manager > .oss-batch-section + .oss-controls { margin-top: 10px; }
+.oss-controls label { display: grid; gap: 6px; min-width: 0; color: inherit; font-size: 12px; }
+.oss-controls input, .oss-controls select { width: 100%; min-width: 0; }
 .oss-controls .checkbox-control { display: flex; align-items: center; }
-.oss-instance-form { margin: 20px 0; padding: 20px; border: 1px solid var(--border); border-radius: 12px; }
+.oss-controls .checkbox-control input { width: auto; }
+.oss-section, .oss-instance-form, .oss-upload-toolbar { padding: 12px; border: 1px solid var(--border); border-radius: 10px; min-width: 0; }
+.oss-section-heading { margin-bottom: 8px; }
+.oss-section-heading h3, .oss-instance-form h3 { margin: 0; font-size: 14px; }
+.oss-connection-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.oss-connection-section > .oss-section-heading { grid-column: 1 / -1; margin: 0; }
+.oss-connection-toolbar { grid-column: 1; grid-row: 2; display: grid; grid-template-columns: minmax(180px, 360px) auto minmax(0, 1fr); align-items: end; gap: 10px 12px; }
+.oss-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.oss-instance-actions { justify-self: end; }
+.oss-endpoint { grid-column: 1; grid-row: 3; margin: 0; font-size: 12px; overflow-wrap: anywhere; }
+.oss-instance-form .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 16px 0; }
+.oss-field-wide { grid-column: 1 / -1; }
+.oss-instance-form summary { cursor: pointer; color: var(--muted); font-size: 12px; }
 .oss-instance-form .button-row { margin-top: 16px; }
+.oss-instance-dialog { width: min(760px, calc(100vw - 32px)); max-height: 85vh; overflow: auto; margin: auto; padding: 20px; background: var(--panel); color: inherit; border: 1px solid var(--border); border-radius: 12px; }
+.oss-instance-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.oss-instance-dialog .oss-instance-form { padding: 0; border: 0; }
+.oss-instance-dialog label { display: grid; gap: 6px; min-width: 0; font-size: 12px; }
+.oss-instance-dialog input { width: 100%; min-width: 0; }
+.oss-instance-dialog .checkbox-control { display: flex; align-items: center; }
+.oss-instance-dialog .checkbox-control input { width: auto; }
+.oss-path-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px; }
+.oss-path-toolbar input { min-height: 38px; }
+.oss-upload-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 10px 12px; }
+.oss-upload-toolbar > button { grid-column: 2; justify-self: end; }
+.oss-upload-toolbar small { grid-column: 1; grid-row: 2; align-self: center; overflow-wrap: anywhere; }
+.oss-batch-section { display: grid; gap: 10px; }
+.oss-batch-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.oss-batch-progress { display: grid; gap: 8px; min-width: 0; border-top: 1px solid var(--border); padding-top: 10px; }
+.oss-batch-progress p { margin: 0; overflow-wrap: anywhere; }
+.oss-batch-progress progress { width: 100%; }
+.oss-batch-results { max-height: 280px; overflow: auto; }
+.oss-batch-results td { overflow-wrap: anywhere; max-width: 340px; }
+.oss-batch-results td small { display: block; }
+.oss-batch-dialog textarea { width: 100%; min-width: 0; resize: vertical; }
+.oss-batch-dialog p { margin: 0; }
+.oss-query-results-dialog { width: min(1100px, calc(100vw - 32px)); }
+.oss-query-results-dialog .oss-batch-results { max-height: 55vh; }
+.oss-select-cell { width: 36px; }
+.oss-select-cell input { width: auto; }
 .oss-object-key { overflow-wrap: anywhere; max-width: 380px; }
+.oss-object-details { width: min(850px, calc(100vw - 32px)); max-height: 85vh; overflow: auto; padding: 24px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: inherit; }
+.oss-object-details::backdrop { background: rgb(0 0 0 / 55%); }
+.oss-details-heading { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
+.oss-details-heading h2 { margin: 0; font-size: 18px; overflow-wrap: anywhere; }
+.oss-details-heading button { flex-shrink: 0; }
+.oss-details-properties { display: grid; gap: 12px; margin: 24px 0; }
+.oss-details-properties > div { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 16px; }
+.oss-details-properties dt { color: var(--muted); }
+.oss-details-properties dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.oss-metadata-table { table-layout: fixed; }
+.oss-metadata-table th:first-child { width: 30%; }
+.oss-metadata-table td { overflow-wrap: anywhere; white-space: pre-wrap; }
+
+@media (max-width: 720px) {
+  .oss-manager { padding: 16px; }
+  .oss-connection-state { align-self: flex-start; }
+  .oss-connection-toolbar { grid-template-columns: minmax(0, 1fr); }
+  .oss-instance-actions { justify-self: start; }
+  .oss-upload-toolbar { grid-template-columns: minmax(0, 1fr); }
+  .oss-upload-toolbar > button { grid-column: 1; justify-self: start; }
+  .oss-upload-toolbar small { grid-row: auto; }
+}
+
+@media (max-width: 960px) {
+  .oss-path-toolbar { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (min-width: 721px) and (max-width: 1100px) {
+  .oss-connection-toolbar { grid-template-columns: minmax(0, 1fr) auto; }
+  .oss-instance-actions { grid-column: 1 / -1; justify-self: start; }
+}
+
+@media (max-width: 520px) {
+  .oss-instance-form .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .oss-object-details { padding: 16px; }
+  .oss-details-properties > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
 
 .site-link-drag-handle { cursor: grab; touch-action: none; user-select: none; font-size: 22px; min-width: 42px; margin-left: auto; }
 .site-link-drag-handle:active { cursor: grabbing; }

@@ -43,6 +43,9 @@ import type {
   OssInstanceInfo,
   OssInstances,
   OssObjects,
+  OssObjectDetails,
+  OssBatchInput,
+  OssBatchJob,
 } from "./types";
 
 export interface SftpTransferProgress {
@@ -84,6 +87,9 @@ export interface DebugConnection {
   vm: string;
   service?: string | null;
   action?: string | null;
+  instance?: string;
+  bucket?: string;
+  endpoint?: string;
   user: string;
   host: string;
   port: number;
@@ -96,6 +102,7 @@ export interface DebugConnection {
 export interface DebugConnectionsResponse {
   ssh: DebugConnection[];
   sftp: DebugConnection[];
+  oss: DebugConnection[];
 }
 
 const isViteDevServer = window.location.port === "5173";
@@ -299,14 +306,14 @@ export function deleteUser(userId: number): Promise<{ status: string }> {
   });
 }
 
-export function closeDebugConnection(source: "ssh" | "sftp", id: string): Promise<{ closed: boolean }> {
+export function closeDebugConnection(source: "ssh" | "sftp" | "oss", id: string): Promise<{ closed: boolean }> {
   return request<{ closed: boolean }>(`/api/debug/connections/${source}/${encodeURIComponent(id)}/close`, {
     method: "POST",
   });
 }
 
-export function closeAllDebugConnections(): Promise<{ closed_ssh: number; closed_sftp_pool: boolean }> {
-  return request<{ closed_ssh: number; closed_sftp_pool: boolean }>("/api/debug/connections/close-all", {
+export function closeAllDebugConnections(): Promise<{ closed_ssh: number; closed_sftp_pool: boolean; closed_oss: number }> {
+  return request<{ closed_ssh: number; closed_sftp_pool: boolean; closed_oss: number }>("/api/debug/connections/close-all", {
     method: "POST",
   });
 }
@@ -799,6 +806,8 @@ export const deleteOssBucket = (site: string, instance: string, bucket: string) 
   request(`${ossPath(site, instance)}/buckets?${new URLSearchParams({ bucket })}`, { method: "DELETE" });
 export const getOssObjects = (site: string, instance: string, bucket: string, prefix: string, continuation = "") =>
   request<OssObjects>(`${ossPath(site, instance)}/objects?${new URLSearchParams({ bucket, prefix, continuation })}`);
+export const getOssObjectDetails = (site: string, instance: string, bucket: string, key: string) =>
+  request<OssObjectDetails>(`${ossPath(site, instance)}/objects/metadata?${new URLSearchParams({ bucket, key })}`);
 export const deleteOssObject = (site: string, instance: string, bucket: string, key: string) =>
   request(`${ossPath(site, instance)}/objects?${new URLSearchParams({ bucket, key })}`, { method: "DELETE" });
 export const uploadOssObject = (site: string, instance: string, bucket: string, key: string, file: File) =>
@@ -810,8 +819,23 @@ export const disconnectOss = (site: string, instance: string, keepalive = false)
     method: "POST", body: JSON.stringify({ site, instance }), keepalive,
   }, false);
 
-export async function downloadOssObject(site: string, instance: string, bucket: string, key: string) {
-  const path = `${ossPath(site, instance)}/download?${new URLSearchParams({ bucket, key })}`;
+export const startOssBatch = (site: string, instance: string, input: OssBatchInput) =>
+  request<OssBatchJob>(`${ossPath(site, instance)}/batch/${input.action}`, {
+    method: "POST", body: JSON.stringify(input),
+  });
+export const getCurrentOssJob = (site: string, instance: string) =>
+  request<{ job: OssBatchJob | null }>(`${ossPath(site, instance)}/jobs`);
+export const getOssJob = (site: string, instance: string, id: string) =>
+  request<OssBatchJob>(`${ossPath(site, instance)}/jobs/${encodeURIComponent(id)}`);
+export const stopOssJob = (site: string, instance: string, id: string) =>
+  request<OssBatchJob>(`${ossPath(site, instance)}/jobs/${encodeURIComponent(id)}/stop`, { method: "POST" });
+export const downloadOssJob = (site: string, instance: string, id: string) =>
+  downloadOssFile(`${ossPath(site, instance)}/jobs/${encodeURIComponent(id)}/download`, "batch-download.zip");
+
+export const downloadOssObject = (site: string, instance: string, bucket: string, key: string) =>
+  downloadOssFile(`${ossPath(site, instance)}/download?${new URLSearchParams({ bucket, key })}`, key);
+
+async function downloadOssFile(path: string, key: string) {
   const generation = authenticationGeneration;
   const response = await fetch(`${API_BASE}${path}`, { credentials: "omit", headers: authenticationHeaders() });
   if (!response.ok) {

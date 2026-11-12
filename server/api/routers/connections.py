@@ -5,7 +5,7 @@ from typing_extensions import Annotated
 from fastapi import APIRouter, HTTPException, Path as ApiPath, Query, Request
 from fastapi.responses import Response
 
-from ... import audit, config_store
+from ... import audit, config_store, oss_pool
 from ...connection_debug import close_connection, close_connections_for_owner, list_connections
 from ...connection_exports import (
     ConnectionExportError,
@@ -68,7 +68,7 @@ def close_current_user_sftp_connections(request: Request) -> dict[str, int]:
     return {"closed_sftp": close_sftp_pool_user(user.id)}
 
 
-@router.get("/api/debug/connections", summary="List active SSH and pooled SFTP connections")
+@router.get("/api/debug/connections", summary="List SSH, pooled SFTP and MinIO/OSS clients")
 async def debug_connections(request: Request) -> dict[str, list[dict[str, object]]]:
     user = require_dev_user(request)
     result = {
@@ -78,9 +78,13 @@ async def debug_connections(request: Request) -> dict[str, list[dict[str, object
             for connection in list_sftp_pool_connections()
             if user.can_remote_access(str(connection.get("site") or ""))
         ],
+        "oss": [
+            connection for connection in oss_pool.list_clients()
+            if user.can_oss_access(str(connection.get("site") or ""))
+        ],
     }
     owners = {}
-    for connection in result["ssh"] + result["sftp"]:
+    for connection in result["ssh"] + result["sftp"] + result["oss"]:
         owner_id = connection.get("owner_user_id")
         if isinstance(owner_id, int) and owner_id not in owners:
             if owner_id == user.id:
@@ -115,7 +119,7 @@ def debug_close_sftp_connection(connection_id: str, request: Request) -> dict[st
     return {"closed": close_sftp_pool_connection(connection_id)}
 
 
-@router.post("/api/debug/connections/close-all", summary="Close all debug-managed SSH and SFTP connections")
+@router.post("/api/debug/connections/close-all", summary="Close all debug-managed SSH, SFTP and MinIO/OSS clients")
 def debug_close_all_connections(request: Request) -> dict[str, object]:
     user = require_dev_user(request)
     ssh_ids = [
@@ -130,7 +134,24 @@ def debug_close_all_connections(request: Request) -> dict[str, object]:
     ]
     closed_ssh = sum(1 for connection_id in ssh_ids if close_connection(connection_id))
     closed_sftp = sum(1 for connection_id in sftp_ids if close_sftp_pool_connection(connection_id))
-    return {"closed_ssh": closed_ssh, "closed_sftp_pool": closed_sftp > 0}
+    oss_ids = [
+        str(connection["id"]) for connection in oss_pool.list_clients()
+        if user.can_oss_access(str(connection.get("site") or ""))
+    ]
+    closed_oss = sum(1 for connection_id in oss_ids if oss_pool.close_client(connection_id))
+    return {"closed_ssh": closed_ssh, "closed_sftp_pool": closed_sftp > 0, "closed_oss": closed_oss}
+
+
+@router.post("/api/debug/connections/oss/{connection_id}/close", summary="Close one pooled MinIO/OSS client")
+def debug_close_oss_connection(connection_id: str, request: Request) -> dict[str, object]:
+    user = require_dev_user(request)
+    connection = next((item for item in oss_pool.list_clients() if item["id"] == connection_id), None)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="OSS connection not found.")
+    if not user.can_oss_access(str(connection["site"])):
+        raise HTTPException(status_code=403, detail="You do not have access to this connection.")
+    set_audit_target(request, resource_type="oss", site=str(connection["site"]), target_action=str(connection["instance"]))
+    return {"closed": oss_pool.close_client(connection_id)}
 
 
 def _exportable_vm(site: str, vm_name: str, request: Request) -> VMConfig:

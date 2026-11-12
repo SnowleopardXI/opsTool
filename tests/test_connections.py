@@ -459,14 +459,56 @@ class ConnectionOwnerApiTests(unittest.IsolatedAsyncioTestCase):
             ]
         ), patch.object(connections, "list_sftp_pool_connections", return_value=[
             {"id": "sftp", "site": "lab", "owner_user_id": 8}
+        ]), patch.object(connections.oss_pool, "list_clients", return_value=[
+            {"id": "oss", "site": "oss-lab", "owner_user_id": 8},
+            {"id": "hidden-oss", "site": "secret", "owner_user_id": 99},
         ]), patch.object(connections.audit, "get_user", new_callable=AsyncMock) as lookup:
+            viewer.can_oss_access.side_effect = lambda site: site == "oss-lab"
             lookup.return_value = {"name": "bob", "dc": "LAB", "display_name": "Bob", "mail": "private"}
             result = await connections.debug_connections(Mock())
         self.assertEqual(len(result["ssh"]), 1)
         self.assertEqual(result["ssh"][0]["owner_username"], "LAB/alice")
         self.assertEqual(result["sftp"][0]["owner_display_name"], "Bob")
+        self.assertEqual(len(result["oss"]), 1)
+        self.assertEqual(result["oss"][0]["owner_display_name"], "Bob")
         self.assertNotIn("private", str(result))
         lookup.assert_awaited_once_with(8)
+
+    async def test_debug_oss_close_is_developer_only_and_checks_oss_permission(self) -> None:
+        from fastapi import HTTPException
+        from server.api.routers import connections
+        viewer = Mock()
+        item = {"id": "oss", "site": "lab", "instance": "one"}
+        with patch.object(connections, "require_dev_user", return_value=viewer) as require_dev, patch.object(
+            connections.oss_pool, "list_clients", return_value=[item]
+        ), patch.object(connections.oss_pool, "close_client", return_value=True) as close:
+            viewer.can_oss_access.return_value = False
+            with self.assertRaises(HTTPException) as denied:
+                connections.debug_close_oss_connection("oss", Mock())
+            self.assertEqual(denied.exception.status_code, 403)
+            close.assert_not_called()
+            viewer.can_oss_access.return_value = True
+            self.assertEqual(connections.debug_close_oss_connection("oss", Mock()), {"closed": True})
+            close.assert_called_once_with("oss")
+            with self.assertRaises(HTTPException) as missing:
+                connections.debug_close_oss_connection("missing", Mock())
+            self.assertEqual(missing.exception.status_code, 404)
+            require_dev.assert_called()
+
+    async def test_debug_close_all_closes_only_visible_oss_clients(self) -> None:
+        from server.api.routers import connections
+        viewer = Mock()
+        viewer.can_oss_access.side_effect = lambda site: site == "lab"
+        with patch.object(connections, "require_dev_user", return_value=viewer), patch.object(
+            connections, "list_connections", return_value=[]
+        ), patch.object(connections, "list_sftp_pool_connections", return_value=[]), patch.object(
+            connections.oss_pool, "list_clients", return_value=[
+                {"id": "visible", "site": "lab"}, {"id": "hidden", "site": "secret"},
+            ]
+        ), patch.object(connections.oss_pool, "close_client", return_value=True) as close:
+            result = connections.debug_close_all_connections(Mock())
+        self.assertEqual(result["closed_oss"], 1)
+        close.assert_called_once_with("visible")
 
 
 if __name__ == "__main__":

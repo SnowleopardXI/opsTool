@@ -40,7 +40,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import audit, config_store, oss_pool
+from . import audit, config_store, oss_jobs, oss_pool
 from .api.audit_context import (
     client_ip as _client_ip,
     populate_ssh_audit_target as _populate_ssh_audit_target,
@@ -369,8 +369,9 @@ async def lifespan(_app: FastAPI):
             try:
                 await asyncio.to_thread(close_idle_sftp_pool_connections)
                 await asyncio.to_thread(oss_pool.close_idle_clients)
+                await asyncio.to_thread(oss_jobs.store.reap)
             except Exception:
-                logger.exception("Failed to reap idle SFTP connections.")
+                logger.exception("Failed to reap idle connections or expired OSS tasks.")
 
     reaper_task = asyncio.create_task(reap_idle_sftp_connections())
     try:
@@ -379,6 +380,7 @@ async def lifespan(_app: FastAPI):
         reaper_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await reaper_task
+        await oss_jobs.store.close()
         close_sftp_pool()
         oss_pool.close_clients()
         await audit.close()
@@ -754,6 +756,7 @@ async def put_config(
                 changed_vms.add(vm_name)
         _close_sftp_vm_dependencies(site, changed_vms, *configs.values(), existing)
         if existing.oss_instances != saved.oss_instances:
+            oss_jobs.store.stop(site=site)
             await asyncio.to_thread(oss_pool.close_clients, site=site)
         return saved
 
@@ -785,6 +788,7 @@ async def save_oss_instance(site: str, instance: str, payload: OssInstanceUpdate
             raise HTTPException(status_code=404, detail="Site not found.") from exc
         except config_store.ConfigStoreError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+    oss_jobs.store.stop(site=site, instance=instance)
     await asyncio.to_thread(oss_pool.close_clients, site=site, instance=instance)
     return OssInstanceInfo(**value.model_dump())
 
@@ -805,6 +809,7 @@ async def delete_oss_instance(site: str, instance: str, request: Request) -> dic
             raise HTTPException(status_code=404, detail="Site not found.") from exc
         except config_store.ConfigStoreError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+    oss_jobs.store.stop(site=site, instance=instance)
     await asyncio.to_thread(oss_pool.close_clients, site=site, instance=instance)
     return {"deleted": instance}
 
@@ -1608,6 +1613,7 @@ async def rename_config(
             raise
 
         _close_sftp_vm_dependencies(site, set(original.vms), *original_configs.values())
+        oss_jobs.store.stop(site=site)
         await asyncio.to_thread(oss_pool.close_clients, site=site)
         return configs[new_site]
 
@@ -1710,6 +1716,7 @@ async def delete_config(
                 logger.exception("Failed to restore site config %s after reference cleanup failed.", site)
             raise
         close_sftp_pool_site(site)
+        oss_jobs.store.stop(site=site)
         await asyncio.to_thread(oss_pool.close_clients, site=site)
         return {"status": "deleted"}
 

@@ -32,6 +32,28 @@ class OssPoolTests(unittest.TestCase):
     def tearDown(self):
         oss_pool.close_clients()
 
+    def test_debug_listing_has_opaque_ids_owner_and_activity_without_credentials(self):
+        with patch.object(oss_pool, "_new_client", side_effect=lambda config: Mock()):
+            with oss_pool.lease_client("user:7:private-session", "lab", "one", instance(bucket="fixture-bucket")) as first:
+                active = oss_pool.list_clients()[0]
+                self.assertEqual(active["owner_user_id"], 7)
+                self.assertEqual(active["state"], "running")
+            idle = oss_pool.list_clients()[0]
+            self.assertEqual(idle["state"], "idle")
+            self.assertEqual(idle["instance"], "one")
+            self.assertEqual(idle["bucket"], "fixture-bucket")
+            for value in ("private-session", "fixture-access", "fixture-secret"):
+                self.assertNotIn(value, str(idle))
+            with oss_pool.lease_client("user:8:other-session", "lab", "one", instance()) as second:
+                pass
+            self.assertTrue(oss_pool.close_client(str(idle["id"])))
+            first.close.assert_called_once()
+            second.close.assert_not_called()
+            self.assertFalse(oss_pool.close_client(str(idle["id"])))
+            with oss_pool.lease_client("user:7:private-session", "lab", "one", instance()) as replacement:
+                self.assertIsNot(replacement, first)
+            self.assertEqual(len(oss_pool.list_clients()), 2)
+
     def test_connections_are_isolated_by_user_session_site_and_instance(self):
         with patch.object(oss_pool, "_new_client", side_effect=lambda config: Mock()) as factory:
             clients = []
@@ -87,6 +109,35 @@ class OssPoolTests(unittest.TestCase):
                 release.set()
             operation.result(timeout=5)
             self.assertEqual(closing.result(timeout=5), 1)
+
+    def test_debug_close_waits_for_a_request_and_does_not_close_a_replacement(self):
+        entered = threading.Event()
+        release = threading.Event()
+
+        def hold():
+            with oss_pool.lease_client("a", "lab", "one", instance()) as client:
+                entered.set()
+                self.assertTrue(release.wait(5))
+                return client
+
+        with patch.object(oss_pool, "_new_client", side_effect=lambda config: Mock()), ThreadPoolExecutor(max_workers=2) as pool:
+            request = pool.submit(hold)
+            self.assertTrue(entered.wait(5))
+            connection_id = str(oss_pool.list_clients()[0]["id"])
+            closing = pool.submit(oss_pool.close_client, connection_id)
+            try:
+                self.assertFalse(closing.done())
+                with oss_pool.lease_client("b", "lab", "one", instance()) as other:
+                    other.close.assert_not_called()
+            finally:
+                release.set()
+            first = request.result(timeout=5)
+            self.assertTrue(closing.result(timeout=5))
+            first.close.assert_called_once()
+            with oss_pool.lease_client("a", "lab", "one", instance()) as replacement:
+                self.assertIsNot(first, replacement)
+            self.assertFalse(oss_pool.close_client(connection_id))
+            replacement.close.assert_not_called()
 
     def test_real_sdk_signs_and_transfers_against_an_isolated_http_fixture(self):
         stored = {}
@@ -145,6 +196,21 @@ class OssPoolTests(unittest.TestCase):
             thread.join(timeout=5)
 
 
+class OssConfigurationTests(unittest.TestCase):
+    def test_region_can_be_omitted_or_blank_for_a_named_bucket(self):
+        for region in ({}, {"region": ""}, {"region": "  "}):
+            with self.subTest(region=region):
+                config = instance(bucket="fixture-bucket", **region)
+                self.assertEqual(config.bucket, "fixture-bucket")
+                self.assertEqual(config.region, "us-east-1")
+
+    def test_bucket_is_optional_for_legacy_configs_and_validated_when_provided(self):
+        self.assertEqual(instance().bucket, "")
+        for bucket in ("ab", "bad/bucket", "bad bucket", "BadBucket", "a" * 64):
+            with self.subTest(bucket=bucket), self.assertRaises(ValidationError):
+                instance(bucket=bucket)
+
+
 class OssApiTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -172,6 +238,11 @@ class OssApiTests(unittest.TestCase):
                 "CommonPrefixes": [{"Prefix": "folder/"}],
                 "Contents": [{"Key": "文件 +%.txt", "Size": 7, "LastModified": datetime(2026, 1, 1, tzinfo=timezone.utc)}],
                 "NextContinuationToken": "opaque+token",
+            }
+            client.head_object.return_value = {
+                "ContentLength": 7, "LastModified": datetime(2026, 1, 1, tzinfo=timezone.utc),
+                "ContentType": "text/plain", "ETag": '"fixture-etag"',
+                "Metadata": {"project": "fixture"},
             }
             client.download_fileobj.side_effect = lambda bucket, key, target: target.write(b"fixture")
             self.clients.append(client)
@@ -216,6 +287,7 @@ class OssApiTests(unittest.TestCase):
                     response = self.client.request(method, self.base + suffix, **kwargs)
                     self.assertEqual(response.status_code, 200 if granted and not oss_readonly and not global_readonly else 403, response.text)
                 self.assertEqual(self.client.get(self.base + "/download", params={"bucket": "bucket", "key": "x"}).status_code, 200 if granted else 403)
+                self.assertEqual(self.client.get(self.base + "/objects/metadata", params={"bucket": "bucket", "key": "x"}).status_code, 200 if granted else 403)
         self.assertEqual(self.clients[0].create_bucket.call_count, 1)
         self.assertEqual(self.clients[0].delete_bucket.call_count, 1)
         self.assertEqual(self.clients[0].delete_object.call_count, 1)
@@ -238,6 +310,75 @@ class OssApiTests(unittest.TestCase):
         self.assertEqual(response.content, b"fixture")
         self.assertEqual(response.headers["content-length"], "7")
         self.assertIn("a%20%2B%25%3F.txt", response.headers["content-disposition"])
+
+    def test_named_bucket_connects_without_listing_all_buckets_or_requiring_region(self):
+        self.user = make_user()
+        payload = {
+            "endpoint": "https://s3.example.invalid", "access_key": "new-access",
+            "secret_key": "new-secret", "bucket": "fixture-bucket", "region": "",
+        }
+        response = self.client.put("/api/configs/lab/oss/scoped", json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["bucket"], "fixture-bucket")
+        self.assertNotIn("new-secret", response.text)
+        saved = config_store.load_config("lab").oss_instances["scoped"]
+        self.assertEqual(saved.bucket, "fixture-bucket")
+        self.assertEqual(saved.region, "us-east-1")
+        metadata = self.client.get("/api/oss/lab/instances").json()
+        self.assertEqual(metadata["instances"]["scoped"]["bucket"], "fixture-bucket")
+        response = self.client.get("/api/oss/lab/scoped/objects", params={"bucket": "fixture-bucket"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.clients[0].list_buckets.assert_not_called()
+        self.clients[0].list_objects_v2.assert_called_once_with(
+            Bucket="fixture-bucket", Prefix="", Delimiter="/", MaxKeys=1000,
+        )
+
+    def test_object_metadata_preserves_exact_key_and_only_exposes_selected_fields(self):
+        key = "目录/a +%?.txt"
+        response = self.client.get(self.base + "/objects/metadata", params={"bucket": "bucket", "key": key})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.clients[0].head_object.assert_called_once_with(Bucket="bucket", Key=key)
+        self.assertEqual(response.json()["metadata"], {"project": "fixture"})
+        self.assertEqual(response.json()["content_type"], "text/plain")
+        self.assertEqual(response.json()["size"], 7)
+        self.assertEqual(response.json()["key"], key)
+        self.assertEqual(
+            datetime.fromisoformat(response.json()["modified_at"].replace("Z", "+00:00")),
+            datetime(2026, 1, 1, tzinfo=timezone.utc),
+        )
+        self.clients[0].head_object.return_value.update({
+            "VersionId": "fixture-version", "CacheControl": "max-age=60",
+            "ServerSideEncryption": "AES256",
+            "ResponseMetadata": {"HTTPHeaders": {"authorization": "fixture-secret"}},
+        })
+        response = self.client.get(self.base + "/objects/metadata", params={"bucket": "bucket", "key": key})
+        self.assertEqual(response.json()["version_id"], "fixture-version")
+        self.assertEqual(response.json()["cache_control"], "max-age=60")
+        self.assertEqual(response.json()["server_side_encryption"], "AES256")
+        self.assertNotIn("ResponseMetadata", response.json())
+        self.assertNotIn("fixture-secret", response.text)
+        self.clients[0].download_fileobj.assert_not_called()
+
+    def test_object_metadata_missing_optional_fields_and_missing_object(self):
+        params = {"bucket": "bucket", "key": "empty"}
+        self.client.get(self.base + "/objects/metadata", params=params)
+        self.clients[0].head_object.return_value = {"ContentLength": 0}
+        response = self.client.get(self.base + "/objects/metadata", params=params)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["metadata"], {})
+        self.assertEqual(response.json()["size"], 0)
+        self.assertIsNone(response.json()["modified_at"])
+        self.assertIsNone(response.json()["expires"])
+        for code, status in [("404", 404), ("AccessDenied", 502)]:
+            with self.subTest(code=code):
+                self.clients[0].head_object.side_effect = ClientError(
+                    {"Error": {"Code": code, "Message": "fixture-secret"}}, "HeadObject",
+                )
+                with self.assertLogs(oss.logger, level="WARNING"):
+                    response = self.client.get(self.base + "/objects/metadata", params=params)
+                self.assertEqual(response.status_code, status)
+                self.assertIn(code, response.json()["detail"])
+                self.assertNotIn("fixture-secret", response.text)
 
     def test_users_sessions_instances_and_disconnect_are_isolated(self):
         self.client.get(self.base + "/buckets")
@@ -267,6 +408,24 @@ class OssApiTests(unittest.TestCase):
         self.user = None
         self.assertEqual(self.client.get(self.base + "/buckets").status_code, 401)
         self.factory.assert_not_called()
+
+    def test_debug_lists_and_terminates_oss_clients_only_for_developers(self):
+        self.assertEqual(self.client.get(self.base + "/buckets").status_code, 200)
+        self.assertEqual(self.client.get("/api/debug/connections").status_code, 403)
+        connection_id = str(oss_pool.list_clients()[0]["id"])
+        close_path = f"/api/debug/connections/oss/{connection_id}/close"
+        self.assertEqual(self.client.post(close_path).status_code, 403)
+        self.clients[0].close.assert_not_called()
+        self.user = make_user()
+        response = self.client.get("/api/debug/connections")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["oss"][0]["id"], connection_id)
+        self.assertEqual(response.json()["oss"][0]["instance"], "one")
+        for value in ("fixture-access", "fixture-secret", "session-a"):
+            self.assertNotIn(value, response.text)
+        self.assertEqual(self.client.post(close_path).json(), {"closed": True})
+        self.clients[0].close.assert_called_once()
+        self.assertEqual(self.client.post(close_path).status_code, 404)
 
     def test_instance_config_crud_preserves_fields_and_reuses_blank_credentials(self):
         payload = {"endpoint": "https://s3.example.invalid", "access_key": "new-access", "secret_key": "new-secret"}
@@ -298,7 +457,10 @@ class OssApiTests(unittest.TestCase):
         self.assertNotIn("fixture-secret", response.text)
         self.clients[0].list_buckets.side_effect = EndpointConnectionError(endpoint_url="http://example.invalid")
         with self.assertLogs(oss.logger, level="WARNING"):
-            self.assertEqual(self.client.get(self.base + "/buckets").status_code, 502)
+            response = self.client.get(self.base + "/buckets")
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("EndpointConnectionError", response.json()["detail"])
+        self.assertNotIn("example.invalid", response.text)
 
     def test_endpoint_validation_and_instance_limit(self):
         for endpoint in ["file:///tmp", "https://user:secret@example.com", "https://example.com/path", "https://example.com?token=x", "https://example.com:bad"]:

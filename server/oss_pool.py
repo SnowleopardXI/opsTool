@@ -1,10 +1,14 @@
 """S3 clients scoped to a user session, site and instance."""
 
+from __future__ import annotations
+
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import threading
 import time
 from typing import Iterator
+from uuid import uuid4
 
 import boto3
 from botocore.client import BaseClient
@@ -19,6 +23,10 @@ class _Entry:
     client: BaseClient = field(repr=False)
     lock: threading.RLock = field(default_factory=threading.RLock)
     used_at: float = field(default_factory=time.monotonic)
+    id: str = field(default_factory=lambda: uuid4().hex)
+    started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    in_use: bool = False
 
 
 _lock = threading.Lock()
@@ -70,11 +78,46 @@ def lease_client(owner: str, site: str, instance: str, config: OssInstanceConfig
                 entry.lock.release()
             continue
         break
+    with _lock:
+        entry.in_use = True
+        entry.updated_at = datetime.now(timezone.utc)
     try:
         yield entry.client
     finally:
-        entry.used_at = time.monotonic()
+        with _lock:
+            entry.used_at = time.monotonic()
+            entry.updated_at = datetime.now(timezone.utc)
+            entry.in_use = False
         entry.lock.release()
+
+
+def list_clients() -> list[dict[str, object]]:
+    with _lock:
+        result = []
+        for (owner, site, instance), entry in _clients.items():
+            parts = owner.split(":", 2)
+            owner_id = int(parts[1]) if len(parts) == 3 and parts[0] == "user" and parts[1].isdigit() else None
+            result.append({
+                "id": entry.id, "kind": "oss", "site": site, "vm": "",
+                "instance": instance, "bucket": entry.config.bucket,
+                "endpoint": entry.config.endpoint, "owner_user_id": owner_id,
+                "state": "running" if entry.in_use else "idle",
+                "message": f"Instance: {instance}; Bucket: {entry.config.bucket or '(not configured)'}",
+                "started_at": entry.started_at.isoformat(),
+                "updated_at": entry.updated_at.isoformat(),
+            })
+        return result
+
+
+def close_client(connection_id: str) -> bool:
+    with _lock:
+        key = next((key for key, entry in _clients.items() if entry.id == connection_id), None)
+        if key is None:
+            return False
+        entry = _clients.pop(key)
+    with entry.lock:
+        entry.client.close()
+    return True
 
 
 def close_clients(*, owner: str | None = None, site: str | None = None, instance: str | None = None) -> int:
