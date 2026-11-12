@@ -55,7 +55,7 @@ from .api.dependencies import (
     visible_config,
 )
 from .api.middleware import AuthenticationAuditMiddleware
-from .api.routers import auth, connections, files, users, keys, oss
+from .api.routers import announcements, auth, connections, files, users, keys, oss
 from .api.tags import AUDIT, CONFIGS, HEALTH, OPENAPI_TAGS, SYSTEM
 from .executor import StreamResult, stream_action, stream_service_shell, stream_vm_shell
 from .health_checks import run_site_health_checks, run_vm_health_checks
@@ -458,6 +458,7 @@ app.include_router(auth.router)
 app.include_router(users.router)
 app.include_router(keys.router)
 app.include_router(oss.router)
+app.include_router(announcements.router)
 
 
 async def _send_ws_error(websocket: WebSocket, message: str) -> None:

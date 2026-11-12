@@ -79,6 +79,7 @@ import {
 import { ActionExecutionDialog } from "./components/ActionExecutionDialog";
 import { SiteLinks } from "./components/SiteLinks";
 import { TagManagement } from "./components/TagManagement";
+import { AnnouncementCenter } from "./components/AnnouncementCenter";
 const LazyKeysWorkspace = lazy(() => import("./components/KeysWorkspace").then((module) => ({ default: module.KeysWorkspace })));
 const LazyAccessManagement = lazy(() =>
   import("./components/AccessManagement").then((module) => ({ default: module.AccessManagement })),
@@ -1157,6 +1158,7 @@ export function OperationsConsole() {
             {user.is_dev && <span className="mode-badge">DEV</span>}
           </div>
           <div className="header-actions">
+            <AnnouncementCenter key={user.id} user={user} />
             {user.is_dev && <button className="button" type="button" onClick={() => void createSite()}>{englishWorkspace ? "New Site" : "新建站点"}</button>}
             <button className="button" type="button" onClick={() => void reloadData()} disabled={loading}>{englishWorkspace ? (loading ? "Refreshing..." : "Refresh Configuration") : (loading ? "刷新中..." : "刷新配置")}</button>
             <button className="theme-toggle" type="button" onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}>{englishWorkspace ? (theme === "dark" ? "Light Mode" : "Dark Mode") : (theme === "dark" ? "亮色模式" : "暗色模式")}</button>

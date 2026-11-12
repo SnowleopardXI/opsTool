@@ -281,6 +281,7 @@ async def initialize() -> None:
                     "007_split_remote_permissions.sql",
                     "008_read_only_groups.sql",
                     "009_oss_permissions.sql",
+                    "010_announcements.sql",
                 )
                 existing_admin = await connection.fetchrow(
                     """
@@ -375,6 +376,57 @@ async def close() -> None:
     if _pool is not None:
         await _pool.close()
         _pool = None
+
+
+async def list_announcements(user_id: int, *, unread_only: bool = False) -> list[dict[str, Any]]:
+    records = await _require_pool().fetch(
+        """
+        SELECT announcements.id, announcements.title, announcements.body,
+               announcements.author_name, announcements.created_at, reads.read_at
+        FROM maintain_tool_announcements AS announcements
+        LEFT JOIN maintain_tool_announcement_reads AS reads
+          ON reads.announcement_id = announcements.id AND reads.user_id = $1
+        WHERE ($2 = FALSE OR reads.read_at IS NULL)
+        ORDER BY announcements.created_at, announcements.id
+        """,
+        user_id, unread_only,
+    )
+    return [dict(record) for record in records]
+
+
+async def create_announcement(user: AuditUser, title: str, body: str) -> dict[str, Any]:
+    async with _require_pool().acquire() as connection:
+        async with connection.transaction():
+            record = await connection.fetchrow(
+                """
+                INSERT INTO maintain_tool_announcements (title, body, author_id, author_name)
+                VALUES ($1, $2, $3, $4)
+                RETURNING id, title, body, author_name, created_at
+                """,
+                title, body, user.id, user.display_name or user.username,
+            )
+            # The author has already read the content they just published.
+            read_at = await connection.fetchval(
+                """
+                INSERT INTO maintain_tool_announcement_reads (announcement_id, user_id)
+                VALUES ($1, $2) RETURNING read_at
+                """,
+                record["id"], user.id,
+            )
+    return {**dict(record), "read_at": read_at}
+
+
+async def read_announcement(user_id: int, announcement_id: int) -> Optional[datetime]:
+    return await _require_pool().fetchval(
+        """
+        INSERT INTO maintain_tool_announcement_reads (announcement_id, user_id)
+        SELECT id, $2 FROM maintain_tool_announcements WHERE id = $1
+        ON CONFLICT (announcement_id, user_id)
+        DO UPDATE SET read_at = maintain_tool_announcement_reads.read_at
+        RETURNING read_at
+        """,
+        announcement_id, user_id,
+    )
 
 
 async def list_user_action_variable_values(user_id: int) -> list[dict[str, Any]]:

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>Announcement fixture</title></head>
+<body>
+<div id="root"></div>
+<script type="module">
+  import React from "react";
+  import { createRoot } from "react-dom/client";
+  import { AnnouncementCenter } from "/web-v2/src/components/AnnouncementCenter.tsx";
+  import "/web-v2/src/styles.css";
+  import { createAnnouncementFixture } from "./announcement-fixture.mjs";
+  const fixture = createAnnouncementFixture({ admin: true });
+  window.fetch = async (input, options = {}) => {
+    const url = new URL(String(input), location.origin);
+    const { status, body } = fixture.respond(url, options.method || "GET", options.body ? JSON.parse(options.body) : undefined);
+    return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  };
+  document.documentElement.dataset.theme = "dark";
+  createRoot(document.getElementById("root")).render(React.createElement(AnnouncementCenter, {
+    user: { id: 101, is_dev: true, is_local_admin: false },
+  }));
+</script>
+</body>
+</html>

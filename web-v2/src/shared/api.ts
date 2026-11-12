@@ -24,6 +24,7 @@ import type {
   AccessGroup,
   AccessGroupInput,
   ActionValue,
+  Announcement,
   AdUserProfile,
   AuthUser,
   CombinedConfigsResponse,
@@ -47,6 +48,13 @@ import type {
   OssBatchInput,
   OssBatchJob,
 } from "./types";
+
+export const getAnnouncements = (unreadOnly = false) =>
+  request<Announcement[]>(`/api/announcements?${new URLSearchParams({ unread_only: String(unreadOnly) })}`);
+export const publishAnnouncement = (title: string, body: string) =>
+  request<Announcement>("/api/announcements", { method: "POST", body: JSON.stringify({ title, body }) });
+export const readAnnouncement = (id: number) =>
+  request<{ read_at: string }>(`/api/announcements/${id}/read`, { method: "POST" });
 
 export interface SftpTransferProgress {
   loaded: number;

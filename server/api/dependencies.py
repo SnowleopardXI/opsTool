@@ -144,6 +144,8 @@ async def enforce_read_only(request: HTTPConnection) -> None:
         return
     if request.method == "POST" and request.url.path in READ_ONLY_POST_PATHS:
         return
+    if request.method == "POST" and re.fullmatch(r"/api/announcements/[1-9]\d*/read", request.url.path):
+        return
     if request.method == "POST" and re.fullmatch(
         r"/api/oss/[^/]+/[^/]+/(?:batch/(?:query|download)|jobs/[^/]+/stop)", request.url.path,
     ):

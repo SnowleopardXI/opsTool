@@ -27,6 +27,7 @@ async function installOssFixture(page, { access = true, readOnly = false, admin 
     const respond = (body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
     state.requests.push({ pathname, method, params: Object.fromEntries(url.searchParams) });
     if (method === "OPTIONS") return route.fulfill({ status: 204 });
+    if (pathname === "/api/announcements" && method === "GET") return respond([]);
     if (/\/api\/oss\/FixtureSite\/[^/]+\/jobs\/fixture-batch\/download$/.test(pathname)) return route.fulfill({
       status: 200, contentType: "application/zip", body: "mock ZIP download; contents verified by backend tests",
       headers: { "Content-Disposition": 'attachment; filename="batch-download.zip"' },

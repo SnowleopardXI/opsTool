@@ -42,6 +42,15 @@ export interface AuthUser {
   navigation_sites?: string[];
 }
 
+export interface Announcement {
+  id: number;
+  title: string;
+  body: string;
+  author_name: string;
+  created_at: string;
+  read_at: string | null;
+}
+
 export interface AdUserProfile {
   sAMAccountName: string;
   displayName: string;

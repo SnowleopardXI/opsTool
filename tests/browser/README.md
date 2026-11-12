@@ -16,6 +16,8 @@
 
 `tests/browser/oss-bulk.html` 加载真实 `OssManager`，仅使用页面内的脱敏接口替身，可用于浏览器 MCP 验证批量存在性查询、下载的最新 JSON 筛选、文件/目录多选、ZIP 下载就绪与逐项结果。所有未声明的 API 均返回错误，不访问真实 MinIO。下载内容和后端权限由 `tests/test_oss_batch.py` 的隔离 SDK/API 测试验证，页面替身不代表真实远端联调。
 
+`announcements.playwright.cjs` 使用同一浏览器配置验证公告顺序阅读、已读后刷新不弹出、Markdown 安全渲染、管理员发布与失败重试。`announcements.html` 是浏览器 MCP 的独立模拟页面，加载真实公告组件；不代表真实数据库联调。公告存储、会话隔离和权限由 `python3 -m unittest tests.test_announcements -v` 使用临时 SQLite 数据库及真实应用接口验证；不会修改现有数据库。
+
 现有 `oss.playwright.cjs` 同时覆盖弹出工作区中的批量提交、停止、确认/取消删除、只读权限、结果恢复及响应式对话框。运行命令沿用 `playwright.config.cjs`；本机未安装 Playwright 自带浏览器时，可在临时配置中选择已有 Chrome，不修改项目配置。
 
 # 使用手册截图
