@@ -298,7 +298,7 @@ class OssApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["continuation"], "opaque+token")
         self.clients[0].list_objects_v2.assert_called_once_with(
-            Bucket="bucket", Prefix="目录/", Delimiter="/", MaxKeys=1000, ContinuationToken="next+",
+            Bucket="bucket", Prefix="目录/", Delimiter="/", MaxKeys=10, ContinuationToken="next+",
         )
         uploaded = []
         self.clients[0].upload_fileobj.side_effect = lambda source, bucket, key: uploaded.append((source.read(), bucket, key))
@@ -310,6 +310,22 @@ class OssApiTests(unittest.TestCase):
         self.assertEqual(response.content, b"fixture")
         self.assertEqual(response.headers["content-length"], "7")
         self.assertIn("a%20%2B%25%3F.txt", response.headers["content-disposition"])
+
+    def test_listing_accepts_configurable_page_sizes(self):
+        for size in (1, 25, 1000):
+            with self.subTest(page_size=size):
+                response = self.client.get(self.base + "/objects", params={"bucket": "bucket", "page_size": size})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.clients[0].list_objects_v2.assert_called_with(
+                    Bucket="bucket", Prefix="", Delimiter="/", MaxKeys=size,
+                )
+
+    def test_listing_rejects_invalid_page_sizes_before_sdk_calls(self):
+        for size in (0, 1001, "invalid", "1.5"):
+            with self.subTest(page_size=size):
+                response = self.client.get(self.base + "/objects", params={"bucket": "bucket", "page_size": size})
+                self.assertEqual(response.status_code, 422, response.text)
+        self.factory.assert_not_called()
 
     def test_named_bucket_connects_without_listing_all_buckets_or_requiring_region(self):
         self.user = make_user()
@@ -330,7 +346,7 @@ class OssApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.clients[0].list_buckets.assert_not_called()
         self.clients[0].list_objects_v2.assert_called_once_with(
-            Bucket="fixture-bucket", Prefix="", Delimiter="/", MaxKeys=1000,
+            Bucket="fixture-bucket", Prefix="", Delimiter="/", MaxKeys=10,
         )
 
     def test_object_metadata_preserves_exact_key_and_only_exposes_selected_fields(self):

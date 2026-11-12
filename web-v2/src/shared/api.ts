@@ -804,8 +804,8 @@ export const createOssBucket = (site: string, instance: string, bucket: string) 
   request(`${ossPath(site, instance)}/buckets`, { method: "POST", body: JSON.stringify({ bucket }) });
 export const deleteOssBucket = (site: string, instance: string, bucket: string) =>
   request(`${ossPath(site, instance)}/buckets?${new URLSearchParams({ bucket })}`, { method: "DELETE" });
-export const getOssObjects = (site: string, instance: string, bucket: string, prefix: string, continuation = "") =>
-  request<OssObjects>(`${ossPath(site, instance)}/objects?${new URLSearchParams({ bucket, prefix, continuation })}`);
+export const getOssObjects = (site: string, instance: string, bucket: string, prefix: string, continuation = "", pageSize = 10) =>
+  request<OssObjects>(`${ossPath(site, instance)}/objects?${new URLSearchParams({ bucket, prefix, continuation, page_size: String(pageSize) })}`);
 export const getOssObjectDetails = (site: string, instance: string, bucket: string, key: string) =>
   request<OssObjectDetails>(`${ossPath(site, instance)}/objects/metadata?${new URLSearchParams({ bucket, key })}`);
 export const deleteOssObject = (site: string, instance: string, bucket: string, key: string) =>

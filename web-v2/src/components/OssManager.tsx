@@ -29,6 +29,7 @@ export function OssManager({ site, onConfigChange, targetWindow }: {
   const [prefix, setPrefix] = useState("");
   const [pathInput, setPathInput] = useState("");
   const [objects, setObjects] = useState<OssObjects>(emptyObjects);
+  const [pageSize, setPageSize] = useState(10);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -102,8 +103,8 @@ export function OssManager({ site, onConfigChange, targetWindow }: {
     if (uploadInput.current) uploadInput.current.value = "";
   }
 
-  async function loadObjects(selectedBucket = bucket, selectedPrefix = prefix, continuation = "") {
-    const value = await getOssObjects(site, instance, selectedBucket, selectedPrefix, continuation);
+  async function loadObjects(selectedBucket = bucket, selectedPrefix = prefix, continuation = "", size = pageSize) {
+    const value = await getOssObjects(site, instance, selectedBucket, selectedPrefix, continuation, size);
     setBucket(selectedBucket);
     setPrefix(selectedPrefix);
     setPathInput(selectedPrefix);
@@ -117,7 +118,7 @@ export function OssManager({ site, onConfigChange, targetWindow }: {
       if (!configuredBucket) throw new Error("请先在编辑实例中配置 Bucket，再连接。");
       activeInstance.current = instance;
       try {
-        const initialObjects = await getOssObjects(site, instance, configuredBucket, "");
+        const initialObjects = await getOssObjects(site, instance, configuredBucket, "", "", pageSize);
         if (!mounted.current) return;
         setConnected(true);
         setBucket(configuredBucket);
@@ -263,6 +264,18 @@ export function OssManager({ site, onConfigChange, targetWindow }: {
             selected={selected} readOnly={Boolean(data?.read_only)} disabled={busy} targetWindow={targetWindow}
             onRunningChange={setBatchRunning} onDeleted={() => perform(() => loadObjects())} />
           <fieldset disabled={busy || batchRunning} className="oss-controls">
+          <div className="oss-actions oss-pagination">
+            <label>每页条数<select value={pageSize} onChange={(event) => {
+              const size = Number(event.target.value);
+              void perform(async () => {
+                await loadObjects(bucket, prefix, "", size);
+                setPageSize(size);
+              });
+            }}>
+              {[10, 20, 50, 100].map((size) => <option key={size} value={size}>{size} 条</option>)}
+            </select></label>
+            <span className="muted-text">文件夹也计入条数</span>
+          </div>
           <div className="table-wrap"><table>
             <thead><tr><th className="oss-select-cell"><input type="checkbox" aria-label="全选当前页" disabled={!visibleKeys.length}
               checked={visibleKeys.length > 0 && visibleKeys.every((key) => selected.includes(key))}

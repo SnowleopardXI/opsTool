@@ -295,6 +295,60 @@ test("moving to the next object page clears stale bulk selection", async ({ page
   expect(state.bulkInputs).toEqual([]);
 });
 
+test("page size changes reset pagination and selection while navigation retains the size", async ({ page: mainPage }) => {
+  await installOssFixture(mainPage);
+  const requests = [];
+  const keys = ["fixture.txt", ...Array.from({ length: 24 }, (_, index) => `file-${index + 1}.txt`)];
+  await mainPage.route("**/api/oss/FixtureSite/primary/objects?**", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    requests.push(Object.fromEntries(params));
+    const size = Number(params.get("page_size"));
+    const offset = Number(params.get("continuation") || 0);
+    const prefix = params.get("prefix") || "";
+    return route.fulfill({ contentType: "application/json", body: JSON.stringify({
+      prefixes: [], continuation: offset + size < keys.length ? String(offset + size) : "",
+      objects: keys.slice(offset, offset + size).map((key) => ({
+        key: prefix + key, size: 4, modified_at: "2026-01-01T00:00:00Z",
+      })),
+    }) });
+  });
+  const page = await openOss(mainPage);
+  await connect(page);
+  await expect(page.getByRole("combobox", { name: "每页条数", exact: true })).toHaveValue("10");
+  await expect(page.getByRole("checkbox", { name: /^选择 / })).toHaveCount(10);
+  await page.getByRole("button", { name: "下一页", exact: true }).click();
+  await page.getByRole("checkbox", { name: "选择 file-10.txt", exact: true }).check();
+  await page.getByRole("combobox", { name: "每页条数", exact: true }).selectOption("20");
+  await expect(page.getByRole("checkbox", { name: /^选择 / })).toHaveCount(20);
+  await expect(page.getByRole("checkbox", { name: "选择 fixture.txt", exact: true })).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "下载所选 ZIP", exact: true })).toBeDisabled();
+  expect(requests.at(-1)).toMatchObject({ page_size: "20", continuation: "", prefix: "" });
+  await page.getByRole("button", { name: "下一页", exact: true }).click();
+  await expect(page.getByRole("checkbox", { name: /^选择 / })).toHaveCount(5);
+  expect(requests.at(-1)).toMatchObject({ page_size: "20", continuation: "20" });
+  await page.getByLabel("路径", { exact: true }).fill("reports/");
+  await page.getByRole("button", { name: "打开 / 刷新对象", exact: true }).click();
+  await expect(page.getByRole("checkbox", { name: /^选择 / })).toHaveCount(20);
+  await expect(page.getByRole("combobox", { name: "每页条数", exact: true })).toHaveValue("20");
+  expect(requests.at(-1)).toMatchObject({ page_size: "20", continuation: "", prefix: "reports/" });
+});
+
+test("failed page size changes preserve the loaded page and selection", async ({ page: mainPage }) => {
+  await installOssFixture(mainPage);
+  await mainPage.route("**/api/oss/FixtureSite/primary/objects?**", (route) => {
+    if (new URL(route.request().url()).searchParams.get("page_size") !== "20") return route.fallback();
+    return route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ detail: "Fixture page size failed" }) });
+  });
+  const page = await openOss(mainPage);
+  await connect(page);
+  await page.getByRole("checkbox", { name: "选择 fixture.txt", exact: true }).check();
+  await page.getByRole("combobox", { name: "每页条数", exact: true }).selectOption("20");
+  await expect(page.getByRole("alert")).toContainText("Fixture page size failed");
+  await expect(page.getByRole("combobox", { name: "每页条数", exact: true })).toHaveValue("10");
+  await expect(page.getByRole("checkbox", { name: "选择 fixture.txt", exact: true })).toBeChecked();
+  await expect(page.getByRole("button", { name: "下载所选 ZIP", exact: true })).toBeEnabled();
+});
+
 test("full OSS access operates on files using only the instance configured bucket", async ({ page: mainPage }) => {
   const state = await installOssFixture(mainPage);
   const page = await openOss(mainPage);

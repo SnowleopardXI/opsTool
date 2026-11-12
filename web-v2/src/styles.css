@@ -3552,6 +3552,8 @@ table,
 .oss-connection-section > .oss-section-heading { grid-column: 1 / -1; margin: 0; }
 .oss-connection-toolbar { grid-column: 1; grid-row: 2; display: grid; grid-template-columns: minmax(180px, 360px) auto minmax(0, 1fr); align-items: end; gap: 10px 12px; }
 .oss-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.oss-pagination label { display: flex; align-items: center; gap: 8px; }
+.oss-pagination select { width: auto; }
 .oss-instance-actions { justify-self: end; }
 .oss-endpoint { grid-column: 1; grid-row: 3; margin: 0; font-size: 12px; overflow-wrap: anywhere; }
 .oss-instance-form .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 16px 0; }

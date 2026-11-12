@@ -221,11 +221,12 @@ def list_objects(
     site: str, instance: str, request: Request, bucket: Bucket,
     prefix: Annotated[str, Query(max_length=1024)] = "",
     continuation: Annotated[str, Query(max_length=8192)] = "",
+    page_size: Annotated[int, Query(ge=1, le=1000)] = 10,
 ) -> dict:
     set_audit_target(request, file_path=f"{bucket}/{prefix}")
     with _client(request, site, instance) as client:
         options = {"ContinuationToken": continuation} if continuation else {}
-        result = client.list_objects_v2(Bucket=bucket, Prefix=prefix, Delimiter="/", MaxKeys=1000, **options)
+        result = client.list_objects_v2(Bucket=bucket, Prefix=prefix, Delimiter="/", MaxKeys=page_size, **options)
     return {
         "prefixes": [item["Prefix"] for item in result.get("CommonPrefixes", [])],
         "objects": [
