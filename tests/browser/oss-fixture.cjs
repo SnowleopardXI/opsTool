@@ -1,6 +1,6 @@
 const info = { endpoint: "https://s3.example.invalid", bucket: "fixture-bucket", region: "us-east-1", path_style: true, verify_ssl: true };
 
-async function installOssFixture(page, { access = true, readOnly = false, admin = false, failConnection = false, failMetadata = false } = {}) {
+async function installOssFixture(page, { access = true, readOnly = false, admin = false, failConnection = false, failMetadata = false, ssh = false, failUploadAt = 0 } = {}) {
   const state = {
     instances: { primary: { ...info }, backup: { ...info, region: "backup" } },
     buckets: ["fixture-bucket"],
@@ -19,6 +19,7 @@ async function installOssFixture(page, { access = true, readOnly = false, admin 
   };
   const { createBatchFixture } = await import("./oss-batch-fixture.mjs");
   const batchResponse = createBatchFixture(state);
+  let uploadCount = 0;
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -37,12 +38,16 @@ async function installOssFixture(page, { access = true, readOnly = false, admin 
     if (pathname === "/api/auth/me") return respond({
       id: 101, dc: "fixture", name: "oss-user", display_name: "OSS Fixture User",
       is_dev: admin, is_local_admin: admin, all_sites: true, sites: [],
-      remote_access_all_sites: false, remote_access_sites: [],
+      remote_access_all_sites: ssh, remote_access_sites: [],
       file_access_all_sites: false, file_access_sites: [],
       oss_access_all_sites: access, oss_access_sites: [],
       oss_read_only_all_sites: readOnly, oss_read_only_sites: [],
     });
     if (pathname === "/api/version") return respond({ version: "fixture" });
+    if (ssh && pathname === "/api/connections/ssh/session-policy") return respond({
+      idle_timeout_seconds: 600, prompt_timeout_seconds: 60,
+    });
+    if (ssh && pathname === "/api/connections/ssh/close-all") return respond({ closed_ssh: 0 });
     if (pathname === "/api/debug/connections") return respond({ ssh: [], sftp: [], oss: state.debugOss });
     if (pathname === "/api/debug/connections/oss/oss-fixture/close") {
       state.debugOss = [];
@@ -54,7 +59,9 @@ async function installOssFixture(page, { access = true, readOnly = false, admin 
       return respond({ closed_ssh: 0, closed_sftp_pool: false, closed_oss: count });
     }
     if (pathname === "/api/configs/console-state") return respond({
-      combined: { configs: { FixtureSite: { site: "FixtureSite", tag: "Fixture", vms: {} } },
+      combined: { configs: { FixtureSite: { site: "FixtureSite", tag: "Fixture", vms: ssh ? {
+        FixtureVM: { ip: "192.0.2.10", user: "fixture", port: 22, services: {} },
+      } : {} } },
         scripts: { scripts: [] }, tags: [], tag_colors: {} }, action_variable_values: [],
     });
     if (pathname === "/api/oss/FixtureSite/instances") return respond({
@@ -99,6 +106,7 @@ async function installOssFixture(page, { access = true, readOnly = false, admin 
       if (failConnection) return respond({ detail: "Fixture connection failed" }, 502);
       const key = url.searchParams.get("key");
       if (method === "PUT") {
+        if (++uploadCount === failUploadAt) return respond({ detail: "Fixture upload failed" }, 502);
         state.objects[key] = request.postData();
         return respond({ key, size: Buffer.byteLength(state.objects[key]) });
       }

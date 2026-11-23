@@ -1,4 +1,6 @@
 const { test, expect } = require("@playwright/test");
+const { mkdir, writeFile } = require("node:fs/promises");
+const path = require("node:path");
 const { installOssFixture } = require("./oss-fixture.cjs");
 
 test.beforeEach(async ({ browser, headless }, testInfo) => {
@@ -30,6 +32,12 @@ async function confirm(page) {
   await page.getByRole("dialog").getByRole("button", { name: /^(确定|确认执行)$/ }).click();
 }
 
+async function chooseFolder(page, folder) {
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "上传文件夹", exact: true }).click();
+  await (await chooser).setFiles(folder);
+}
+
 test("no independent OSS grant hides entry and makes no OSS requests", async ({ page }) => {
   const state = await installOssFixture(page, { access: false });
   await openSite(page);
@@ -44,6 +52,7 @@ test("OSS read-only browses and downloads but has no mutation controls", async (
   await connect(page);
   await expect(page.getByText("OSS 只读：仅可浏览和下载，不能上传、删除或修改。")).toBeVisible();
   await expect(page.getByRole("button", { name: "上传 / 替换", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "上传文件夹", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "删除 fixture.txt", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "删除所选", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "批量查询", exact: true })).toBeEnabled();
@@ -281,7 +290,7 @@ test("moving to the next object page clears stale bulk selection", async ({ page
   await mainPage.route("**/api/oss/FixtureSite/primary/objects?**", (route) => {
     const next = new URL(route.request().url()).searchParams.get("continuation") === "next-page";
     return route.fulfill({ contentType: "application/json", body: JSON.stringify({
-      prefixes: [], continuation: next ? "" : "next-page",
+      prefixes: next ? ["second/"] : ["first/"], continuation: next ? "" : "next-page",
       objects: [{ key: next ? "next.txt" : "fixture.txt", size: 4, modified_at: "2026-01-01T00:00:00Z" }],
     }) });
   });
@@ -292,6 +301,9 @@ test("moving to the next object page clears stale bulk selection", async ({ page
   await page.getByRole("button", { name: "下一页", exact: true }).click();
   await expect(page.getByRole("checkbox", { name: "选择 next.txt", exact: true })).not.toBeChecked();
   await expect(page.getByRole("button", { name: "下载所选 ZIP", exact: true })).toBeDisabled();
+  const tree = page.getByRole("navigation", { name: "OSS 目录树", exact: true });
+  await expect(tree.getByRole("button", { name: "打开目录 first/", exact: true })).toBeVisible();
+  await expect(tree.getByRole("button", { name: "打开目录 second/", exact: true })).toBeVisible();
   expect(state.bulkInputs).toEqual([]);
 });
 
@@ -377,6 +389,67 @@ test("full OSS access operates on files using only the instance configured bucke
   expect(state.unexpected).toEqual([]);
 });
 
+test("folder upload skips the outer folder and keeps nested keys below the opened prefix", async ({ page: mainPage }, testInfo) => {
+  const state = await installOssFixture(mainPage);
+  state.objects["reports/root.txt"] = "old";
+  state.objects["reports/keep.txt"] = "keep";
+  const folder = testInfo.outputPath("project");
+  await mkdir(path.join(folder, "nested"), { recursive: true });
+  await mkdir(path.join(folder, "empty"));
+  await writeFile(path.join(folder, "root.txt"), "new");
+  await writeFile(path.join(folder, "nested", "中文 +%.txt"), "nested");
+  const page = await openOss(mainPage);
+  await connect(page);
+  await page.getByRole("button", { name: "reports/", exact: true }).click();
+  await expect(page.getByLabel("路径", { exact: true })).toHaveValue("reports/");
+  await page.getByLabel("路径", { exact: true }).fill("not-opened/");
+
+  await chooseFolder(page, folder);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("project");
+  await expect(dialog).toContainText("fixture-bucket/reports/");
+  await expect(dialog).toContainText("不创建最外层文件夹");
+  await expect(dialog).toContainText("覆盖同名对象");
+  await dialog.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(state.requests.filter(({ method }) => method === "PUT")).toEqual([]);
+
+  await chooseFolder(page, folder);
+  await confirm(page);
+  await expect(page.getByText("文件夹上传成功（2 个文件）", { exact: true })).toBeVisible();
+  expect(state.requests.filter(({ method }) => method === "PUT").map(({ params }) => params.key).sort()).toEqual([
+    "reports/nested/中文 +%.txt", "reports/root.txt",
+  ]);
+  expect(state.objects["reports/root.txt"]).toBe("new");
+  expect(state.objects["reports/nested/中文 +%.txt"]).toBe("nested");
+  expect(state.objects["reports/keep.txt"]).toBe("keep");
+  await expect(page.getByRole("button", { name: "project/", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "nested/", exact: true }).click();
+  await expect(page.getByRole("cell", { name: "中文 +%.txt", exact: true })).toBeVisible();
+  expect(state.unexpected).toEqual([]);
+});
+
+test("folder upload stops on failure and refreshes files that already reached OSS", async ({ page: mainPage }, testInfo) => {
+  const state = await installOssFixture(mainPage, { failUploadAt: 2 });
+  const folder = testInfo.outputPath("partial");
+  await mkdir(folder, { recursive: true });
+  for (const name of ["one.txt", "two.txt", "three.txt"]) await writeFile(path.join(folder, name), name);
+  const page = await openOss(mainPage);
+  await connect(page);
+  await chooseFolder(page, folder);
+  await confirm(page);
+  await expect(page.getByRole("alert")).toContainText("文件夹上传中止（已上传 1/3 个文件）");
+  const uploads = state.requests.filter(({ method }) => method === "PUT");
+  expect(uploads).toHaveLength(2);
+  await expect(page.getByRole("alert")).toContainText(uploads[1].params.key);
+  await expect(page.getByRole("alert")).toContainText("Fixture upload failed");
+  expect(uploads.every(({ params }) => !params.key.includes("/"))).toBe(true);
+  await expect(page.getByRole("cell", { name: path.basename(uploads[0].params.key), exact: true })).toBeVisible();
+  await expect(page.getByRole("cell", { name: path.basename(uploads[1].params.key), exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "上传文件夹", exact: true })).toBeEnabled();
+  expect(state.unexpected).toEqual([]);
+});
+
 test("two user contexts and multiple instances disconnect independently", async ({ browser }) => {
   const contexts = await Promise.all([browser.newContext(), browser.newContext()]);
   try {
@@ -459,7 +532,7 @@ test("OSS reuses its virtual tab without moving the site and closes independentl
   await popup.getByTitle("Close FixtureSite / MinIO / OSS", { exact: true }).click();
   await expect.poll(() => state.disconnected).toEqual(["primary"]);
   await expect(popup.locator(".console-tab")).toHaveCount(1);
-  await expect(popup.locator(".terminal-host")).toBeVisible();
+  await expect(popup.locator(".session-panel .xterm")).toBeVisible();
   expect(state.unexpected).toEqual([]);
   await popup.getByTitle("Close Fixture Shell", { exact: true }).click();
 });
@@ -528,6 +601,78 @@ test("nested names stay short while path navigation and object operations retain
   expect(state.unexpected).toEqual([]);
 });
 
+test("OSS directory tree follows navigation, supports collapse, and resets with the connection", async ({ page: mainPage }) => {
+  const state = await installOssFixture(mainPage);
+  state.objects["reports/nested/a.txt"] = "a";
+  state.objects["reports/b.txt"] = "b";
+  const page = await openOss(mainPage);
+  await connect(page);
+  const tree = page.getByRole("navigation", { name: "OSS 目录树", exact: true });
+  const files = page.getByRole("region", { name: "OSS 文件列表", exact: true });
+  const folder = tree.getByRole("button", { name: "打开目录 reports/", exact: true });
+  await folder.click();
+  await expect(folder).toHaveAttribute("aria-current", "location");
+  await expect(files.getByRole("cell", { name: "b.txt", exact: true })).toBeVisible();
+  const nested = tree.getByRole("button", { name: "打开目录 reports/nested/", exact: true });
+  await tree.getByRole("button", { name: "折叠目录 reports/", exact: true }).click();
+  await expect(nested).toHaveCount(0);
+  await tree.getByRole("button", { name: "展开目录 reports/", exact: true }).click();
+  await nested.click();
+  await expect(nested).toHaveAttribute("aria-current", "location");
+  await expect(files.getByLabel("路径", { exact: true })).toHaveValue("reports/nested/");
+  await expect(files.getByRole("cell", { name: "a.txt", exact: true })).toBeVisible();
+  const root = tree.getByRole("button", { name: "Bucket 根目录", exact: true });
+  await root.click();
+  await expect(root).toHaveAttribute("aria-current", "location");
+  await expect(nested).toBeVisible();
+  await tree.getByRole("button", { name: "折叠目录 reports/", exact: true }).click();
+  await files.getByLabel("路径", { exact: true }).fill("reports/nested");
+  await files.getByRole("button", { name: "打开 / 刷新对象", exact: true }).click();
+  await expect(nested).toHaveAttribute("aria-current", "location");
+  await page.getByRole("button", { name: "断开连接", exact: true }).click();
+  await expect(tree).toHaveCount(0);
+  await connect(page);
+  await expect(folder).toBeVisible();
+  await expect(nested).toHaveCount(0);
+  expect(state.unexpected).toEqual([]);
+});
+
+test("OSS directory pane fills the remaining height and scrolls without covering the footer", async ({ page: mainPage }) => {
+  const state = await installOssFixture(mainPage);
+  for (let index = 1; index <= 40; index++) {
+    state.objects[`dir-${index}/file.txt`] = "fixture";
+  }
+  const page = await openOss(mainPage);
+  await connect(page);
+  const tree = page.getByRole("navigation", { name: "OSS 目录树", exact: true });
+  const footer = tree.getByText("目录随右侧对象列表分页加载");
+  const lastDirectory = tree.getByRole("button", { name: "打开目录 dir-40/", exact: true });
+  const files = page.getByRole("region", { name: "OSS 文件列表", exact: true });
+
+  for (const height of [900, 600]) {
+    await page.setViewportSize({ width: 1440, height });
+    const treeBounds = await tree.boundingBox();
+    const filesBounds = await files.boundingBox();
+    const footerBounds = await footer.boundingBox();
+    expect(height - (treeBounds.y + treeBounds.height)).toBeLessThan(24);
+    expect(treeBounds.y + treeBounds.height).toBeCloseTo(filesBounds.y + filesBounds.height, 0);
+    expect(treeBounds.y + treeBounds.height - (footerBounds.y + footerBounds.height)).toBeLessThan(3);
+    await lastDirectory.scrollIntoViewIfNeeded();
+    await expect(lastDirectory).toBeInViewport({ ratio: 1 });
+    await expect(footer).toBeInViewport({ ratio: 1 });
+    expect((await lastDirectory.boundingBox()).y + (await lastDirectory.boundingBox()).height)
+      .toBeLessThanOrEqual((await footer.boundingBox()).y);
+    const scroll = tree.locator(".file-tree-scroll");
+    const treeScrollTop = await scroll.evaluate((element) => element.scrollTop);
+    expect(treeScrollTop).toBeGreaterThan(0);
+    expect(await files.evaluate((element) => element.scrollTop)).toBe(0);
+    await files.getByRole("button", { name: "dir-40/", exact: true }).scrollIntoViewIfNeeded();
+    expect(await files.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    expect(await scroll.evaluate((element) => element.scrollTop)).toBe(treeScrollTop);
+    await files.evaluate((element) => { element.scrollTop = 0; });
+  }
+});
+
 test("management controls reflow and the path field stays wide", async ({ page: mainPage }, testInfo) => {
   const state = await installOssFixture(mainPage, { admin: true });
   const page = await openOss(mainPage);
@@ -536,11 +681,17 @@ test("management controls reflow and the path field stays wide", async ({ page: 
   await expect(connectionPanel.locator("select")).toHaveCount(1);
   await expect(connectionPanel.getByLabel("路径", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("form", { name: "路径导航", exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 600 });
+  await expect(page.getByRole("row").filter({ hasText: "fixture.txt" })).toBeInViewport({ ratio: 1 });
   for (const width of [1440, 800, 540, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     expect(await page.evaluate(() => window.innerWidth)).toBe(width);
     const path = await page.getByLabel("路径", { exact: true }).boundingBox();
     expect(path.width).toBeGreaterThan(width === 1440 ? 800 : width - 150);
+    const tree = await page.getByRole("navigation", { name: "OSS 目录树", exact: true }).boundingBox();
+    const files = await page.getByRole("region", { name: "OSS 文件列表", exact: true }).boundingBox();
+    if (width === 1440) expect(tree.x + tree.width).toBeLessThan(files.x);
+    else expect(tree.y + tree.height).toBeLessThan(files.y);
     for (const selector of [".oss-connection-toolbar", ".oss-path-toolbar", ".oss-upload-toolbar"]) {
       const contained = await page.locator(selector).evaluateAll((elements) => elements.every((element) => {
         const outer = element.getBoundingClientRect();

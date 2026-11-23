@@ -51,6 +51,8 @@ export function OssManager({ site, onConfigChange, targetWindow }: {
   const [prefix, setPrefix] = useState("");
   const [pathInput, setPathInput] = useState("");
   const [objects, setObjects] = useState<OssObjects>(emptyObjects);
+  const [directoryPages, setDirectoryPages] = useState(new Map<string, string[]>());
+  const [collapsedDirectories, setCollapsedDirectories] = useState(new Set<string>());
   const [pageSize, setPageSize] = useState(10);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -58,12 +60,14 @@ export function OssManager({ site, onConfigChange, targetWindow }: {
   const [editor, setEditor] = useState<{ name: string; original: string | null; input: OssInstanceInput }>();
   const [file, setFile] = useState<File>();
   const [uploadName, setUploadName] = useState("");
+  const [folderUpload, setFolderUpload] = useState<{ completed: number; total: number }>();
   const [details, setDetails] = useState<OssObjectDetails>();
   const [selected, setSelected] = useState<string[]>([]);
   const [batchRunning, setBatchRunning] = useState(false);
   const activeInstance = useRef("");
   const mounted = useRef(false);
   const uploadInput = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
   const detailsDialog = useRef<HTMLDialogElement>(null);
   const editorDialog = useRef<HTMLDialogElement>(null);
   const visibleKeys = [...new Set([...objects.prefixes, ...objects.objects.map((object) => object.key)])];
@@ -118,6 +122,8 @@ export function OssManager({ site, onConfigChange, targetWindow }: {
     setPrefix("");
     setPathInput("");
     setObjects(emptyObjects);
+    setDirectoryPages(new Map());
+    setCollapsedDirectories(new Set());
     setFile(undefined);
     setUploadName("");
     setDetails(undefined);
@@ -132,6 +138,19 @@ export function OssManager({ site, onConfigChange, targetWindow }: {
     setPathInput(selectedPrefix);
     setObjects(value);
     setSelected([]);
+    setDirectoryPages((current) => {
+      const next = new Map(current);
+      const previous = continuation ? current.get(selectedPrefix) ?? [] : [];
+      next.set(selectedPrefix, [...new Set([...previous, ...value.prefixes])]);
+      return next;
+    });
+    setCollapsedDirectories((current) => {
+      const next = new Set(current);
+      for (let slash = selectedPrefix.indexOf("/"); slash >= 0; slash = selectedPrefix.indexOf("/", slash + 1)) {
+        next.delete(selectedPrefix.slice(0, slash + 1));
+      }
+      return next;
+    });
   }
 
   async function connectInstance() {
@@ -147,8 +166,9 @@ export function OssManager({ site, onConfigChange, targetWindow }: {
         setPrefix("");
         setPathInput("");
         setObjects(initialObjects);
+        setDirectoryPages(new Map([["", initialObjects.prefixes]]));
+        setCollapsedDirectories(new Set());
         setSelected([]);
-        setMessage("已连接");
       } finally {
         if (!mounted.current) await disconnectOss(site, instance, true);
       }
@@ -171,6 +191,64 @@ export function OssManager({ site, onConfigChange, targetWindow }: {
       setFile(undefined);
       setUploadName("");
       if (uploadInput.current) uploadInput.current.value = "";
+    });
+  }
+
+  async function uploadFolder(input: HTMLInputElement) {
+    const files = Array.from(input.files ?? []);
+    input.value = "";
+    if (!files.length || busy || batchRunning || data?.read_only) return;
+
+    const folder = files[0].webkitRelativePath.split("/")[0];
+    const entries = files.map((file) => {
+      const path = file.webkitRelativePath;
+      return { file, path, key: `${prefix}${path.slice(folder.length + 1)}` };
+    });
+    const encoder = new TextEncoder();
+    const invalid = entries.find(({ path, key }) => {
+      const parts = path.split("/");
+      return parts.length < 2 || parts[0] !== folder || parts.some((part) => !part || part === "." || part === "..")
+        || encoder.encode(key).length > 1024;
+    });
+    if (invalid) {
+      setMessage("");
+      setError(`无法上传文件夹：文件路径无效或对象路径超过 1024 字节（${invalid.path || invalid.file.name}）。`);
+      return;
+    }
+    if (!(await confirm(
+      `将「${folder}」中的 ${entries.length} 个文件上传到 ${bucket}/${prefix}？不创建最外层文件夹，保留子目录结构，覆盖同名对象，忽略空目录。`,
+      { context: `${site} / ${instance}` },
+    )) || !mounted.current) return;
+
+    await perform(async () => {
+      let completed = 0;
+      let failure = "";
+      try {
+        setFolderUpload({ completed, total: entries.length });
+        for (const { key, file } of entries) {
+          if (!mounted.current) return;
+          try {
+            await uploadOssObject(site, instance, bucket, key, file);
+          } catch (reason) {
+            failure = `文件夹上传中止（已上传 ${completed}/${entries.length} 个文件）：${key}：${reason instanceof Error ? reason.message : String(reason)}`;
+            break;
+          }
+          completed++;
+          if (mounted.current) setFolderUpload({ completed, total: entries.length });
+        }
+        if (!mounted.current) return;
+        if (completed) {
+          try {
+            await loadObjects();
+          } catch (reason) {
+            throw new Error(`${failure || `已上传 ${completed} 个文件`}；刷新列表失败：${reason instanceof Error ? reason.message : String(reason)}`);
+          }
+        }
+        if (failure) throw new Error(failure);
+        setMessage(`文件夹上传成功（${completed} 个文件）`);
+      } finally {
+        if (mounted.current) setFolderUpload(undefined);
+      }
     });
   }
 
@@ -200,6 +278,33 @@ export function OssManager({ site, onConfigChange, targetWindow }: {
       await onConfigChange();
       setMessage("OSS 实例配置已删除");
     });
+  }
+
+  function renderDirectories(parent: string) {
+    const children = directoryPages.get(parent) ?? [];
+    const slash = prefix.startsWith(parent) ? prefix.indexOf("/", parent.length) : -1;
+    const activeBranch = slash >= 0 ? prefix.slice(0, slash + 1) : "";
+    const directories = activeBranch && !children.includes(activeBranch) ? [...children, activeBranch] : children;
+    if (!directories.length) return null;
+    return <ul>{directories.map((directory) => {
+      const hasChildren = Boolean(directoryPages.get(directory)?.length) || prefix.startsWith(directory) && prefix !== directory;
+      const expanded = hasChildren && !collapsedDirectories.has(directory);
+      return <li key={directory}>
+        <div className={`file-tree-node oss-directory-node${prefix === directory ? " active" : ""}`}>
+          {hasChildren ? <button className="oss-directory-toggle" type="button" aria-expanded={expanded}
+            aria-label={`${expanded ? "折叠" : "展开"}目录 ${directory}`} onClick={() => setCollapsedDirectories((current) => {
+              const next = new Set(current);
+              if (next.has(directory)) next.delete(directory); else next.add(directory);
+              return next;
+            })}>{expanded ? "▾" : "▸"}</button> : <span aria-hidden="true" />}
+          <span className="file-tree-icon" aria-hidden="true">▰</span>
+          <button className="oss-directory-link file-tree-name" type="button" title={directory}
+            aria-label={`打开目录 ${directory}`} aria-current={prefix === directory ? "location" : undefined}
+            onClick={() => void perform(() => loadObjects(bucket, directory))}>{objectName(directory)}</button>
+        </div>
+        {expanded && renderDirectories(directory)}
+      </li>;
+    })}</ul>;
   }
 
   return <section className="panel oss-manager" aria-label="OSS 管理">
@@ -261,7 +366,25 @@ export function OssManager({ site, onConfigChange, targetWindow }: {
         </form></dialog>}
       </section>
     </fieldset>
-        {connected && bucket && <>
+        {connected && bucket && <div className="oss-file-workspace">
+          <nav className="panel file-browser oss-directory-pane" aria-label="OSS 目录树">
+            <div className="file-tree-heading"><div><h3>目录</h3><p title={bucket}>{bucket}</p></div></div>
+            <div className="file-tree-scroll">
+              <fieldset disabled={busy || batchRunning} className="oss-directory-controls">
+                <div className={`file-tree-node file-tree-root oss-directory-node${!prefix ? " active" : ""}`}>
+                  <span aria-hidden="true" />
+                  <span className="file-tree-icon" aria-hidden="true">▰</span>
+                  <button className="oss-directory-link file-tree-name" type="button"
+                    aria-current={!prefix ? "location" : undefined} onClick={() => void perform(() => loadObjects(bucket, ""))}>
+                    Bucket 根目录
+                  </button>
+                </div>
+                {renderDirectories("")}
+              </fieldset>
+            </div>
+            <small className="oss-directory-hint muted-text">目录随右侧对象列表分页加载</small>
+          </nav>
+          <section className="oss-file-pane" aria-label="OSS 文件列表">
           <fieldset disabled={busy || batchRunning} className="oss-controls">
           <form className="oss-section oss-path-toolbar" aria-label="路径导航" onSubmit={(event) => void submitPath(event)}>
             <label>路径<input className="monospace" placeholder="/（Bucket 根目录）" value={pathInput} onChange={(event) => setPathInput(event.target.value)} /></label>
@@ -277,9 +400,17 @@ export function OssManager({ site, onConfigChange, targetWindow }: {
               setFile(next);
               setUploadName(next?.name || "");
             }} /></label>
-            <label>文件名<input required pattern="[^/]+" title="只填写文件名，目录请在路径栏中打开" value={uploadName} onChange={(event) => setUploadName(event.target.value)} /></label>
-            <button className="button primary" type="submit" disabled={!file || !uploadName}>上传 / 替换</button>
-            <small className="muted-text">上传位置：{bucket}/{prefix}</small>
+            <label><span>文件名 <small id="oss-upload-location" className="muted-text oss-upload-location">上传位置：{bucket}/{prefix}</small></span>
+              <input required aria-label="文件名" aria-describedby="oss-upload-location" pattern="[^/]+" title="只填写文件名，目录请在路径栏中打开" value={uploadName} onChange={(event) => setUploadName(event.target.value)} /></label>
+            <div className="oss-actions oss-upload-actions">
+              <button className="button primary" type="submit" disabled={!file || !uploadName}>上传 / 替换</button>
+              <button className="button" type="button" onClick={() => folderInput.current?.click()}>上传文件夹</button>
+              <input ref={folderInput} type="file" hidden aria-label="选择上传文件夹" {...{ webkitdirectory: "" }}
+                onChange={(event) => void uploadFolder(event.currentTarget)} />
+            </div>
+            {folderUpload && <small className="muted-text oss-upload-progress" role="status">
+              正在上传文件夹：{folderUpload.completed}/{folderUpload.total} 个文件
+            </small>}
           </form>}
           </fieldset>
           <OssBatchActions key={`${instance}:${bucket}`} site={site} instance={instance} bucket={bucket} prefix={prefix}
@@ -325,8 +456,9 @@ export function OssManager({ site, onConfigChange, targetWindow }: {
           </table></div>
           {objects.continuation && <button className="button" onClick={() => void perform(() => loadObjects(bucket, prefix, objects.continuation))}>下一页</button>}
           </fieldset>
-        </>}
-    {busy && <p role="status">正在处理 OSS 请求…</p>}
+          </section>
+        </div>}
+    {busy && !folderUpload && <p role="status">正在处理 OSS 请求…</p>}
     {details && <dialog ref={detailsDialog} className="oss-object-details" aria-label={`文件详情：${objectName(details.key)}`} onClose={() => setDetails(undefined)}>
       <div className="oss-details-heading">
         <h2>{objectName(details.key)} · 文件详情</h2>

@@ -48,10 +48,11 @@ interface ConsoleSession {
   state: SessionState;
   panel: HTMLElement;
   terminal: Terminal;
-  fitAddon: FitAddon;
+  fitTerminal: () => void;
+  scheduleFit: () => void;
   socket: WebSocket | null;
   socketFactory?: () => WebSocket;
-  resizeObserver: ResizeObserver;
+  stopFitting: () => void;
   reconnectable: boolean;
   unfocusedSince: number | null;
 }
@@ -329,8 +330,9 @@ function popupStyles() {
     .tool-button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
     .tool-button.danger { color: var(--danger); }
     .tool-button:disabled { cursor: not-allowed; opacity: .45; }
-    .terminal-host { min-height: 0; min-width: 0; overflow: hidden; padding: 9px; }
-    .terminal-host .xterm { height: 100%; }
+    /* FitAddon uses the host's computed size, so keep its spacing outside that box. */
+    .workspace-terminal-host { min-height: 0; min-width: 0; overflow: hidden; margin: 9px; }
+    .workspace-terminal-host .xterm { height: 100%; }
     .empty-console {
       align-items: center; color: var(--muted); display: flex; font-size: 12px;
       height: 100%; justify-content: center;
@@ -352,7 +354,7 @@ function resetClosedWindow() {
   clearIdleTimer();
   idlePromptOpen = false;
   for (const session of sessions.values()) {
-    session.resizeObserver.disconnect();
+    session.stopFitting();
     if (session.socket) {
       session.socket.onopen = null;
       session.socket.onmessage = null;
@@ -422,7 +424,7 @@ function ensureConsoleWindow(reservedWindow?: Window) {
         session.socket.onerror = null;
         session.socket.onclose = null;
       }
-      session.resizeObserver.disconnect();
+      session.stopFitting();
       session.terminal.dispose();
     }
     if (sessions.size > 0) {
@@ -501,7 +503,7 @@ function activateSession(id: string) {
   renderTabs();
   const terminalSession = sessions.get(id);
   if (terminalSession) {
-    terminalSession.fitAddon.fit();
+    terminalSession.scheduleFit();
     terminalSession.terminal.focus();
   }
   consoleWindow.focus();
@@ -530,7 +532,7 @@ function closeSession(id: string) {
     session.socket.onerror = null;
     session.socket.onclose = null;
   }
-  session.resizeObserver.disconnect();
+  session.stopFitting();
   session.terminal.dispose();
   session.panel.remove();
   sessions.delete(id);
@@ -650,7 +652,7 @@ function connectSession(session: ConsoleSession) {
   scheduleIdleCheck();
   socket.onopen = () => {
     session.state = "connected";
-    session.fitAddon.fit();
+    session.fitTerminal();
     socket.send(JSON.stringify({
       type: "resize",
       cols: session.terminal.cols,
@@ -695,7 +697,7 @@ function createPanel(popup: Window, id: string, title: string, context: string) 
         <button class="tool-button danger" type="button" data-connected-only disabled>Disconnect</button>
       </div>
     </div>
-    <div class="terminal-host"></div>
+    <div class="workspace-terminal-host"></div>
   `;
   const heading = panel.querySelector(".session-context strong");
   const detail = panel.querySelector(".session-context small");
@@ -732,7 +734,7 @@ export function openConsoleSession(
   }
 
   const panel = createPanel(popup, id, options.title, options.context);
-  const terminalHost = panel.querySelector<HTMLElement>(".terminal-host");
+  const terminalHost = panel.querySelector<HTMLElement>(".workspace-terminal-host");
   if (!terminalHost) return null;
   const terminal = new Terminal({
     cursorBlink: true,
@@ -751,13 +753,25 @@ export function openConsoleSession(
   const fitAddon = new FitAddon();
   terminal.loadAddon(fitAddon);
   terminal.open(terminalHost);
-  fitAddon.fit();
+  const fitTerminal = () => {
+    if (!panel.hidden && terminalHost.clientWidth && terminalHost.clientHeight) fitAddon.fit();
+  };
+  let fitFrame: number | null = null;
+  const scheduleFit = () => {
+    if (panel.hidden || fitFrame !== null) return;
+    fitFrame = popup.requestAnimationFrame(() => {
+      fitFrame = null;
+      fitTerminal();
+    });
+  };
+  fitTerminal();
   terminal.writeln(`\x1b[1;35m${options.title}\x1b[0m`);
   terminal.writeln(options.context);
   terminal.writeln("");
 
-  const resizeObserver = new ResizeObserver(() => fitAddon.fit());
+  const resizeObserver = new ResizeObserver(scheduleFit);
   resizeObserver.observe(terminalHost);
+  popup.addEventListener("resize", scheduleFit);
   const session: ConsoleSession = {
     id,
     title: options.title,
@@ -765,9 +779,14 @@ export function openConsoleSession(
     state: "preparing",
     panel,
     terminal,
-    fitAddon,
+    fitTerminal,
+    scheduleFit,
     socket: null,
-    resizeObserver,
+    stopFitting: () => {
+      resizeObserver.disconnect();
+      popup.removeEventListener("resize", scheduleFit);
+      if (fitFrame !== null) popup.cancelAnimationFrame(fitFrame);
+    },
     reconnectable: Boolean(options.reconnectable),
     unfocusedSince: Date.now(),
   };
@@ -832,7 +851,7 @@ export function closeConsoleWorkspace() {
       session.socket.onerror = null;
       session.socket.onclose = null;
     }
-    session.resizeObserver.disconnect();
+    session.stopFitting();
     session.terminal.dispose();
     session.panel.remove();
   }

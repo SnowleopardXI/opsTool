@@ -4,7 +4,7 @@ const output = process.env.PLAYWRIGHT_OUTPUT_DIR || path.join(__dirname, "result
 
 module.exports = {
   testDir: __dirname,
-  testMatch: ["oss.playwright.cjs", "announcements.playwright.cjs"],
+  testMatch: ["oss.playwright.cjs", "announcements.playwright.cjs", "ssh-layout.playwright.cjs"],
   workers: 1,
   retries: 0,
   timeout: 30000,
