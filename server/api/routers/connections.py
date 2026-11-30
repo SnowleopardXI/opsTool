@@ -46,7 +46,7 @@ from ..tags import CONNECTIONS
 router = APIRouter(tags=[CONNECTIONS])
 
 
-@router.get("/api/exports/sites.zip", summary="Export all Site inventories, URLs and referenced private keys", response_class=Response)
+@router.get("/api/exports/sites.zip", summary="Export Site inventories, URLs, OSS credentials, actions, shared scripts and private keys", response_class=Response)
 def export_sites_zip(request: Request) -> Response:
     from ...site_exports import inventory_zip
 
@@ -58,7 +58,7 @@ def export_sites_zip(request: Request) -> Response:
     for site in configs:
         require_site_access(request, site)
     try:
-        content = inventory_zip(configs)
+        content = inventory_zip(configs, config_store.load_scripts())
     except ConnectionExportError as exc:
         raise HTTPException(422, str(exc)) from None
     return Response(content, media_type="application/zip", headers={
