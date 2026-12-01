@@ -198,7 +198,7 @@ export function OssBatchActions({ site, instance, bucket, prefix, selected, read
         {job.download && <button className="button primary" disabled={busy} onClick={() => void perform(() => downloadOssJob(site, instance, job.id))}>保存下载 ZIP</button>}
       </div>
       <progress aria-label="批量任务进度" value={job.current} max={job.total} />
-      <p role="status">{stopping && running ? "已请求停止；正在等待当前网络请求结束。" : job.message} {summary}</p>
+      <p role="status">{stopping && running ? "已请求停止；正在等待已发起的网络请求结束。" : job.message} {summary}</p>
       {job.error && <p role="alert" className="danger-copy">{job.error}</p>}
       {job.state === "cancelled" && job.action !== "query" && <p className="muted-text">{job.action === "delete" ? "已完成的删除不会回滚；已刷新列表。" : "下载中止不会提供不完整 ZIP。"}</p>}
       {job.action !== "query" && resultsTable}

@@ -23,7 +23,8 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import ExitStack
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import logging
@@ -140,6 +141,7 @@ class Job:
 
 ClientFactory = Callable[[], ContextManager[BaseClient]]
 ITEM_ERRORS = (ClientError, BotoCoreError, Boto3Error, OSError, ValueError)
+QUERY_WORKERS = 8
 
 
 def folder_objects(job: Job, client_factory: ClientFactory, prefix: str) -> Iterator[dict]:
@@ -235,7 +237,84 @@ def unique_name(name: str, used: set[str]) -> str:
     return candidate
 
 
-def run_operation(job: Job, client_factory: ClientFactory) -> None:
+def run_query(job: Job, client_factory: ClientFactory, validate: Callable[[], None] | None = None) -> None:
+    def run_item(raw: str, factory: ClientFactory) -> tuple[str, dict | Exception]:
+        key = ""
+        try:
+            job.check()
+            key = raw if job.payload.selection else normalize_key(raw, job.payload.bucket, job.payload.prefix)
+            return key, query_existence(job, factory, key)
+        except (Cancelled, AccessEnded, *ITEM_ERRORS) as exc:
+            return key, exc
+
+    with ThreadPoolExecutor(max_workers=QUERY_WORKERS, thread_name_prefix="oss-query") as executor:
+        for offset in range(0, len(job.payload.keys), QUERY_WORKERS):
+            job.check()
+            batch = job.payload.keys[offset:offset + QUERY_WORKERS]
+            if validate is not None:
+                # Bound revocation latency to one read-only batch, rather than doing database
+                # and config-file I/O for every listed object.
+                validate()
+            # Keep the session's client leased until every concurrent request has finished.
+            with client_factory() as client:
+                halted = threading.Event()
+
+                @contextmanager
+                def checked_client():
+                    job.check()
+                    if halted.is_set():
+                        raise AccessEnded("The session or OSS permission is no longer valid.")
+                    yield client
+
+                futures = [executor.submit(run_item, raw, checked_client) for raw in batch]
+                try:
+                    for index, (raw, future) in enumerate(zip(batch, futures), offset):
+                        key, result = future.result()
+                        if isinstance(result, (Cancelled, AccessEnded)):
+                            with job.lock:
+                                if isinstance(result, AccessEnded):
+                                    job.failed += 1
+                                job.results.append({
+                                    "input": raw, "key": key,
+                                    "status": "cancelled" if isinstance(result, Cancelled) else "failed",
+                                    "message": "Stopped; completed deletions were not rolled back." if isinstance(result, Cancelled) else str(result),
+                                    "objects": 0, "bytes": 0,
+                                })
+                            raise result
+                        if isinstance(result, Exception):
+                            logger.warning("OSS bulk item failed: job=%s type=%s", job.id, type(result).__name__)
+                            item = {
+                                "input": raw, "key": key, "status": "failed", "message": error_message(result),
+                                "objects": 0, "bytes": 0,
+                                "exists": False if isinstance(result, ClientError) and str(result.response.get("Error", {}).get("Code")) in {"NoSuchKey", "NotFound", "404"} else None,
+                                "kind": "folder" if key.endswith("/") else None,
+                            }
+                            success = False
+                        else:
+                            success = result["exists"]
+                            item = {
+                                "input": raw, **result,
+                                "status": "success" if success else "failed",
+                                "message": "" if success else "Directory not found.",
+                                "objects": int(success), "bytes": 0,
+                            }
+                        with job.lock:
+                            job.success += int(success)
+                            job.failed += int(not success)
+                            job.objects += int(success)
+                            job.results.append(item)
+                            job.current = index + 1
+                            job.message = f"Processing {raw}"
+                finally:
+                    halted.set()
+                    wait(futures)
+    job.check()
+
+
+def run_operation(job: Job, client_factory: ClientFactory, query_validate: Callable[[], None] | None = None) -> None:
+    if job.payload.action == "query":
+        run_query(job, client_factory, query_validate)
+        return
     target = Path(job.workspace.name) / "batch.zip"
     staged = Path(job.workspace.name) / "staged"
     used: set[str] = set()
@@ -247,20 +326,6 @@ def run_operation(job: Job, client_factory: ClientFactory) -> None:
             count, size, key = 0, 0, ""
             try:
                 key = raw if job.payload.selection else normalize_key(raw, job.payload.bucket, job.payload.prefix)
-                if job.payload.action == "query":
-                    result = query_existence(job, client_factory, key)
-                    with job.lock:
-                        job.success += int(result["exists"])
-                        job.failed += int(not result["exists"])
-                        job.objects += int(result["exists"])
-                        job.results.append({
-                            "input": raw, **result,
-                            "status": "success" if result["exists"] else "failed",
-                            "message": "" if result["exists"] else "Directory not found.",
-                            "objects": int(result["exists"]), "bytes": 0,
-                        })
-                        job.current = index + 1
-                    continue
                 folder, objects = resolve(job, client_factory, key)
                 if job.payload.action == "delete":
                     errors = []
@@ -340,10 +405,6 @@ def run_operation(job: Job, client_factory: ClientFactory) -> None:
                         "input": raw, "key": key, "status": "failed", "message": message,
                         "objects": count if job.payload.action == "delete" else 0,
                         "bytes": size if job.payload.action == "delete" else 0,
-                        **({
-                            "exists": False if isinstance(exc, ClientError) and str(exc.response.get("Error", {}).get("Code")) in {"NoSuchKey", "NotFound", "404"} else None,
-                            "kind": "folder" if key.endswith("/") else None,
-                        } if job.payload.action == "query" else {}),
                     })
             finally:
                 staged.unlink(missing_ok=True)
@@ -360,7 +421,8 @@ class JobStore:
         self.jobs: dict[str, Job] = {}
         self.tasks: set[asyncio.Task] = set()
 
-    def start(self, owner: str, site: str, instance: str, payload: OssBatchRequest, client_factory: ClientFactory) -> Job:
+    def start(self, owner: str, site: str, instance: str, payload: OssBatchRequest, client_factory: ClientFactory,
+              query_validate: Callable[[], None] | None = None) -> Job:
         self.reap()
         with self.lock:
             if any(job.state == "running" and (job.owner, job.site, job.instance) == (owner, site, instance) for job in self.jobs.values()):
@@ -369,16 +431,16 @@ class JobStore:
                 raise JobConflict("OSS bulk task capacity reached. Retry after tasks finish or expire.")
             job = Job(owner, site, instance, payload)
             self.jobs[job.id] = job
-            task = asyncio.create_task(self._run(job, client_factory))
+            task = asyncio.create_task(self._run(job, client_factory, query_validate))
             self.tasks.add(task)
             task.add_done_callback(self.tasks.discard)
             return job
 
-    async def _run(self, job: Job, client_factory: ClientFactory) -> None:
+    async def _run(self, job: Job, client_factory: ClientFactory, query_validate: Callable[[], None] | None = None) -> None:
         def execute():
             state, message = "completed", "Operation completed."
             try:
-                run_operation(job, client_factory)
+                run_operation(job, client_factory, query_validate)
             except Cancelled:
                 state, message = "cancelled", "Stopped. Completed deletions were not rolled back."
             except Exception as exc:

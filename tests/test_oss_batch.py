@@ -1,5 +1,5 @@
 import asyncio
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import io
@@ -153,6 +153,101 @@ class OssBatchOperationTests(unittest.TestCase):
         self.assertIn("AccessDenied", job.results[2]["message"])
         self.assertIn("EndpointConnectionError", job.results[3]["message"])
         self.assertNotIn("private SDK details", str(job.results))
+
+    def test_query_runs_bounded_parallel_requests_and_preserves_input_order(self):
+        barrier = threading.Barrier(oss_jobs.QUERY_WORKERS)
+        lock = threading.Lock()
+        active = 0
+        peak = 0
+        calls = 0
+        validations = 0
+        leases = 0
+
+        def head(Bucket, Key):
+            nonlocal active, peak, calls
+            with lock:
+                active += 1
+                calls += 1
+                number = calls
+                peak = max(peak, active)
+            try:
+                if number <= oss_jobs.QUERY_WORKERS:
+                    barrier.wait(timeout=5)
+                return {"ContentLength": 1}
+            finally:
+                with lock:
+                    active -= 1
+
+        def validate():
+            nonlocal validations
+            with lock:
+                validations += 1
+
+        @contextmanager
+        def lease():
+            nonlocal leases
+            leases += 1
+            yield self.storage
+
+        keys = [f"file-{index}.txt" for index in range(19)]
+        job = self.job(keys, selection=True)
+        with patch.object(self.storage, "head_object", side_effect=head):
+            oss_jobs.run_operation(job, lease, validate)
+        self.assertEqual(peak, oss_jobs.QUERY_WORKERS)
+        self.assertEqual((calls, validations, leases), (19, 3, 3))
+        self.assertEqual([item["input"] for item in job.results], keys)
+        self.assertEqual((job.current, job.success, job.failed), (19, 19, 0))
+
+    def test_cancelled_parallel_query_waits_for_inflight_calls_before_releasing_client(self):
+        entered = threading.Event()
+        release = threading.Event()
+        lease_closed = threading.Event()
+        lock = threading.Lock()
+        active = 0
+        heads = []
+        job = self.job([f"folder-{index}" for index in range(16)])
+
+        def list_objects_v2(**kwargs):
+            nonlocal active
+            with lock:
+                active += 1
+                if active == oss_jobs.QUERY_WORKERS:
+                    entered.set()
+            if not release.wait(5):
+                raise TimeoutError("fixture release timeout")
+            return {"Contents": []}
+
+        @contextmanager
+        def lease():
+            try:
+                yield self.storage
+            finally:
+                lease_closed.set()
+
+        errors = []
+
+        def run():
+            try:
+                oss_jobs.run_operation(job, lease)
+            except oss_jobs.Cancelled as exc:
+                errors.append(exc)
+
+        with patch.object(self.storage, "list_objects_v2", side_effect=list_objects_v2), \
+                patch.object(self.storage, "head_object", side_effect=lambda **kwargs: heads.append(kwargs)):
+            thread = threading.Thread(target=run)
+            thread.start()
+            try:
+                self.assertTrue(entered.wait(5))
+                job.cancel.set()
+                self.assertFalse(lease_closed.is_set())
+            finally:
+                release.set()
+                thread.join(timeout=5)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual(len(errors), 1)
+        self.assertTrue(lease_closed.is_set())
+        self.assertEqual(heads, [])
+        self.assertEqual(job.results[-1]["status"], "cancelled")
 
     def test_batch_download_nested_zips_duplicates_and_failed_get(self):
         self.storage.fail_get.add("root/plain.txt")
@@ -368,6 +463,43 @@ class OssBatchApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("session", value["error"])
         self.assertIn("root/plain.txt", self.storage.content)
         self.assertEqual((await self.client.get(self.base + "/jobs")).status_code, 401)
+
+    async def test_query_rechecks_session_at_each_bounded_batch_and_limits_inflight_requests(self):
+        original = self.storage.list_objects_v2
+
+        def revoke_after_probe(**kwargs):
+            result = original(**kwargs)
+            self.user = None
+            return result
+
+        with patch.object(self.storage, "list_objects_v2", side_effect=revoke_after_probe), \
+                self.assertLogs("server.oss_jobs", level="ERROR"):
+            response = await self.start("query", keys=[f"missing-{index}" for index in range(20)], selection=False)
+            self.assertEqual(response.status_code, 202, response.text)
+            await asyncio.wait_for(asyncio.gather(*list(self.store.tasks)), timeout=5)
+
+        job = self.store.jobs[response.json()["id"]]
+        self.assertEqual(job.state, "failed")
+        self.assertIn("session", job.error)
+        # Revocation can race requests already admitted to the current read-only batch,
+        # but cannot admit the next batch; each item may issue a prefix probe and HEAD.
+        self.assertLessEqual(sum(call[0] == "head" for call in self.storage.calls), oss_jobs.QUERY_WORKERS)
+        self.assertLessEqual(len(self.storage.calls), oss_jobs.QUERY_WORKERS * 2)
+        self.assertLess(job.current, 20)
+        self.assertEqual((await self.client.get(self.base + "/jobs")).status_code, 401)
+
+    async def test_query_overlaps_requests_through_the_real_session_client_lease(self):
+        barrier = threading.Barrier(oss_jobs.QUERY_WORKERS)
+
+        def head(**kwargs):
+            barrier.wait(timeout=5)
+            return {"ContentLength": 1}
+
+        keys = [f"file-{index}.txt" for index in range(oss_jobs.QUERY_WORKERS)]
+        with patch.object(self.storage, "head_object", side_effect=head):
+            result = await self.finish(await self.start("query", keys=keys, selection=True))
+        self.assertEqual((result["state"], result["current"], result["success"]), ("completed", len(keys), len(keys)))
+        self.assertEqual([item["input"] for item in result["results"]], keys)
 
     async def test_cleanup_error_publishes_a_failed_terminal_state(self):
         payload = OssBatchRequest(action="query", bucket="fixture-bucket", keys=["other.txt"], selection=True)

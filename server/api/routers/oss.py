@@ -137,8 +137,7 @@ async def start_batch(
     token = session_token(request)
     owner = pool_owner(request)
 
-    @contextmanager
-    def job_client():
+    def validate_job():
         validation = asyncio.run_coroutine_threadsafe(_check_job_access(token, site, write), loop)
         try:
             validation.result(timeout=30)
@@ -150,6 +149,10 @@ async def start_batch(
             raise oss_jobs.AccessEnded("The OSS site no longer exists.") from exc
         if current != config:
             raise oss_jobs.AccessEnded("The OSS instance changed. Reconnect before starting another operation.")
+
+    @contextmanager
+    def job_client():
+        validate_job()
         with oss_pool.lease_client(owner, site, instance, config) as client:
             job.check()
             yield client
