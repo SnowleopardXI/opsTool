@@ -32,7 +32,30 @@ function Markdown({ body }: { body: string }) {
 }
 
 function PublicationTime({ announcement }: { announcement: Announcement }) {
-  return <p className="muted-text">发布于 <time dateTime={announcement.created_at}>{new Date(announcement.created_at).toLocaleString()}</time> · {announcement.author_name}</p>;
+  return <p className="muted-text announcement-meta">发布于 <time dateTime={announcement.created_at}>{new Date(announcement.created_at).toLocaleString()}</time> · {announcement.author_name}</p>;
+}
+
+function AnnouncementDetails({ announcement, primary = false }: { announcement: Announcement; primary?: boolean }) {
+  const Heading = primary ? "h2" : "h3";
+  const isRead = Boolean(announcement.read_at);
+
+  return <>
+    <header className="announcement-entry-heading">
+      <div className="announcement-title-group">
+        <p className="announcement-field-label">公告标题</p>
+        <Heading className="announcement-title" tabIndex={primary ? -1 : undefined}>{announcement.title}</Heading>
+      </div>
+      <div className="announcement-status-group">
+        <span className="announcement-field-label">阅读状态</span>
+        <span className={`announcement-status ${isRead ? "is-read" : "is-unread"}`}>{isRead ? "已读" : "未读"}</span>
+      </div>
+    </header>
+    <PublicationTime announcement={announcement} />
+    <section className="announcement-body" aria-label="公告正文">
+      <p className="announcement-field-label">公告正文</p>
+      <Markdown body={announcement.body} />
+    </section>
+  </>;
 }
 
 export function AnnouncementCenter({ user }: { user: Pick<AuthUser, "id" | "is_dev" | "is_local_admin"> }) {
@@ -121,9 +144,9 @@ export function AnnouncementCenter({ user }: { user: Pick<AuthUser, "id" | "is_d
       onCancel={(event) => { if (busy) event.preventDefault(); }} onClose={() => setMode(null)}>
       {mode === "inbox" && current ? <>
         <p className="muted-text">未读公告 · 剩余 {unread.length} 条，按发布时间顺序展示</p>
-        <h2 tabIndex={-1}>{current.title}</h2>
-        <PublicationTime announcement={current} />
-        <Markdown body={current.body} />
+        <article className="announcement-entry announcement-entry-inbox">
+          <AnnouncementDetails announcement={current} primary />
+        </article>
         {error && <p role="alert" className="danger-copy">{error}</p>}
         <div className="button-row">
           <button className="button primary" disabled={busy} onClick={() => void acknowledge(current)}>{unread.length > 1 ? "已读，下一条" : "已读，关闭"}</button>
@@ -146,10 +169,7 @@ export function AnnouncementCenter({ user }: { user: Pick<AuthUser, "id" | "is_d
         </form>}
         {announcements?.length === 0 && <p>暂无公告。</p>}
         {announcements?.map((item) => <article className="announcement-entry" key={item.id}>
-          <h3>{item.title}</h3>
-          <PublicationTime announcement={item} />
-          <p>{item.read_at ? "已读" : "未读"}</p>
-          <Markdown body={item.body} />
+          <AnnouncementDetails announcement={item} />
           {!item.read_at && <button className="button" disabled={busy} onClick={() => void acknowledge(item)}>标记已读：{item.title}</button>}
         </article>)}
       </>}

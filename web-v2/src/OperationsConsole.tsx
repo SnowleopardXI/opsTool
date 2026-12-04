@@ -1624,7 +1624,7 @@ function SiteWorkspace({
                 <tr key={row.name}>
                   <td><input type="checkbox" checked={selectedVms.includes(row.name)} onChange={() => toggleVm(row.name)} aria-label={`选择 ${row.name}`} /></td>
                   <td><button className="table-link strong-link" type="button" onClick={() => onOpenVm(config.site, row.name)}>{row.name}</button></td>
-                  <td className="monospace">{row.vm.ip || "无远程详情权限"}</td>
+                  <td className="monospace">{row.vm.ip || "未配置 IP"}</td>
                   <td><span className={`status-pill ${row.status}`} title={row.statusTitle}><i className={`status-dot ${row.status}`} />{statusText[row.status]}</span></td>
                   <td>{Object.keys(row.vm.services).length}</td>
                   <td><div className="row-actions">
@@ -1741,7 +1741,7 @@ function Dashboard({ readOnly, rows, allRows, search, statusFilter, checking, on
                 <tr key={`${row.site}/${row.name}`}>
                   <td><button className="table-link strong-link" type="button" onClick={() => onOpenVm(row.site, row.name)}>{row.name}</button></td>
                   <td><strong>{row.site}</strong><small>{row.tag || "—"}</small></td>
-                  <td className="monospace">{row.vm.ip || "无远程详情权限"}</td>
+                  <td className="monospace">{row.vm.ip || "未配置 IP"}</td>
                   <td><span className={`status-pill ${row.status}`} title={row.statusTitle}><i className={`status-dot ${row.status}`} />{statusText[row.status]}</span></td>
                   <td>{Object.keys(row.vm.services).length}</td>
                   <td>{row.vm.user || "—"}</td>
@@ -2127,7 +2127,7 @@ function VmWorkspace(props: VmWorkspaceProps) {
     <>
       <section className="vm-header">
         <div className="vm-title">
-          <div><span className="eyebrow">{config.site}{config.tag ? ` · ${config.tag}` : ""}</span><div className="title-line"><h1>{vmName}</h1><span className={`status-pill ${summary.status}`} title={summary.title}><i className={`status-dot ${summary.status}`} />{statusText[summary.status]}</span></div><p>{vm.ip || "无远程详情权限"}{vm.user ? ` · ${vm.user}@SSH:${vm.port}` : ""}</p></div>
+          <div><span className="eyebrow">{config.site}{config.tag ? ` · ${config.tag}` : ""}</span><div className="title-line"><h1>{vmName}</h1><span className={`status-pill ${summary.status}`} title={summary.title}><i className={`status-dot ${summary.status}`} />{statusText[summary.status]}</span></div><p>{vm.ip || "未配置 IP"}{vm.user ? ` · ${vm.user}@SSH:${vm.port}` : ""}</p></div>
         </div>
         <div className="button-row">
           <button className="button" type="button" onClick={onCheck} disabled={user.read_only || checking}>{checking ? "检查中..." : "运行健康检查"}</button>
@@ -2348,7 +2348,7 @@ function VmOverview({ config, vmName, vm, healthByVm, healthByService }: {
       <section className="panel info-panel">
         <div className="panel-heading"><div><h3>VM 基本信息</h3><p>仅展示当前 API 实际返回的字段。</p></div></div>
         <dl>
-          <div><dt>VM 名称</dt><dd>{vmName}</dd></div><div><dt>站点 / 分组</dt><dd>{config.site}</dd></div><div><dt>标签</dt><dd>{config.tag || "—"}</dd></div><div><dt>IP</dt><dd>{vm.ip || "无远程详情权限"}</dd></div><div><dt>SSH 用户</dt><dd>{vm.user || "—"}</dd></div><div><dt>SSH 端口</dt><dd>{vm.port || "—"}</dd></div><div><dt>SSH 跳板</dt><dd>{vm.jump_vm ? `${vm.jump_site || config.site} / ${vm.jump_vm}` : "直接连接"}</dd></div><div><dt>密码凭据</dt><dd>{vm.password ? "已配置" : "未配置或不可见"}</dd></div><div><dt>密钥凭据</dt><dd>{vm.key_ref || vm.putty_key_ref || vm.key || vm.putty_key ? "已配置" : "未配置或不可见"}</dd></div>
+          <div><dt>VM 名称</dt><dd>{vmName}</dd></div><div><dt>站点 / 分组</dt><dd>{config.site}</dd></div><div><dt>标签</dt><dd>{config.tag || "—"}</dd></div><div><dt>IP</dt><dd>{vm.ip || "未配置 IP"}</dd></div><div><dt>SSH 用户</dt><dd>{vm.user || "—"}</dd></div><div><dt>SSH 端口</dt><dd>{vm.port || "—"}</dd></div><div><dt>SSH 跳板</dt><dd>{vm.jump_vm ? `${vm.jump_site || config.site} / ${vm.jump_vm}` : "直接连接"}</dd></div><div><dt>密码凭据</dt><dd>{vm.password ? "已配置" : "未配置或不可见"}</dd></div><div><dt>密钥凭据</dt><dd>{vm.key_ref || vm.putty_key_ref || vm.key || vm.putty_key ? "已配置" : "未配置或不可见"}</dd></div>
         </dl>
       </section>
       <section className="panel service-health-list">

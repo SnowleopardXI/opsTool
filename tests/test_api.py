@@ -99,7 +99,7 @@ class ApiDependencyTests(unittest.TestCase):
         public = dependencies.public_config(config)
         self.assertEqual(public.tag, "Production")
         vm = public.vms["vm1"]
-        self.assertEqual((vm.ip, vm.user, vm.password, vm.key), ("", "", None, None))
+        self.assertEqual((vm.ip, vm.user, vm.password, vm.key), ("10.0.0.1", "", None, None))
         self.assertEqual(vm.services["api"].location, "")
         self.assertFalse(vm.services["api"].use_sudo)
         self.assertEqual(vm.services["api"].actions["restart"].variables, {"env": "prod"})  # type: ignore[union-attr]

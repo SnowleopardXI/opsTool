@@ -58,6 +58,64 @@ test("deferring or failing acknowledgment does not consume an unread announcemen
   await expect(inbox.getByRole("heading", { name: "第二条公告", exact: true })).toBeVisible();
 });
 
+test("inbox and board clearly separate titles, reading states, and bodies", async ({ page }) => {
+  const state = await install(page);
+  await page.goto("/");
+  const inbox = page.getByRole("dialog", { name: "未读公告", exact: true });
+  const inboxEntry = inbox.getByRole("article");
+  await expect(inboxEntry.locator(".announcement-field-label")).toHaveText(["公告标题", "阅读状态", "公告正文"]);
+  await expect(inboxEntry.getByRole("heading", { name: "第一条公告", exact: true })).toBeVisible();
+  await expect(inboxEntry.locator(".announcement-status")).toHaveText("未读");
+  await expect(inboxEntry.getByRole("region", { name: "公告正文" }).getByRole("heading", { name: "维护计划" })).toBeVisible();
+  await inbox.getByRole("button", { name: "已读，下一条", exact: true }).click();
+  await expect(inboxEntry.getByRole("heading", { name: "第二条公告", exact: true })).toBeVisible();
+  await expect(inboxEntry.locator(".announcement-status")).toHaveText("未读");
+  await inbox.getByRole("button", { name: "稍后阅读", exact: true }).click();
+
+  await page.getByRole("button", { name: "公告栏（1 未读）", exact: true }).click();
+  const board = page.getByRole("dialog", { name: "公告栏", exact: true });
+  const first = board.getByRole("article").filter({ hasText: "第一条公告" });
+  const second = board.getByRole("article").filter({ hasText: "第二条公告" });
+  await expect(first.locator(".announcement-field-label")).toHaveText(["公告标题", "阅读状态", "公告正文"]);
+  await expect(first.locator(".announcement-status")).toHaveText("已读");
+  await expect(first.getByRole("region", { name: "公告正文" })).toContainText("请提前保存工作。");
+  await expect(second.locator(".announcement-status")).toHaveText("未读");
+  await expect(second.getByRole("region", { name: "公告正文" })).toContainText("更新完成后请重新登录。");
+  await second.getByRole("button", { name: "标记已读：第二条公告", exact: true }).click();
+  await expect(second.locator(".announcement-status")).toHaveText("已读");
+  await expect(second.getByRole("button", { name: /^标记已读/ })).toHaveCount(0);
+  expect(state.items[1].read_at).toBeTruthy();
+});
+
+test("announcement markers remain distinct and fit with long content in both themes", async ({ page }) => {
+  const items = [
+    { id: 1, title: "维护公告".repeat(40), body: "# 正文标题\n\n" + "long-content-".repeat(80), author_name: "Fixture Admin", created_at: "2026-11-12T10:00:00Z", read_at: null },
+    { id: 2, title: "已读公告", body: "已读公告正文", author_name: "Fixture Admin", created_at: "2026-11-12T11:00:00Z", read_at: "2026-11-12T12:00:00Z" },
+  ];
+  await install(page, { items });
+  await page.goto("/");
+  const inbox = page.getByRole("dialog", { name: "未读公告", exact: true });
+  await inbox.getByRole("button", { name: "稍后阅读", exact: true }).click();
+  await page.getByRole("button", { name: "公告栏（1 未读）", exact: true }).click();
+  const board = page.getByRole("dialog", { name: "公告栏", exact: true });
+  const entries = board.getByRole("article");
+  await expect(entries).toHaveCount(2);
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await board.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+      const title = await entries.first().locator(".announcement-title").boundingBox();
+      const status = await entries.first().locator(".announcement-status").boundingBox();
+      expect(title.x + title.width).toBeLessThanOrEqual(status.x);
+      await expect(entries.first().getByRole("region", { name: "公告正文" })).toContainText("正文标题");
+      const unreadColor = await entries.first().locator(".announcement-status").evaluate((element) => getComputedStyle(element).backgroundColor);
+      const readColor = await entries.nth(1).locator(".announcement-status").evaluate((element) => getComputedStyle(element).backgroundColor);
+      expect(unreadColor).not.toBe(readColor);
+    }
+  }
+});
+
 test("admin publishes with Markdown preview and responsive dialogs", async ({ page }) => {
   const state = await install(page, { admin: true, items: [] });
   await page.goto("/");

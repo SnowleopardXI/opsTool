@@ -98,7 +98,7 @@ def public_config(config: SiteConfig, include_remote_details: bool = False) -> S
         tag=config.tag,
         vms={
             vm_name: VMConfig(
-                ip="",
+                ip=vm.ip,
                 user="",
                 port=0,
                 password=None,

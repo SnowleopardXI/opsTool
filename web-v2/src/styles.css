@@ -3612,7 +3612,26 @@ table,
 .announcement-form input, .announcement-form textarea { width: 100%; min-width: 0; }
 .announcement-form textarea { resize: vertical; padding: 10px; }
 .announcement-form button { justify-self: start; }
-.announcement-entry { border-top: 1px solid var(--border); padding-top: 16px; margin-top: 20px; }
+.announcement-entry { border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-top: 16px; }
+.announcement-entry-inbox { margin-bottom: 16px; }
+.announcement-entry-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 12px; }
+.announcement-title-group { min-width: 0; }
+.announcement-field-label { color: var(--muted); font-size: 13px; font-weight: 700; line-height: 1.4; margin: 0; }
+.announcement-title { font-size: 20px; line-height: 1.4; margin: 4px 0 0; overflow-wrap: anywhere; }
+.announcement-status-group { display: grid; justify-items: start; gap: 4px; white-space: nowrap; }
+.announcement-status { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 999px; padding: 3px 9px; background: color-mix(in srgb, var(--muted) 12%, var(--panel)); color: var(--text); font-size: 12px; font-weight: 700; }
+.announcement-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.announcement-status.is-unread { border-color: #c4b5fd; background: var(--primary-soft); color: #5421ad; }
+:root[data-theme="dark"] .announcement-status.is-unread { border-color: #806ab9; color: #dfd3ff; }
+.announcement-meta { font-size: 12px; margin: 8px 0 0; }
+.announcement-body { min-width: 0; margin-top: 14px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--text) 3%, var(--panel)); }
+.announcement-body .announcement-markdown { margin: 8px 0 0; font-size: 14px; line-height: 1.6; }
+.announcement-body .announcement-markdown > :first-child { margin-top: 0; }
+.announcement-body .announcement-markdown > :last-child { margin-bottom: 0; }
+.announcement-body .announcement-markdown h1 { font-size: 1.15em; }
+.announcement-body .announcement-markdown h2 { font-size: 1.08em; }
+.announcement-body .announcement-markdown h3, .announcement-body .announcement-markdown h4 { font-size: 1em; }
+.announcement-entry > .button { margin-top: 14px; }
 .announcement-markdown { overflow-x: auto; margin: 16px 0; }
 .announcement-markdown img { max-width: 100%; }
 .announcement-markdown pre { padding: 12px; background: var(--input-bg); overflow: auto; }

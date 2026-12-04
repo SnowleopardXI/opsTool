@@ -81,6 +81,57 @@ class NavigationPermissionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class NavigationHttpTests(unittest.TestCase):
+    def test_vm_ip_is_visible_for_all_users_with_site_access(self):
+        import tempfile
+        from contextlib import closing
+        from pathlib import Path
+        from unittest.mock import AsyncMock
+        from fastapi.testclient import TestClient
+        from tests.factories import make_user
+
+        base = dict(
+            is_dev=False, is_local_admin=False, all_sites=False,
+            sites=frozenset({"lab"}), remote_access_all_sites=False,
+            remote_access_sites=frozenset(), file_access_all_sites=False,
+            file_access_sites=frozenset(),
+        )
+        users = [
+            ("standard", make_user(**base)),
+            ("ssh", make_user(**{**base, "remote_access_sites": frozenset({"lab"})})),
+            ("file", make_user(**{**base, "file_access_sites": frozenset({"lab"})})),
+            ("read-only", make_user(**{**base, "read_only": True, "file_access_sites": frozenset({"lab"})})),
+            ("local-admin", make_user(**{**base, "is_local_admin": True})),
+        ]
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(config_store, "CONFIG_DIR", Path(directory)), \
+                patch.object(audit, "get_session_user", new=AsyncMock()) as session, \
+                patch.object(audit, "record_operation", new=AsyncMock()), \
+                patch.object(audit, "list_user_action_variable_values", new=AsyncMock(return_value=[])):
+            config_store.save_config(make_site("lab", ip="192.0.2.10"))
+            config_store.save_config(make_site("other", ip="192.0.2.20"))
+            with closing(TestClient(main.app, headers={"Authorization": "Bearer fixture-token"})) as client:
+                for role, user in users:
+                    session.return_value = user
+                    with self.subTest(role=role):
+                        for path in ("/api/configs/lab", "/api/configs/combined", "/api/configs/console-state"):
+                            response = client.get(path)
+                            self.assertEqual(response.status_code, 200, (role, path, response.text))
+                            payload = response.json()
+                            if path == "/api/configs/console-state":
+                                payload = payload["combined"]
+                            if path != "/api/configs/lab":
+                                if not user.is_local_admin:
+                                    self.assertNotIn("other", payload["configs"])
+                                payload = payload["configs"]["lab"]
+                            vm = payload["vms"]["vm1"]
+                            self.assertEqual(vm["ip"], "192.0.2.10", (role, path))
+                            self.assertEqual((vm["user"], vm["port"], vm["password"], vm["key"]), ("", 0, None, None))
+                            self.assertEqual(vm["services"]["api"]["actions"]["restart"]["script"], "")
+                            expected_location = "/srv/api" if user.can_remote_access("lab") or user.can_file_access("lab") else ""
+                            self.assertEqual(vm["services"]["api"]["location"], expected_location)
+                        if not user.is_local_admin:
+                            self.assertEqual(client.get("/api/configs/other").status_code, 403)
+
     def test_navigation_http_cannot_read_or_operate_vms(self):
         import tempfile
         from pathlib import Path

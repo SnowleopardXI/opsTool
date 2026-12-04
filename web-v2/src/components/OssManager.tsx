@@ -53,7 +53,7 @@ export function OssManager({ site, onConfigChange, targetWindow }: {
   const [objects, setObjects] = useState<OssObjects>(emptyObjects);
   const [directoryPages, setDirectoryPages] = useState(new Map<string, string[]>());
   const [collapsedDirectories, setCollapsedDirectories] = useState(new Set<string>());
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize, setPageSize] = useState(20);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
